@@ -155,6 +155,17 @@ COMMON_REVERSE_ENV_ALLOWLIST: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 CE_REVERSE_ENV_ALLOWLIST: tuple[tuple[re.Pattern[str], str], ...] = (
     (
+        re.compile(
+            r"^GATEWAY_PORT$"
+        ),
+        "Shell variable of scripts/start-gpu-stack.sh, not app configuration.",
+    ),
+    (
+        re.compile(r"^DEEPSEEK_API_KEY$"),
+        "Provider secret read only by the local fake gateway from the environment or OS secret "
+        "store; deliberately absent from env templates so it is not written to a file.",
+    ),
+    (
         re.compile(r"^(?:COMFY_URL|FAKE_GATEWAY_.+|RUNPOD_(?:H3|QWEN_IMAGE)_.+|VAST_API_KEY)$"),
         "Developer-only settings of the test tools under scripts/ (fake media gateway, "
         "rented GPU box); the product runtime does not read them.",

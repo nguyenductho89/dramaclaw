@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "api-fake-gateway",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "--no-sync", "--env-file", ".env.fake", "novelvideo", "api", "--host", "127.0.0.1", "--port", "8780"],
+      "port": 8780
+    }
+  ]
+}

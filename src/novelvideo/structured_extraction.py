@@ -488,12 +488,76 @@ def name_is_attested(name: str, source: str) -> bool:
     return normalized in source or str(name or "").strip() in source
 
 
+def _spelling_rank(name: str) -> tuple[int, str]:
+    """Order spellings of one name: mixed case, then all caps, then the rest.
+
+    A screenplay writes speaker cues in capitals and action lines in sentence
+    case, so a mixed-case form is the one that reads as a name. The name itself
+    breaks ties, which keeps the choice independent of chunk order.
+    """
+    if name.islower():
+        return (2, name)
+    return (1 if name.isupper() else 0, name)
+
+
+def _spellings_by_case(names: Iterable[str]) -> dict[str, str]:
+    """Map each case-folded name to the one spelling to use for it."""
+    chosen: dict[str, str] = {}
+    for name in sorted(names, key=_spelling_rank):
+        chosen.setdefault(name.casefold(), name)
+    return chosen
+
+
+def fold_case_variants(
+    items: list[MergedCharacter], stored_names: Iterable[str] = ()
+) -> list[MergedCharacter]:
+    """Fit a settled cast to the spellings the character table already uses.
+
+    Names are case-sensitive primary keys, so a cast spelling "Maya" would be
+    inserted beside a stored "MAYA". An exact stored name is left alone, which
+    keeps rows that already differ only in case apart: a rebuild never deletes
+    or renames one. Anything else takes the stored spelling when there is one,
+    and entries that land on the same name become one.
+
+    This also covers a cast replayed from a run stored before extraction
+    ignored case, which would otherwise restore a deleted variant.
+    """
+    stored = set(stored_names)
+    stored_spellings = _spellings_by_case(stored)
+    own_spellings = _spellings_by_case(item.name for item in items)
+    folded: dict[str, MergedCharacter] = {}
+    for item in items:
+        key = item.name.casefold()
+        target = (
+            item.name
+            if item.name in stored
+            else stored_spellings.get(key) or own_spellings[key]
+        )
+        entry = folded.get(target)
+        if entry is None:
+            entry = folded[target] = MergedCharacter(name=target)
+        entry.evidence.extend(item.evidence)
+        entry.chunk_ids |= item.chunk_ids
+        entry.aliases |= item.aliases
+        entry.ambiguous_with |= item.ambiguous_with
+        entry.gender = entry.gender or item.gender
+        entry.description = entry.description or item.description
+    for entry in folded.values():
+        own = entry.name.casefold()
+        entry.aliases = {name for name in entry.aliases if name.casefold() != own}
+        entry.ambiguous_with = {
+            name for name in entry.ambiguous_with if name.casefold() != own
+        }
+    return list(folded.values())
+
+
 def merge_character_candidates(
     outcomes: list[tuple[SourceChunk, ChunkCharacterOutput]],
 ) -> list[MergedCharacter]:
     """Merge per-chunk candidates using rules only, no model judgement.
 
-    Identical names merge. Explicit alias statements merge. Everything else stays
+    Names that are identical apart from letter case merge. Explicit alias
+    statements merge. Everything else stays
     separate, because a wrong merge silently destroys data while a wrong split
     is a visible duplicate the user can fix.
     """
@@ -514,6 +578,7 @@ def merge_character_candidates(
         if name_is_attested(candidate.name, source)
         and not is_generic_address(normalize_character_name(candidate.name))
     }
+    spellings = _spellings_by_case(proposed_names)
     # appellation -> character -> the source positions attributing it there.
     appellation_claims: dict[str, dict[str, set[tuple[int, int]]]] = {}
 
@@ -530,6 +595,8 @@ def merge_character_candidates(
             # table, which is the exact failure the quote check exists to stop.
             if not name_is_attested(name, source):
                 continue
+
+            name = spellings.get(name.casefold(), name)
 
             verified: list[dict] = []
             for item in candidate.evidence:
@@ -572,7 +639,7 @@ def merge_character_candidates(
                 normalized = normalize_character_name(appellation)
                 if (
                     not normalized
-                    or normalized == name
+                    or normalized.casefold() == name.casefold()
                     or is_generic_address(normalized)
                 ):
                     continue
@@ -592,7 +659,7 @@ def merge_character_candidates(
 
             for alias in candidate.aliases:
                 normalized_alias = normalize_character_name(alias)
-                if not normalized_alias or normalized_alias == name:
+                if not normalized_alias or normalized_alias.casefold() == name.casefold():
                     continue
                 # A model-proposed alias is only a suggestion unless the text
                 # states it. Record it as ambiguity for the user to resolve.
@@ -627,8 +694,9 @@ def _apply_appellation_claims(
     alias resolves confidently to the wrong person while a missing one merely
     fails to resolve.
     """
+    characters = {name.casefold() for name in merged}
     for appellation, owners in claims.items():
-        if appellation in merged:
+        if appellation.casefold() in characters:
             # Already a character in its own right, not an alias for anyone.
             continue
         live = {
@@ -864,7 +932,8 @@ def _roster_protects(name: str, roster: set[str]) -> bool:
     """
     if not name:
         return False
-    return any(name == entry or name in entry for entry in roster)
+    wanted = name.casefold()
+    return any(wanted in entry.casefold() for entry in roster)
 
 
 async def adjudicate_characters(

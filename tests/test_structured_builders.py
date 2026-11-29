@@ -2273,6 +2273,123 @@ async def test_a_rebuild_never_overwrites_a_face_the_user_wrote(
     assert store.get_character("郑家悦").role == "配角"
 
 
+@pytest.mark.parametrize(
+    ("stored_age", "described"),
+    [
+        # A band other than the default was chosen by somebody.
+        ("elder", {}),
+        # "youth" is also the default, so a description is what shows that the
+        # band was already settled.
+        ("youth", {"role": "配角", "body_type": "清瘦"}),
+        ("youth", {"role": "配角"}),
+        ("youth", {"body_type": "清瘦"}),
+    ],
+)
+async def test_a_rebuild_keeps_a_settled_age_band_without_a_voice(
+    structured_store, monkeypatch, stored_age, described
+):
+    """No voice preset is configured by default, so a voice cannot mark the choice."""
+    from novelvideo import structured_builders
+    from novelvideo.cognee.pipeline import NovelCharacter
+
+    store, _ = structured_store
+    await store.add_characters_atomic(
+        [
+            NovelCharacter(
+                name="郑家悦", gender="female", age_group=stored_age, **described
+            )
+        ],
+        skip_existing=False,
+    )
+    monkeypatch.setattr("novelvideo.config.FISH_VOICE_PRESETS", {})
+    monkeypatch.setattr(
+        "novelvideo.structured_extraction._create_character_appearance_agent",
+        lambda agent=None: FakeAppearanceAgent(
+            {"郑家悦": _appearance("郑家悦", age_group="middle")}
+        ),
+    )
+    await structured_builders._publish_characters(
+        store, [_cast_member("郑家悦")], "", lambda *_: None, lambda *_: None
+    )
+
+    repaired = store.get_character("郑家悦")
+    assert repaired.age_group == stored_age
+    assert repaired.fish_voice_id == ""
+
+
+async def test_a_voice_filled_later_follows_the_stored_age_band(
+    structured_store, monkeypatch
+):
+    """The voice is chosen from the band that is kept, not from the model's answer."""
+    from novelvideo import structured_builders
+    from novelvideo.cognee.pipeline import NovelCharacter
+
+    store, _ = structured_store
+    await store.add_characters_atomic(
+        [NovelCharacter(name="郑家悦", gender="female", age_group="elder")],
+        skip_existing=False,
+    )
+    monkeypatch.setattr(
+        "novelvideo.config.FISH_VOICE_PRESETS",
+        {"elder_female": "voice-ef", "middle_female": "voice-mf"},
+    )
+    monkeypatch.setattr(
+        "novelvideo.structured_extraction._create_character_appearance_agent",
+        lambda agent=None: FakeAppearanceAgent(
+            {"郑家悦": _appearance("郑家悦", age_group="middle")}
+        ),
+    )
+    await structured_builders._publish_characters(
+        store, [_cast_member("郑家悦")], "", lambda *_: None, lambda *_: None
+    )
+
+    repaired = store.get_character("郑家悦")
+    assert repaired.age_group == "elder"
+    assert repaired.fish_voice_id == "voice-ef"
+
+
+async def test_a_second_rebuild_without_voice_presets_writes_nothing(
+    structured_store, monkeypatch
+):
+    """An empty voice lookup is not a repair, and must not be written every time."""
+    from novelvideo import structured_builders
+    from novelvideo.cognee.pipeline import NovelCharacter
+
+    store, _ = structured_store
+    await store.add_characters_atomic(
+        [
+            NovelCharacter(
+                name="郑家悦",
+                gender="female",
+                face_prompt="已有的脸",
+                role="已有定位",
+                body_type="已有身形",
+            )
+        ],
+        skip_existing=False,
+    )
+    writes = []
+    original = store.update_character
+
+    async def recording(name, **updates):
+        writes.append((name, updates))
+        await original(name, **updates)
+
+    monkeypatch.setattr(store, "update_character", recording)
+    monkeypatch.setattr("novelvideo.config.FISH_VOICE_PRESETS", {})
+    monkeypatch.setattr(
+        "novelvideo.structured_extraction._create_character_appearance_agent",
+        lambda agent=None: FakeAppearanceAgent(
+            {"郑家悦": _appearance("郑家悦", age_group="elder")}
+        ),
+    )
+    await structured_builders._publish_characters(
+        store, [_cast_member("郑家悦")], "", lambda *_: None, lambda *_: None
+    )
+
+    assert writes == []
+
+
 def test_the_voice_lookup_reads_both_spellings_of_a_gender(monkeypatch):
     """legacy writes 男/女, structured_v1 writes male/female; both select a voice."""
     from novelvideo.config import get_fish_voice_id
@@ -2871,3 +2988,151 @@ async def test_appearance_receives_verified_quotes_from_real_extraction_merge():
     before = character_appearance_cache_key(merged[0])
     merged[0].evidence[0]["evidence_text"] = "林默短发利落，走进房间。"
     assert character_appearance_cache_key(merged[0]) != before
+
+
+# ── names that differ only in letter case ───────────────────────────────────
+
+
+def _old_woman_outcomes(*spellings):
+    """One chunk per spelling, each quoting itself, as a screenplay does."""
+    outcomes = []
+    start = 0
+    for index, spelling in enumerate(spellings):
+        quote = f"{spelling}: Line {index}."
+        chunk = _chunk(quote, chunk_id=f"c{index}", start=start)
+        start += len(quote)
+        outcomes.append(
+            (chunk, ChunkCharacterOutput(characters=[_candidate(spelling, quotes=[quote])]))
+        )
+    return outcomes
+
+
+@pytest.mark.parametrize(
+    "spellings",
+    [
+        ("Old Woman", "old woman", "OLD WOMAN"),
+        # The order chunks arrive in must not decide the stored name.
+        ("OLD WOMAN", "old woman", "Old Woman"),
+    ],
+)
+def test_names_differing_only_in_case_are_one_character(spellings):
+    merged = merge_character_candidates(_old_woman_outcomes(*spellings))
+
+    assert [item.name for item in merged] == ["Old Woman"]
+    assert len(merged[0].evidence) == 3
+    assert merged[0].aliases == set()
+
+
+@pytest.mark.parametrize(
+    ("spellings", "expected"),
+    [
+        (("MOM",), "MOM"),
+        (("old woman", "OLD WOMAN"), "OLD WOMAN"),
+    ],
+)
+def test_the_kept_spelling_is_one_the_source_used(spellings, expected):
+    merged = merge_character_candidates(_old_woman_outcomes(*spellings))
+
+    assert [item.name for item in merged] == [expected]
+
+
+def test_a_case_variant_offered_as_appellation_or_alias_is_not_an_alias():
+    text = "OLD WOMAN: Wait. The old woman turns."
+    candidate = CharacterCandidate(
+        name="OLD WOMAN",
+        aliases=["old woman"],
+        appellations=["old woman"],
+        evidence=[CharacterEvidence(quote="OLD WOMAN: Wait.")],
+    )
+    merged = merge_character_candidates(
+        [(_chunk(text), ChunkCharacterOutput(characters=[candidate]))]
+    )
+
+    assert merged[0].aliases == set()
+    assert merged[0].ambiguous_with == set()
+
+
+async def _publish(store, monkeypatch, *items):
+    from novelvideo import structured_builders
+
+    _disable_appearance_enrichment(monkeypatch)
+    return await structured_builders._publish_characters(
+        store, list(items), "", lambda *_: None, lambda *_: None
+    )
+
+
+async def test_a_rebuild_does_not_add_a_case_variant_of_a_stored_character(
+    structured_store, monkeypatch
+):
+    from novelvideo.cognee.pipeline import NovelCharacter
+
+    store, _ = structured_store
+    await store.add_characters_atomic([NovelCharacter(name="MAYA")])
+
+    added = await _publish(store, monkeypatch, _cast_member("Maya"))
+
+    assert added == []
+    assert [item.name for item in store.get_all_characters()] == ["MAYA"]
+
+
+async def test_a_replayed_cast_does_not_restore_deleted_case_variants(
+    structured_store, monkeypatch
+):
+    """A cast stored before this rule still lists every spelling separately."""
+    from novelvideo.cognee.pipeline import NovelCharacter
+
+    store, _ = structured_store
+    await store.add_characters_atomic([NovelCharacter(name="OLD WOMAN")])
+
+    added = await _publish(
+        store,
+        monkeypatch,
+        _cast_member("OLD WOMAN"),
+        _cast_member("Old Woman"),
+        _cast_member("old woman"),
+    )
+
+    assert added == []
+    assert [item.name for item in store.get_all_characters()] == ["OLD WOMAN"]
+
+
+async def test_a_replayed_cast_publishes_case_variants_as_one_new_character(
+    structured_store, monkeypatch
+):
+    store, _ = structured_store
+
+    added = await _publish(
+        store, monkeypatch, _cast_member("OLD WOMAN"), _cast_member("Old Woman")
+    )
+
+    assert added == ["Old Woman"]
+
+
+async def test_stored_case_variants_are_left_for_the_user_to_clean_up(
+    structured_store, monkeypatch
+):
+    """A rebuild never deletes or renames a row that already exists."""
+    from novelvideo.cognee.pipeline import NovelCharacter
+
+    store, _ = structured_store
+    await store.add_characters_atomic(
+        [NovelCharacter(name="OLD WOMAN"), NovelCharacter(name="old woman")]
+    )
+
+    added = await _publish(
+        store, monkeypatch, _cast_member("OLD WOMAN"), _cast_member("old woman")
+    )
+
+    assert added == []
+    assert sorted(item.name for item in store.get_all_characters()) == [
+        "OLD WOMAN",
+        "old woman",
+    ]
+
+
+def test_a_cast_list_protects_a_name_written_in_another_case():
+    """Merging can keep "Old Woman" where the cast list writes "OLD WOMAN"."""
+    from novelvideo.structured_extraction import _roster_protects
+
+    assert _roster_protects("Old Woman", {"OLD WOMAN"})
+    assert not _roster_protects("Old Woman", {"OLD MAN"})

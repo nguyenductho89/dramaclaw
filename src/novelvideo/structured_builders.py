@@ -302,11 +302,10 @@ async def _repair_missing_appearances(
 ) -> int:
     """Fill the appearance fields an existing character still lacks.
 
-    Every field is guarded on its own emptiness, and on nothing else. Gating
-    the whole repair on a missing face was wrong: someone who typed a face by
-    hand and left the rest alone would never get a role or a build, because the
-    one field they filled locked the others out. A rebuild adds what is absent
-    and overwrites nothing.
+    Each text field is guarded on its own emptiness. Gating the whole repair on
+    a missing face was wrong: someone who typed a face by hand and left the rest
+    alone would never get a role or a build, because the one field they filled
+    locked the others out. A rebuild adds what is absent and overwrites nothing.
     """
     repaired = 0
     for name, appearance in appearances.items():
@@ -323,14 +322,25 @@ async def _repair_missing_appearances(
         if not str(existing.body_type or "").strip() and appearance.body_type:
             updates["body_type"] = appearance.body_type
         if not str(existing.fish_voice_id or "").strip():
-            # The age band has no empty state — it defaults to "youth" — so an
-            # unbound voice is what distinguishes a band nobody chose from one
-            # somebody did. Where nothing is bound, the band and the voice it
-            # selects are written together, so they cannot end up disagreeing.
-            updates["age_group"] = appearance.age_group
-            updates["fish_voice_id"] = voice_for(
-                appearance.age_group, existing.gender
+            # The age band has no empty state — it defaults to "youth" — so it
+            # only counts as unset while it still holds that default on a
+            # character with neither a role nor a build. An unbound voice alone
+            # proves nothing: no voice preset is configured by default, so a
+            # fully described character has none either. A face does not count,
+            # because typing one by hand says nothing about the band.
+            age_group = existing.age_group
+            undescribed = not (
+                str(existing.role or "").strip()
+                or str(existing.body_type or "").strip()
             )
+            if undescribed and age_group == "youth":
+                age_group = appearance.age_group
+                if age_group != existing.age_group:
+                    updates["age_group"] = age_group
+            # Chosen from the band being kept, so the two cannot disagree.
+            voice = voice_for(age_group, existing.gender)
+            if voice:
+                updates["fish_voice_id"] = voice
         # Whether this may be claimed at all was settled before the first row
         # was written; by here the flag is either the one nomination this build
         # is allowed to publish, or it is False. Left unwritten, a project built
@@ -357,7 +367,15 @@ async def _publish_characters(
     """Publish a settled cast, whether freshly built or replayed from cache."""
     from novelvideo.cognee.pipeline import NovelCharacter, StoreAnalysisItemCache
     from novelvideo.config import get_fish_voice_id
-    from novelvideo.structured_extraction import enrich_character_appearances
+    from novelvideo.structured_extraction import (
+        enrich_character_appearances,
+        fold_case_variants,
+    )
+
+    # Ahead of appearances and evidence, which are both keyed by name.
+    merged = fold_case_variants(
+        merged, (item.name for item in store.get_all_characters())
+    )
 
     # Extraction settles *who* exists; this settles what they look like. It runs
     # here rather than in the build so that a run replayed from its stored cast

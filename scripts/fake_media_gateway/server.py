@@ -3,6 +3,8 @@
   POST /images/generations, /images/edits   -> Qwen-Image 2.1, synchronous, returns data[0].b64_json
   POST /video/generations                   -> MiniMax H3 v16, queued, returns task_id
   GET  /video/generations/{task_id}         -> status / result_url
+  POST /chat/completions                    -> forwarded to the text upstream, when one is configured
+  PUT/GET /relay/<key>                      -> reference media (S3 stand-in, see relay.py)
 """
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import h3_graph, qwen_graph
+from . import h3_graph, qwen_graph, relay
 from .comfy_client import ComfyClient
 from .vast_billing import Ledger
 
@@ -64,6 +66,9 @@ def _ratio_from(payload: dict, default: str) -> str:
         w, h = int(payload["width"]), int(payload["height"])
         g = math.gcd(w, h)
         ratio = f"{w // g}:{h // g}"
+    # dramaclaw sends these when the caller leaves the ratio to the model; this renderer needs one.
+    if ratio.lower() in ("auto", "adaptive"):
+        ratio = ""
     ratio = ratio or default
     if not re.fullmatch(r"\d{1,2}:\d{1,2}", ratio) or 0 in (int(x) for x in ratio.split(":")):
         raise RequestError(f"invalid ratio {ratio!r}")
@@ -290,20 +295,32 @@ def create_app(
                 raise RequestError("stream is not supported by the text passthrough")
             if alias_model and TEXT_ALIAS_RE.fullmatch(str(payload.get("model") or "")):
                 payload["model"] = alias_model
-            async with httpx.AsyncClient(timeout=float(os.environ.get("FAKE_GATEWAY_TEXT_TIMEOUT_S", "300"))) as client:
-                resp = await client.post(
-                    f"{text_upstream}/chat/completions",
-                    json=payload,
-                    headers={"Authorization": f"Bearer {text_upstream_key}"},
-                )
-            return JSONResponse(resp.json(), status_code=resp.status_code)
+            try:
+                async with httpx.AsyncClient(timeout=float(os.environ.get("FAKE_GATEWAY_TEXT_TIMEOUT_S", "300"))) as client:
+                    resp = await client.post(
+                        f"{text_upstream}/chat/completions",
+                        json=payload,
+                        headers={"Authorization": f"Bearer {text_upstream_key}"},
+                    )
+            except httpx.HTTPError as exc:
+                raise RequestError(f"text upstream unreachable: {type(exc).__name__}", 502) from None
+            try:
+                body = resp.json()
+            except ValueError:
+                # A proxy error page, for instance. Keep the upstream status in the message.
+                raise RequestError(f"text upstream answered HTTP {resp.status_code} without JSON", 502) from None
+            return JSONResponse(body, status_code=resp.status_code)
+
+    relay.mount_relay(app, out.with_name(f"{out.name}_relay"), expected_key)
 
     @app.get("/healthz")
     async def healthz() -> JSONResponse:
+        """`ok` is about rendering (ComfyUI); `text` appears when text calls are forwarded."""
+        status = {"text": True} if text_upstream else {}
         try:
             await comfy.system_stats()
         except Exception as exc:  # noqa: BLE001
-            return JSONResponse({"ok": False, "comfy": f"{type(exc).__name__}: {exc}"}, status_code=503)
-        return JSONResponse({"ok": True})
+            return JSONResponse({"ok": False, **status, "comfy": f"{type(exc).__name__}: {exc}"}, status_code=503)
+        return JSONResponse({"ok": True, **status})
 
     return app

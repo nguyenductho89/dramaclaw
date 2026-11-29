@@ -2,6 +2,18 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "gpu-stack-gateway",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": ["scripts/start-gpu-stack.sh", "gateway"],
+      "port": 8790
+    },
+    {
+      "name": "gpu-stack-api",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": ["scripts/start-gpu-stack.sh", "api"],
+      "port": 8780
+    },
+    {
       "name": "api-fake-gateway",
       "runtimeExecutable": "uv",
       "runtimeArgs": ["run", "--no-sync", "--env-file", ".env.fake", "novelvideo", "api", "--host", "127.0.0.1", "--port", "8780"],

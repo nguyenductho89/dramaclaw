@@ -518,11 +518,15 @@ def api(
     api_host = host or os.environ.get("NOVELVIDEO_API_HOST", "0.0.0.0")
     api_port = port or int(os.environ.get("NOVELVIDEO_API_PORT", "8780"))
     console.print(f"[green]访问: http://{api_host}:{api_port}/api/v1[/green]")
+    # A supervised API restarts itself to apply settings. Open streams would
+    # otherwise keep the old process alive, so their shutdown wait is bounded.
+    supervised = os.environ.get("DRAMACLAW_API_SUPERVISED") == "1"
     uvicorn.run(
         "novelvideo.api.app:app",
         host=api_host,
         port=api_port,
         reload=reload,
+        timeout_graceful_shutdown=8 if supervised else None,
     )
 
 

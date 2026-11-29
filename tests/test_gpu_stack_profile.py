@@ -5,16 +5,13 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+from novelvideo.model_profiles import VISION_TASKS
 from novelvideo.official_defaults import ADVANCED_TEXT_MODEL_BY_ENV
 
 PROFILE = dotenv_values(Path(__file__).resolve().parents[1] / "profiles" / "deepseek-qwen-h3.env")
 # The chat agent needs the OpenAI Responses API, which DeepSeek does not offer.
 CHAT_AGENT = {"HERMES_MODEL"}
-SENDS_IMAGES = {
-    "FREEZONE_VISION_MODEL", "STYLE_ANALYZER_MODEL", "KEYFRAME_PROMPT_MODEL", "VIDEO_PROMPT_MODEL",
-    "GLOBAL_VIDEO_OPTIMIZER_MODEL", "GLOBAL_VIDEO_IDENTITY_DETECTOR_MODEL",
-    "SCENE_OVERLAP_ANALYSIS_MODEL", "SCENE_SPATIAL_CONTRACT_MODEL",
-}
+SENDS_IMAGES = VISION_TASKS - {"MODEL_NAME", "SUPERPOWER_MODEL"}
 OUTSIDE_THE_DEFAULTS_MAP = {
     "SCENE_OVERLAP_ANALYSIS_MODEL", "SCENE_SPATIAL_CONTRACT_MODEL", "VIDEO_PROMPT_MODEL",
     "MODEL_NAME", "SUPERPOWER_MODEL",

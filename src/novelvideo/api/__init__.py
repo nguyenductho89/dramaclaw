@@ -64,6 +64,7 @@ from novelvideo.api.routes import (  # noqa: E402
     story_publications,
     model_gateway,
     model_credits,
+    model_profiles,
     openfilm,
     pipeline,
     piko,
@@ -137,6 +138,7 @@ api_router.include_router(files.router, tags=["files"])
 api_router.include_router(styles.router, tags=["styles"])
 api_router.include_router(pipeline.router, tags=["pipeline"])
 api_router.include_router(model_gateway.router, tags=["model-gateway"])
+api_router.include_router(model_profiles.router, tags=["model-profiles"])
 api_router.include_router(model_credits.router, tags=["model-credits"])
 api_router.include_router(freezone.router)
 api_router.include_router(skill_imports.router)

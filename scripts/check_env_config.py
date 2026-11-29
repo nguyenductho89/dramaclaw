@@ -156,9 +156,10 @@ COMMON_REVERSE_ENV_ALLOWLIST: tuple[tuple[re.Pattern[str], str], ...] = (
 CE_REVERSE_ENV_ALLOWLIST: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(
-            r"^GATEWAY_PORT$"
+            r"^(?:GATEWAY_PORT|DRAMACLAW_API_SUPERVISED|DRAMACLAW_MODEL_PROFILE)$"
         ),
-        "Shell variable of scripts/start-gpu-stack.sh, not app configuration.",
+        "Variables scripts/start-gpu-stack.sh sets for itself and for the API it supervises, "
+        "not operator configuration.",
     ),
     (
         re.compile(r"^DEEPSEEK_API_KEY$"),

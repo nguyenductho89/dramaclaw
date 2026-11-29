@@ -25,8 +25,31 @@ print(access_key(get_secret("FAKE_GATEWAY_API_KEY")))')"
   export S3_RELAY_AK
   export ST_EDITION=ce ST_CONTROL_PLANE_DSN= ST_REDIS_URL= ST_CELERY_BROKER_URL= ST_CELERY_RESULT_BACKEND=
   export NOVELVIDEO_API_URL=http://127.0.0.1:8780 DRAMACLAW_API_URL=http://127.0.0.1:8780 SUPERTALE_API_URL=http://127.0.0.1:8780
-  # Values from the profile are process environment, so they take precedence over .env.
-  exec $UV --env-file "$PROFILE" novelvideo api --host 127.0.0.1 --port 8780
+  supervise_api
+}
+
+# Run the API with the profile chosen in Settings, and start it again when it
+# exits to apply a new one. Any other exit ends the loop with the same status.
+supervise_api() {
+  local child="" stopping=0 status profile_env marker
+  marker="$($UV python -m novelvideo.model_profiles marker)"
+  trap 'stopping=1; [ -n "$child" ] && kill "$child" 2>/dev/null || true' INT TERM
+  rm -f "$marker"
+  while true; do
+    profile_env="$($UV python -m novelvideo.model_profiles render)"
+    # Values from the profile are process environment, so they take precedence over .env.
+    DRAMACLAW_API_SUPERVISED=1 $UV --env-file "$profile_env" novelvideo api --host 127.0.0.1 --port 8780 &
+    child=$!
+    status=0
+    wait "$child" || status=$?
+    if [ "$stopping" = 1 ]; then
+      wait "$child" 2>/dev/null || true
+      exit 0
+    fi
+    [ -f "$marker" ] || exit "$status"
+    rm -f "$marker"
+    echo "Restarting the API to apply the new model profile ..."
+  done
 }
 
 case "${1:-all}" in

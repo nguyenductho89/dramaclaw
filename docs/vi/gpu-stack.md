@@ -73,7 +73,26 @@ Lệnh này ghi key vào Keychain, đọc lại để xác nhận, thay key tron
 - `deepseek-v4-pro`: planner, reconcile, phân tích identity, viết lại nội dung, soạn prompt video H3/Seedance và prompt render Qwen.
 - `deepseek-flash`: các tác vụ còn lại, và **mọi tác vụ có gửi ảnh** vì `v4-pro` không đọc được ảnh.
 
-Muốn đổi model cho một tác vụ, sửa dòng `*_MODEL` tương ứng rồi khởi động lại API. `tests/test_gpu_stack_profile.py` báo lỗi nếu có tác vụ text mới chưa được gán.
+### Đổi model trong Settings
+
+Mở **Settings → Profile mô hình** (chỉ có ở Community Edition):
+
+1. Chọn một profile.
+2. Đổi flash/pro cho từng tác vụ. Tác vụ có gửi ảnh bị khoá ở `deepseek-flash`.
+3. Đặt tên ở ô **Lưu thành**. Profile có sẵn không sửa được nên phải dùng tên mới.
+4. Bấm **Lưu và khởi động lại API**.
+
+- Profile của bạn nằm ở `state/local/model_profiles/<tên>.json`, ngoài git, nên không chặn `git pull`. File chỉ lưu những model khác với profile gốc.
+- Tự khởi động lại chỉ có khi API được bật bằng `scripts/start-gpu-stack.sh` (`all` hoặc `api`). Cách khác thì lựa chọn được lưu và bạn tự khởi động lại.
+- Khi còn tác vụ đang chạy hoặc đang chờ, API từ chối khởi động lại và không thay đổi gì.
+- Gateway không cần khởi động lại khi đổi model.
+- Profile bị hỏng (ví dụ sửa tay sai) thì lần bật sau dùng profile mặc định.
+
+**Cập nhật máy đang chạy** (ví dụ VM): sau `git pull`, khởi động lại API một lần để script mới có hiệu lực, và build lại hoặc khởi động lại frontend.
+
+### Đổi mặc định cho mọi máy
+
+Sửa dòng `*_MODEL` trong profile được commit rồi khởi động lại API. `tests/test_gpu_stack_profile.py` báo lỗi nếu có tác vụ text mới chưa được gán. Danh sách tác vụ có gửi ảnh nằm ở `VISION_TASKS` trong `src/novelvideo/model_profiles.py`.
 
 Lời gọi structured output gửi `reasoning_effort: "none"`, nên chạy không có thinking, kể cả với `v4-pro`.
 

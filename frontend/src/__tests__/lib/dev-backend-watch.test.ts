@@ -83,6 +83,33 @@ describe("dev-backend-watch", () => {
     teardown();
   });
 
+  it("stays on the page for a requested restart, but only once", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(configResponse("ce", "instance-a"))
+        .mockResolvedValueOnce(configResponse("ce", "instance-b"))
+        .mockResolvedValueOnce(configResponse("ce", "instance-c")),
+    );
+    vi.stubGlobal("location", { ...window.location, assign });
+
+    const { expectBackendRestart, initDevBackendWatch } = await import("@/lib/dev-backend-watch");
+    const teardown = initDevBackendWatch();
+    await vi.advanceTimersByTimeAsync(4_000);
+    expectBackendRestart(60_000);
+    await vi.advanceTimersByTimeAsync(4_000);
+
+    expect(assign).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(4_000);
+
+    expect(assign).toHaveBeenCalledTimes(1);
+
+    teardown();
+  });
+
   it("falls back to comparing edition when instance_id is absent", async () => {
     const assign = vi.fn();
     vi.stubGlobal(

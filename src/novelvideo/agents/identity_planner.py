@@ -179,6 +179,36 @@ def _appearance_corruption_reason(value: object, field_name: str) -> str | None:
     return None
 
 
+# Character limits per asset language. The same description takes about three
+# times as many characters in English as in Chinese, so one set of limits made
+# ordinary English answers fail until the retries ran out.
+_APPEARANCE_LENGTH_LIMITS = {
+    "zh": {
+        "appearance_details": (10, 200),
+        "face_description": (10, 100),
+        "body_type": (2, 80),
+    },
+    "en": {
+        "appearance_details": (10, 600),
+        "face_description": (10, 300),
+        "body_type": (2, 160),
+    },
+}
+
+
+def _appearance_length_rule(language: str) -> str:
+    """Tell the model the English limits; the prompt's 字数 targets are Chinese."""
+    if language != "en":
+        return ""
+    limits = _APPEARANCE_LENGTH_LIMITS["en"]
+    return (
+        "\nLength limits for English, replacing the Chinese character counts above: "
+        f"appearance_details 30-60 words, at most {limits['appearance_details'][1]} "
+        f"characters; face_description at most {limits['face_description'][1]} "
+        f"characters; body_type at most {limits['body_type'][1]} characters."
+    )
+
+
 class AppearanceDescription(BaseModel):
     """AI 生成的身份外观描述。"""
 
@@ -215,13 +245,15 @@ class AppearanceDescription(BaseModel):
         field_name = info.field_name
         if reason := _appearance_corruption_reason(value, field_name):
             raise ValueError(f"{field_name} {reason}")
-        if field_name == "appearance_details":
-            if not 10 <= len(value) <= 200:
-                raise ValueError("appearance_details 长度必须为 10–200 字符")
-        elif field_name == "face_description" and value and not 10 <= len(value) <= 100:
-            raise ValueError("face_description 长度必须为 10–100 字符")
-        elif field_name == "body_type" and value and not 2 <= len(value) <= 80:
-            raise ValueError("body_type 长度必须为 2–80 字符")
+        context = info.context if isinstance(info.context, dict) else {}
+        limits = _APPEARANCE_LENGTH_LIMITS.get(
+            context.get("language"), _APPEARANCE_LENGTH_LIMITS["zh"]
+        )
+        minimum, maximum = limits[field_name]
+        # The two optional fields may be blank; the appearance may not.
+        required = field_name == "appearance_details"
+        if (value or required) and not minimum <= len(value) <= maximum:
+            raise ValueError(f"{field_name} 长度必须为 {minimum}–{maximum} 字符")
         return value
 
     @field_validator("age_group", mode="before")
@@ -340,6 +372,18 @@ OTHER_IDENTITY_PROMPT = """# 你是影视视觉身份分析师
 # =============================================================================
 # IdentityPlanner
 # =============================================================================
+
+
+class IdentityAppearanceMissingError(ValueError):
+    """The plan was saved, but some identities still have no appearance."""
+
+    def __init__(self, identity_ids: list[str]):
+        self.identity_ids = list(identity_ids)
+        super().__init__(
+            "以下身份自动重试后仍未生成外观描述: "
+            + ", ".join(self.identity_ids)
+            + "。其余结果已保存，请重新执行身份规划。"
+        )
 
 
 class IdentityPlanner:
@@ -569,6 +613,15 @@ class IdentityPlanner:
                 resolved_ids.append(identity_id)
                 resolved_seen.add(identity_id)
 
+        # One more attempt for anything the model failed on above. A single bad
+        # answer should not leave the user with an identity to fill in by hand.
+        still_missing = await self._retry_missing_appearances(
+            resolved_ids,
+            [*default_requirements.defaults, *special_requirements.requirements],
+            on_log,
+            output_language=output_language,
+        )
+
         # 保存
         if resolved_ids:
             char_names = list(
@@ -581,7 +634,66 @@ class IdentityPlanner:
                 identity_default_map=identity_default_map,
             )
 
+        # Raised only after saving, so a second run just has to fill the gap.
+        # Reporting success here would hide identities that image generation
+        # then refuses.
+        if still_missing:
+            raise IdentityAppearanceMissingError(still_missing)
+
         return new_count, len(resolved_ids)
+
+    async def _retry_missing_appearances(
+        self,
+        identity_ids: list[str],
+        requirements: list,
+        on_log: Optional[Callable] = None,
+        output_language: AssetLanguage | None = None,
+    ) -> list[str]:
+        """Retry planner identities that have no appearance.
+
+        Returns:
+            The ids that are still without one afterwards.
+        """
+        wanted = set(identity_ids)
+
+        def pending() -> list[tuple]:
+            return [
+                (character, identity)
+                for character in self.cognee_store.get_all_characters()
+                for identity in character.identities or []
+                if identity.identity_id in wanted
+                and self._is_pending_planner_identity(identity)
+            ]
+
+        reasons: dict[tuple[str, str], str] = {}
+        for requirement in requirements:
+            name = (
+                self.cognee_store.resolve_name(requirement.character_name)
+                or requirement.character_name
+            )
+            state = self._normalize_visual_state_for_char(name, requirement.visual_state)
+            reasons[(name, state)] = requirement.reason
+
+        for character, identity in pending():
+            if on_log:
+                on_log(f"  自动重试外观生成: {identity.identity_id}")
+            await self._recover_identity_appearance(
+                char=character,
+                identity=identity,
+                visual_state=identity.identity_name,
+                resolved_age_group=_normalize_age_group_value(identity.age_group),
+                explicit_age_group=self._infer_age_group_from_visual_state(
+                    identity.identity_name
+                ),
+                inferred_fish_voice=identity.fish_voice_id or "",
+                reason=reasons.get((character.name, identity.identity_name), ""),
+                pending=True,
+                corrupted_fields={},
+                on_log=on_log,
+                output_language=output_language,
+            )
+
+        return [identity.identity_id for _, identity in pending()]
 
     async def plan_all_episodes(
         self,
@@ -1123,10 +1235,17 @@ class IdentityPlanner:
         on_log: Optional[Callable] = None,
         output_language: AssetLanguage | None = None,
     ) -> dict[str, str]:
+        # A label such as "Middle-aged" on a middle-aged character names the
+        # character's own band, which is not an age variant. The prompt tells
+        # the model to leave the variant fields blank in that case, so the
+        # output must not be required to carry them.
+        variant_age_group = (
+            resolved_age_group if resolved_age_group != char.age_group else ""
+        )
         appearance_result = await self._generate_appearance(
             char.name,
             visual_state,
-            resolved_age_group,
+            variant_age_group,
             reason,
             on_log,
             output_language=output_language,
@@ -1168,7 +1287,7 @@ class IdentityPlanner:
         if (
             voice_age_group
             and voice_age_group == char.age_group
-            and not explicit_age_group
+            and (not explicit_age_group or not (face_description or identity_body_type))
         ):
             if on_log:
                 on_log(
@@ -1180,11 +1299,16 @@ class IdentityPlanner:
             identity_body_type = ""
             identity_fish_voice = ""
 
-        reconciled = AppearanceDescription(
-            appearance_details=appearance,
-            face_description=face_description,
-            age_group=voice_age_group,
-            body_type=identity_body_type,
+        reconciled = AppearanceDescription.model_validate(
+            {
+                "appearance_details": appearance,
+                "face_description": face_description,
+                "age_group": voice_age_group,
+                "body_type": identity_body_type,
+            },
+            context={
+                "language": output_language or store_asset_language(self.cognee_store)
+            },
         )
         return {
             "appearance_details": reconciled.appearance_details,
@@ -1261,7 +1385,13 @@ class IdentityPlanner:
             "body_type": repair_updates.get("body_type", identity.body_type),
         }
         try:
-            AppearanceDescription(**merged)
+            AppearanceDescription.model_validate(
+                merged,
+                context={
+                    "language": output_language
+                    or store_asset_language(self.cognee_store)
+                },
+            )
         except ValueError:
             repair_updates = {field: "" for field in corrupted_fields}
             if on_log:
@@ -1516,11 +1646,15 @@ class IdentityPlanner:
                 self._identity_model("IDENTITY_PLANNER_APPEARANCE_MODEL"),
                 system_prompt=(
                     f"{APPEARANCE_GENERATION_PROMPT}\n{language_instruction}"
+                    f"{_appearance_length_rule(language)}"
                 ),
                 model_settings=self._identity_model_settings(),
                 output_type=AppearanceDescription,
                 retries={"output": 2},
-                validation_context={"planned_age_group": planned_age_group},
+                validation_context={
+                    "planned_age_group": planned_age_group,
+                    "language": language,
+                },
             )
             ai_result = await appearance_agent.run(task)
             return ai_result.output

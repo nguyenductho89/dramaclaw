@@ -17,6 +17,8 @@ from novelvideo.freezone.vision_gateway import (
 )
 from novelvideo.egress_context import TrustedEgressContext
 from novelvideo.official_defaults import DEFAULT_FREEZONE_VISION_MODEL
+from novelvideo.utils.language_guard import output_language_directive
+from novelvideo.utils.source_language import AssetLanguage
 
 FREEZONE_MARK_PROVIDER = "newapi"
 
@@ -29,6 +31,7 @@ def build_mark_detection_task(
     box_y: float | None = None,
     box_width: float | None = None,
     box_height: float | None = None,
+    language: AssetLanguage = "zh",
 ) -> str:
     lines = [
         "你是一个画布节点局部元素识别助手。",
@@ -48,7 +51,7 @@ def build_mark_detection_task(
             f"x={float(box_x):.4f}, y={float(box_y):.4f}, "
             f"w={float(box_width):.4f}, h={float(box_height):.4f}"
         )
-    return "\n".join(lines)
+    return "\n".join(lines) + output_language_directive(language)
 
 
 def crop_mark_focus_image(
@@ -119,6 +122,7 @@ async def detect_freezone_mark(
     box_height: float | None = None,
     provider: str = FREEZONE_MARK_PROVIDER,
     model: str | None = None,
+    language: AssetLanguage = "zh",
     egress_context: TrustedEgressContext | None = None,
 ) -> dict[str, Any]:
     prompt = build_mark_detection_task(
@@ -128,6 +132,7 @@ async def detect_freezone_mark(
         box_y=box_y,
         box_width=box_width,
         box_height=box_height,
+        language=language,
     )
     crop_bytes = crop_mark_focus_image(
         image_path,

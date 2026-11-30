@@ -69,6 +69,24 @@ def label_language_rule(
     return f"{names} 是短标签而不是长文本，同样必须使用中文。"
 
 
+def output_language_directive(language: AssetLanguage, keep: str = "") -> str:
+    """Closing instruction for prompts that are written in Chinese and ask for Chinese output.
+
+    The prompts of the Freezone tools hard-require Chinese; an English project
+    needs the last word. ``keep`` lists protocol values (enums, column names)
+    that stay as the schema defines them. Chinese projects get nothing.
+    """
+    if language != "en":
+        return ""
+    keep_rule = f" Keep {keep} exactly as defined; do not translate them." if keep else ""
+    return (
+        "\n\n## Output language (overrides every earlier instruction about language)\n"
+        "Write every free-text value — titles, summaries, descriptions, labels, notes, "
+        "prompts — in English, even where the instructions above ask for Chinese. "
+        "Keep supplied names verbatim." + keep_rule
+    )
+
+
 def retry_message(fields_hint: str, leaked: Sequence[str]) -> str:
     return (
         f"{fields_hint} must be written in English. Rewrite this text in English "

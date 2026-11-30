@@ -185,15 +185,17 @@ UNGUARDED = {
     "agents/episode_planner.py::create_episode_planner_agent": "legacy planning_mode=ai",
     "cognee/event_extractor.py::extract_events": "legacy ai_events",
     "cognee/store.py::_assign_events_to_episodes": "event ids only",
-    # Waiting for the Freezone / DirectorWorld / H3 changes.
-    "director_world/staging_prop_ai.py::create_staging_prop_agent": "pending",
-    "freezone/recipe_runtime.py::_run_recipe_compiler": "pending",
-    "freezone/recipe_runtime.py::generate_recipe_text": "pending",
-    "freezone/text_node.py::create_freezone_text_writer_agent": "pending",
-    "freezone/text_node.py::create_freezone_story_script_agent": "pending",
-    "freezone/text_node.py::create_freezone_video_story_script_agent": "pending",
-    "generators/style_analyzer.py::__init__": "pending",
-    "seedance2_i2v/h3_prompt.py::create_h3_prompt_composer_agent": "pending",
+    # Freezone: the agents are shared singletons, so the language reaches the model as
+    # a closing directive on the task (build_*_task(language=...), tested below).
+    "freezone/text_node.py::create_freezone_story_script_agent": "language directive on the task",
+    "freezone/text_node.py::create_freezone_video_story_script_agent": "language directive on the task",
+    "freezone/text_node.py::create_freezone_text_writer_agent": "free text in the language the user asks for",
+    # Recipes belong to the account (cache under _account/), not to a project.
+    "freezone/recipe_runtime.py::_run_recipe_compiler": "account-level recipe; follows the user's own prompt",
+    "freezone/recipe_runtime.py::generate_recipe_text": "account-level recipe; follows the user's own prompt",
+    "generators/style_analyzer.py::__init__": "English name plus a Chinese display label by design",
+    "director_world/staging_prop_ai.py::create_staging_prop_agent": "English prompt; the name follows the user's hint",
+    "seedance2_i2v/h3_prompt.py::create_h3_prompt_composer_agent": "English prompt; dialogue tag follows the language",
 }
 
 
@@ -322,3 +324,48 @@ def test_identity_appearance_labels_get_an_explicit_english_rule():
     assert "appearance_details, face_description, body_type" in rule
     assert "never output Chinese characters" in rule
     assert "同样必须使用中文" in _appearance_label_rule("zh")
+
+
+# ── Freezone directives ─────────────────────────────────────────────────────
+
+
+def test_the_directive_is_empty_for_chinese_and_overrides_for_english():
+    from novelvideo.utils.language_guard import output_language_directive
+
+    assert output_language_directive("zh") == ""
+    directive = output_language_directive("en", keep="the shot sizes")
+    assert "overrides every earlier instruction" in directive
+    assert "English" in directive and "the shot sizes" in directive
+
+
+def test_story_script_tasks_end_with_the_language_directive_for_english():
+    from novelvideo.freezone import text_node
+
+    for build, args in (
+        (text_node.build_freezone_story_script_task, {"source_text": "A scene.", "prompt": ""}),
+        (text_node.build_freezone_video_story_script_task, {"frame_count": 3, "prompt": ""}),
+        (text_node.build_freezone_character_story_script_task, {"image_count": 1, "prompt": ""}),
+    ):
+        chinese = build(**args)
+        english = build(**args, language="en")
+        assert english.startswith(chinese)
+        assert "Output language" in english and "Output language" not in chinese
+
+
+def test_mark_and_reverse_prompt_tasks_follow_the_project_language():
+    from novelvideo.freezone.image_node import build_image_reverse_prompt_task
+    from novelvideo.freezone.mark_node import build_mark_detection_task
+
+    assert "Output language" in build_mark_detection_task(language="en")
+    assert "Output language" not in build_mark_detection_task()
+    assert "Output language" in build_image_reverse_prompt_task("", "en")
+    assert "Output language" not in build_image_reverse_prompt_task("")
+
+
+def test_video_analysis_labels_and_prompts_follow_the_project_language():
+    from novelvideo.freezone import jobs
+
+    assert jobs._BREAKDOWN_LABELS["zh"]["storyboard"] == "分镜组"
+    assert not foreign_han_runs(" ".join(jobs._BREAKDOWN_LABELS["en"].values()))
+    assert jobs._analysis_language_directive("zh") == ""
+    assert "enumerated values" in jobs._analysis_language_directive("en")

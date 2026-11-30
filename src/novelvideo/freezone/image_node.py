@@ -12,13 +12,17 @@ from novelvideo.freezone.vision_gateway import (
 )
 from novelvideo.egress_context import TrustedEgressContext
 from novelvideo.official_defaults import DEFAULT_FREEZONE_VISION_MODEL
+from novelvideo.utils.language_guard import output_language_directive
+from novelvideo.utils.source_language import AssetLanguage
 
 DEFAULT_IMAGE_REVERSE_PROMPT_INSTRUCTION = (
     "根据图片生成结构化中文提示词，包括主体描述、环境、光影、镜头语言、风格关键词。"
 )
 
 
-def build_image_reverse_prompt_task(instruction: str = "") -> str:
+def build_image_reverse_prompt_task(
+    instruction: str = "", language: AssetLanguage = "zh"
+) -> str:
     lines = [
             "你是一个图片节点提示词反推助手。",
             "我会给你一张图片，请根据图片内容反推出一段直接可用于文生图或图生图的中文提示词。",
@@ -32,16 +36,17 @@ def build_image_reverse_prompt_task(instruction: str = "") -> str:
     clean_instruction = str(instruction or "").strip()
     if clean_instruction:
         lines.extend(["用户补充要求：", clean_instruction])
-    return "\n".join(lines)
+    return "\n".join(lines) + output_language_directive(language)
 
 
 async def reverse_prompt_from_image(
     *,
     image_path: Path,
     instruction: str = "",
+    language: AssetLanguage = "zh",
     egress_context: TrustedEgressContext | None = None,
 ) -> str:
-    prompt = build_image_reverse_prompt_task(instruction)
+    prompt = build_image_reverse_prompt_task(instruction, language)
     image_bytes = image_path.read_bytes()
     from novelvideo.freezone.presets import (
         complete_freezone_vision_egress,

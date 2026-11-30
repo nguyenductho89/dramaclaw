@@ -16,6 +16,8 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
 from novelvideo.egress_context import TrustedEgressContext
+from novelvideo.utils.language_guard import output_language_directive
+from novelvideo.utils.source_language import AssetLanguage
 from novelvideo.model_gateway_runtime import (
     current_model_gateway_context,
     model_gateway_output_retries,
@@ -469,11 +471,21 @@ def _character_ref_block(
     )
 
 
+def _story_script_language(language: AssetLanguage) -> str:
+    # The table's shot sizes (`近景 / 特写`), the `无` placeholder and the bracketed
+    # prompt segments are the format later steps read; only the wording is localised.
+    return output_language_directive(
+        language,
+        keep="the shot-size column values, the `无` placeholder and the field names",
+    )
+
+
 def build_freezone_story_script_task(
     *,
     source_text: str,
     prompt: str,
     character_refs: Sequence[Mapping[str, Any]] | None = None,
+    language: AssetLanguage = "zh",
 ) -> str:
     """构建故事脚本生成任务。"""
     parts = [
@@ -487,7 +499,7 @@ def build_freezone_story_script_task(
         parts.append(character_block)
     parts.append(_STORY_SCRIPT_STYLE_HINT)
     parts.append(f"源剧本内容：\n{source_text.strip()}")
-    return "\n\n".join(parts)
+    return "\n\n".join(parts) + _story_script_language(language)
 
 
 def build_freezone_video_story_script_task(
@@ -496,6 +508,7 @@ def build_freezone_video_story_script_task(
     prompt: str,
     duration_sec: float | None = None,
     character_refs: Sequence[Mapping[str, Any]] | None = None,
+    language: AssetLanguage = "zh",
 ) -> str:
     """构建「视频参考生成分镜脚本」任务。
 
@@ -526,7 +539,7 @@ def build_freezone_video_story_script_task(
     if character_block:
         parts.append(character_block)
     parts.append(_STORY_SCRIPT_STYLE_HINT)
-    return "\n\n".join(parts)
+    return "\n\n".join(parts) + _story_script_language(language)
 
 
 def build_freezone_character_story_script_task(
@@ -535,6 +548,7 @@ def build_freezone_character_story_script_task(
     prompt: str,
     source_text: str = "",
     character_refs: Sequence[Mapping[str, Any]] | None = None,
+    language: AssetLanguage = "zh",
 ) -> str:
     """构建「角色参考图生成分镜脚本」任务。
 
@@ -559,7 +573,7 @@ def build_freezone_character_story_script_task(
     parts.append(_STORY_SCRIPT_STYLE_HINT)
     if source_text.strip():
         parts.append(f"源剧本内容：\n{source_text.strip()}")
-    return "\n\n".join(parts)
+    return "\n\n".join(parts) + _story_script_language(language)
 
 
 async def generate_freezone_story_script(
@@ -568,6 +582,7 @@ async def generate_freezone_story_script(
     prompt: str = "",
     model: str | None = None,
     character_refs: Sequence[Mapping[str, Any]] | None = None,
+    language: AssetLanguage = "zh",
     egress_context: TrustedEgressContext | None = None,
 ):
     """执行故事脚本生成（文本 / 角色图模式）。"""
@@ -578,6 +593,7 @@ async def generate_freezone_story_script(
         source_text=source_text,
         prompt=prompt,
         character_refs=character_refs,
+        language=language,
     )
     from novelvideo.model_gateway_runtime import model_gateway_request_scope
 
@@ -632,6 +648,7 @@ async def generate_freezone_story_script_with_vision(
     prompt: str = "",
     duration_sec: float | None = None,
     character_refs: Sequence[Mapping[str, Any]] | None = None,
+    language: AssetLanguage = "zh",
     egress_context: TrustedEgressContext | None = None,
 ):
     """带图的分镜脚本生成：视频关键帧 / 角色参考图 → 结构化脚本表。
@@ -662,6 +679,7 @@ async def generate_freezone_story_script_with_vision(
             prompt=prompt,
             duration_sec=duration_sec,
             character_refs=character_refs,
+            language=language,
         )
     else:
         # 只有角色图：剧情从提示词 / 可选源剧本来，图片只钉角色长相。
@@ -671,6 +689,7 @@ async def generate_freezone_story_script_with_vision(
             prompt=prompt,
             source_text=source_text,
             character_refs=character_refs,
+            language=language,
         )
 
     vision_inputs = await load_compact_vision_inputs((*frames, *character_images))

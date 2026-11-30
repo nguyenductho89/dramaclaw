@@ -524,6 +524,7 @@ from novelvideo.video_billing import (
 from novelvideo.task_state import get_task_manager
 from novelvideo.utils.background_anchor import copy_to_beat_selected_background
 from novelvideo.utils.document_parsers import count_billable_text_chars
+from novelvideo.utils.source_language import project_asset_language
 from novelvideo.utils.path_resolver import (
     PathResolver,
     canonical_beat_director_env_only_path,
@@ -9320,6 +9321,7 @@ def _start_freezone_story_script_task(
                     source_text=source_text,
                     prompt=prompt,
                     character_refs=character_refs,
+                    language=project_asset_language(project_dir),
                 )
             else:
                 data = await generate_freezone_story_script(
@@ -9327,6 +9329,7 @@ def _start_freezone_story_script_task(
                     prompt=prompt,
                     model=model,
                     character_refs=character_refs,
+                    language=project_asset_language(project_dir),
                 )
             bind_story_script_assets(data, character_refs=character_refs)
             out = _story_script_output_path(project_dir, job_id)
@@ -9545,6 +9548,7 @@ def _start_freezone_image_reverse_prompt_task(
             prompt = await reverse_prompt_from_image(
                 image_path=source_path,
                 instruction=instruction,
+                language=project_asset_language(project_dir),
             )
             out = _image_reverse_prompt_output_path(project_dir, job_id)
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -10531,6 +10535,7 @@ async def freezone_mark_detect(
                 box_y=body.box_y,
                 box_width=body.box_width,
                 box_height=body.box_height,
+                language=project_asset_language(project_dir),
             )
         except Exception as exc:
             if reservation_id:

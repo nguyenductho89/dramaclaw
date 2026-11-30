@@ -33,6 +33,8 @@ from PIL import Image
 from novelvideo.shared.failure_signals import with_upstream_status
 from novelvideo.freezone.paths import output_path_for_job, outputs_dir
 from novelvideo.freezone.video_slowdown import slowdown_factor
+from novelvideo.utils.language_guard import output_language_directive
+from novelvideo.utils.source_language import AssetLanguage, project_asset_language
 from novelvideo.egress_context import (
     TrustedEgressContext,
     ambient_organization_egress_context,
@@ -2041,6 +2043,33 @@ async def run_freezone_extract_frames(
 # ============================================================
 
 
+# The tables the models fill in name their enumerations in Chinese (shot size,
+# camera angle and movement, depth of field) and later steps match on them, so
+# only the free text follows the project language.
+_ANALYSIS_KEEP = (
+    "the enumerated values (shot size, camera angle, camera movement, depth of "
+    "field, mood and color-tone words), the numbers and the JSON keys"
+)
+
+
+def _analysis_language_directive(language: AssetLanguage) -> str:
+    return output_language_directive(language, keep=_ANALYSIS_KEEP)
+
+
+_BREAKDOWN_LABELS: dict[str, dict[str, str]] = {
+    "zh": {
+        "storyboard": "分镜组",
+        "motion": "动态｜运镜动作参考",
+        "music": "音乐｜BGM参考片段",
+    },
+    "en": {
+        "storyboard": "Storyboard group",
+        "motion": "Motion | camera movement reference",
+        "music": "Music | BGM reference clip",
+    },
+}
+
+
 SHOT_ANALYSIS_PROMPT = """你是一个专业的电影分镜师。下面给你一组视频关键帧（按时间顺序），请逐帧分析每帧的电影语言。
 
 对每帧输出一个 JSON 对象，字段：
@@ -2256,7 +2285,7 @@ async def run_freezone_analyze_shots(
         )
         if mode == "video_story"
         else SHOT_ANALYSIS_PROMPT
-    )
+    ) + _analysis_language_directive(project_asset_language(project_dir))
 
     del api_key
     frame_inputs = await load_compact_vision_inputs(
@@ -2878,11 +2907,12 @@ async def run_freezone_video_breakdown(
             frameCount=len(frame_paths),
         ),
     )
+    language = project_asset_language(project_dir)
     prompt = build_video_breakdown_prompt(
         frame_count=len(frame_paths),
         duration_sec=total_duration,
         group_size=storyboard_group_size,
-    )
+    ) + _analysis_language_directive(language)
     images = await load_compact_vision_inputs(
         [path for path in frame_paths if path.exists()]
     )
@@ -2997,7 +3027,10 @@ async def run_freezone_video_breakdown(
                 )
                 shot["code"] = f"S{code:02d}"
                 shot["image_path"] = str(image_path)
-        payload["storyboard"] = {"label": "分镜组", "groups": groups}
+        payload["storyboard"] = {
+            "label": _BREAKDOWN_LABELS[language]["storyboard"],
+            "groups": groups,
+        }
 
     # ---- 动态：按运镜切视频片段 ----------------------------------------
     if "motion" in wanted:
@@ -3051,7 +3084,10 @@ async def run_freezone_video_breakdown(
                     "preview_image_path": str(preview_path),
                 }
             )
-        payload["motion"] = {"label": "动态｜运镜动作参考", "clips": clips}
+        payload["motion"] = {
+            "label": _BREAKDOWN_LABELS[language]["motion"],
+            "clips": clips,
+        }
 
     # ---- 音乐：从原片截一段 BGM ----------------------------------------
     if "music" in wanted:
@@ -3093,7 +3129,10 @@ async def run_freezone_video_breakdown(
                     "audio_path": str(audio_path),
                 }
         # clip 为 None 表示源片没有音轨（或短到截不出来），前端据此不建音频节点。
-        payload["music"] = {"label": "音乐｜BGM参考片段", "clip": clip}
+        payload["music"] = {
+            "label": _BREAKDOWN_LABELS[language]["music"],
+            "clip": clip,
+        }
 
     out_file = out_dir / "breakdown.json"
     out_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

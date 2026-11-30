@@ -20,8 +20,11 @@ order, so a forward-only scan cannot match an earlier occurrence.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field, replace
 from typing import Literal
+
+from novelvideo.utils.source_language import AssetLanguage
 
 SectionType = Literal["scene", "chapter", "window"]
 
@@ -35,6 +38,40 @@ _WINDOW_OVERLAP = 200
 # same few seconds whether it carries 300 characters or 3000, so packing is
 # what keeps a screenplay of many small scenes from being all latency.
 _TARGET_CHUNK_CHARS = 3000
+
+
+_SECTION_LABEL_PATTERNS = (
+    (re.compile(r"^(?P<first>.+) 等 (?P<count>\d+) 段$"), "{first} and {rest} more"),
+    (re.compile(r"^第(?P<n>\d+)章$"), "Chapter {n}"),
+    (re.compile(r"^片段 (?P<n>\d+)$"), "Part {n}"),
+)
+_SECTION_LABEL_WORDS = {"片头": "Opening", "卷首": "Prologue"}
+
+
+def localize_section_label(label: str, language: AssetLanguage) -> str:
+    """The chunk label the model reads, in the project language.
+
+    Labels are made by the chunker in Chinese (``片头``, ``第3章``, ``… 等 3 段``) and stored
+    as such; only what is sent to the model is translated, so stored results stay
+    valid. Headings that came from the source text are left alone.
+    """
+    if language != "en":
+        return label
+    suffix = ""
+    match = re.match(r"^(?P<base>.*?)(?P<part>\(\d+\))$", label)
+    if match:
+        label, suffix = match["base"], match["part"]
+    if label in _SECTION_LABEL_WORDS:
+        return _SECTION_LABEL_WORDS[label] + suffix
+    for pattern, template in _SECTION_LABEL_PATTERNS:
+        found = pattern.match(label)
+        if found:
+            values = found.groupdict()
+            if "count" in values:
+                values["first"] = localize_section_label(values["first"], language)
+                values["rest"] = str(int(values["count"]) - 1)
+            return template.format(**values) + suffix
+    return label + suffix
 
 
 @dataclass(frozen=True)

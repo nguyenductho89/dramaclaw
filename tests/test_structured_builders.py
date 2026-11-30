@@ -1180,7 +1180,7 @@ async def test_rarely_seen_candidates_get_source_context():
     agent = AdjudicatorAgent()
 
     await adjudicate_characters(
-        [_merged("郑旭阳", 38), rare], source_text=source, agent=agent
+        [_merged("郑旭阳", 38), rare], source_text=source, agent=agent, language="zh"
     )
     assert "上下文" in agent.prompt
     # The formal name sits next to the nickname, which is what makes the link

@@ -368,3 +368,120 @@ def test_video_analysis_labels_and_prompts_follow_the_project_language():
     assert not foreign_han_runs(" ".join(jobs._BREAKDOWN_LABELS["en"].values()))
     assert jobs._analysis_language_directive("zh") == ""
     assert "enumerated values" in jobs._analysis_language_directive("en")
+
+
+# ── the character build is English end to end for English projects ──────────
+
+
+def test_english_character_prompts_contain_no_chinese():
+    from novelvideo import structured_extraction as se
+
+    for prompt in (
+        se.CHARACTER_EXTRACTION_SYSTEM_PROMPT_EN,
+        se.ADJUDICATION_SYSTEM_PROMPT_EN,
+        se.CHARACTER_APPEARANCE_SYSTEM_PROMPT_EN,
+    ):
+        assert not foreign_han_runs(prompt)
+    # The Chinese prompts are the ones Chinese projects keep using.
+    assert foreign_han_runs(se.CHARACTER_EXTRACTION_SYSTEM_PROMPT)
+
+
+def test_english_output_schemas_carry_no_chinese_descriptions():
+    import json
+
+    from novelvideo import structured_extraction as se
+
+    for model in (
+        se.ChunkCharacterOutputEN,
+        se.CharacterAdjudicationEN,
+        se.CharacterAppearanceListEN,
+    ):
+        assert not foreign_han_runs(json.dumps(model.model_json_schema(), ensure_ascii=False)), model
+    # Same tool name for the model as the Chinese variant, and a compatible shape.
+    assert se.CharacterAppearanceListEN.model_json_schema()["title"] == "CharacterAppearanceList"
+    assert issubclass(se.ChunkCharacterOutputEN, se.ChunkCharacterOutput)
+
+
+async def test_the_english_appearance_request_is_english_around_the_source_text():
+    from novelvideo.structured_extraction import MergedCharacter, enrich_character_appearances
+
+    prompts: list[str] = []
+
+    class Agent_:
+        async def run(self, prompt):
+            prompts.append(prompt)
+            return type("R", (), {"output": type("O", (), {"characters": []})()})()
+
+    cast = MergedCharacter(
+        name="Maya", gender="female", description="A woman at the station.",
+        evidence=[{"quote": "Maya runs down the stairs."}],
+    )
+    await enrich_character_appearances([cast], agent=Agent_(), synopsis="EPISODE 1", output_language="en")
+    await enrich_character_appearances([cast], agent=Agent_(), synopsis="EPISODE 1", output_language="zh")
+
+    assert not foreign_han_runs(prompts[0])
+    assert "### Character: Maya" in prompts[0] and "Source excerpts:" in prompts[0]
+    assert "### 角色：Maya" in prompts[1]
+
+
+def test_english_adjudication_prompt_is_english():
+    from novelvideo.structured_extraction import MergedCharacter, _adjudication_prompt
+
+    item = MergedCharacter(
+        name="Maya", gender="female", description="At the station.",
+        evidence=[{"evidence_text": "Maya runs.", "source_start": 0, "source_end": 4}],
+    )
+
+    assert not foreign_han_runs(_adjudication_prompt([item], "Maya runs.", "en"))
+    assert foreign_han_runs(_adjudication_prompt([item], "Maya runs.", "zh"))
+
+
+def test_each_character_agent_uses_the_prompt_and_schema_of_its_language(monkeypatch):
+    from pydantic_ai.models.test import TestModel
+
+    from novelvideo import config
+    from novelvideo import structured_extraction as se
+
+    monkeypatch.setattr(config, "get_newapi_text_pydantic_model", lambda *a, **k: TestModel())
+    cases = {
+        "extraction": (
+            se._create_character_extraction_agent,
+            {"en": (se.CHARACTER_EXTRACTION_SYSTEM_PROMPT_EN, se.ChunkCharacterOutputEN),
+             "zh": (se.CHARACTER_EXTRACTION_SYSTEM_PROMPT, se.ChunkCharacterOutput)},
+        ),
+        "adjudication": (
+            se._create_adjudication_agent,
+            {"en": (se.ADJUDICATION_SYSTEM_PROMPT_EN, se.CharacterAdjudicationEN),
+             "zh": (se.ADJUDICATION_SYSTEM_PROMPT, se.CharacterAdjudication)},
+        ),
+        "appearance": (
+            se._create_character_appearance_agent,
+            {"en": (se.CHARACTER_APPEARANCE_SYSTEM_PROMPT_EN, se.CharacterAppearanceListEN),
+             "zh": (se.CHARACTER_APPEARANCE_SYSTEM_PROMPT, se.CharacterAppearanceList)},
+        ),
+    }
+    for name, (create, expected) in cases.items():
+        for language, (prompt, output_type) in expected.items():
+            agent = create(None, language)
+            assert agent._system_prompts == (prompt,), (name, language)
+            assert agent.output_type is output_type, (name, language)
+
+
+@pytest.mark.parametrize(
+    ("label", "english"),
+    [
+        ("片头", "Opening"),
+        ("卷首", "Prologue"),
+        ("第3章", "Chapter 3"),
+        ("片段 2", "Part 2"),
+        ("片头 等 3 段", "Opening and 2 more"),
+        ("INT. CHICAGO L TRAIN CAR - NIGHT 等 2 段", "INT. CHICAGO L TRAIN CAR - NIGHT and 1 more"),
+        ("第3章(2)", "Chapter 3(2)"),
+        ("INT. KITCHEN - DAY", "INT. KITCHEN - DAY"),  # a heading from the source stays
+    ],
+)
+def test_chunk_labels_are_translated_for_the_model_only(label, english):
+    from novelvideo.story_analysis import localize_section_label
+
+    assert localize_section_label(label, "en") == english
+    assert localize_section_label(label, "zh") == label

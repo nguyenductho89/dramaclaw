@@ -29,9 +29,9 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, Callable, Iterable, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from novelvideo.story_analysis import SourceChunk
+from novelvideo.story_analysis import SourceChunk, localize_section_label
 from novelvideo.utils.bounded_concurrency import (
     default_llm_concurrency,
     map_bounded,
@@ -107,6 +107,51 @@ class CharacterCandidate(BaseModel):
 
 class ChunkCharacterOutput(BaseModel):
     characters: list[CharacterCandidate] = Field(default_factory=list)
+
+
+class CharacterEvidenceEN(CharacterEvidence):
+    quote: str = Field(
+        description="One complete quotation from the source, copied verbatim from the input text"
+    )
+    kind: str = Field(default="mention", description="mention / dialogue / description")
+
+
+class CharacterCandidateEN(CharacterCandidate):
+    name: str = Field(description="How this excerpt refers to the character, as written in the source")
+    aliases: list[str] = Field(
+        default_factory=list, description="Only aliases this excerpt states outright"
+    )
+    appellations: list[str] = Field(
+        default_factory=list,
+        description="Other ways this excerpt addresses the character (nicknames, job titles, honorifics); each must appear verbatim in this excerpt",
+    )
+    gender: str = Field(default="", description="male / female / empty string when unknown")
+    description: str = Field(default="", description="A short description this excerpt supports")
+    evidence: list[CharacterEvidenceEN] = Field(default_factory=list)
+
+
+class ChunkCharacterOutputEN(ChunkCharacterOutput):
+    model_config = ConfigDict(title="ChunkCharacterOutput")
+
+    characters: list[CharacterCandidateEN] = Field(default_factory=list)
+
+
+CHARACTER_EXTRACTION_SYSTEM_PROMPT_EN = """You are a character extractor for scripts and novels. The input is one excerpt from a work.
+
+Judge only from this excerpt; do not infer anything beyond it.
+
+Rules:
+- name: use the form of address that appears in this excerpt, exactly as written; never translate or rewrite it.
+- Give every character at least one evidence.quote: a complete sentence that appears verbatim in this excerpt.
+- Never invent a quotation. Do not output a character that has no basis in the excerpt.
+- aliases: only aliases the excerpt states outright, for example "Lin Mo, also called Little Mo".
+- appellations: other ways the excerpt clearly addresses this character: nicknames, job titles, honorifics.
+  For example, if "Mrs. Zheng" and "Boss Zheng" in this excerpt both refer to Zheng Yuqin, list them under Zheng Yuqin's appellations.
+  Each one must appear verbatim in this excerpt; never invent one.
+  Fill it only when the context of this excerpt shows whom it points to; otherwise leave it out.
+- If you are unsure whether two forms of address are the same person, output two characters; do not merge them.
+- Narration, voice-over and camera directions are not characters.
+- Groups (the crowd, the soldiers, the villagers) are not characters."""
 
 
 CHARACTER_EXTRACTION_SYSTEM_PROMPT = """你是剧本/小说的角色抽取器。输入是作品中的一个片段。
@@ -187,6 +232,7 @@ def _create_character_extraction_agent(
     )
     from novelvideo.model_gateway_runtime import model_gateway_output_retries
 
+    english = language == "en"
     return attach_language_guard(
         Agent(
             get_newapi_text_pydantic_model(
@@ -194,9 +240,13 @@ def _create_character_extraction_agent(
                 "gemini-3-flash-preview",
                 capability="text.generate.agent",
             ),
-            system_prompt=CHARACTER_EXTRACTION_SYSTEM_PROMPT,
+            system_prompt=(
+                CHARACTER_EXTRACTION_SYSTEM_PROMPT_EN
+                if english
+                else CHARACTER_EXTRACTION_SYSTEM_PROMPT
+            ),
             model_settings=get_newapi_structured_output_model_settings(),
-            output_type=ChunkCharacterOutput,
+            output_type=ChunkCharacterOutputEN if english else ChunkCharacterOutput,
             retries={"output": model_gateway_output_retries(2)},
             name="Structured Character Extractor",
         ),
@@ -397,7 +447,7 @@ async def extract_characters_from_chunks(
         if adjudicate:
             merged = await adjudicate_characters(
                 merged, source_text=source_text, roster=roster,
-                agent=adjudication_agent, on_log=log,
+                agent=adjudication_agent, on_log=log, language=language,
             )
         return merged, []
 
@@ -407,7 +457,11 @@ async def extract_characters_from_chunks(
         output = await _run_structured(
             runner,
             f"{asset_language_instruction(language)}\n\n"
-            f"【片段 {chunk.section_label}】\n{chunk.text}",
+            + (
+                f"[Excerpt {localize_section_label(chunk.section_label, language)}]\n{chunk.text}"
+                if language == "en"
+                else f"【片段 {chunk.section_label}】\n{chunk.text}"
+            ),
         )
         if on_chunk_done:
             await _maybe_await(on_chunk_done(chunk, output))
@@ -442,7 +496,7 @@ async def extract_characters_from_chunks(
         # set, not another pass over the source.
         merged = await adjudicate_characters(
             merged, source_text=source_text, roster=roster,
-            agent=adjudication_agent, on_log=log,
+            agent=adjudication_agent, on_log=log, language=language,
         )
     return merged, failures
 
@@ -856,6 +910,42 @@ class CharacterAdjudication(BaseModel):
     )
 
 
+class SamePersonGroupEN(SamePersonGroup):
+    canonical_name: str = Field(description="The group's main name; must come from the candidate list")
+    alias_names: list[str] = Field(
+        default_factory=list,
+        description="Other candidate names that refer to the same person; must come from the candidate list",
+    )
+    reason: str = Field(default="", description="The basis for the decision, citing clues in the evidence")
+
+
+class CharacterAdjudicationEN(CharacterAdjudication):
+    model_config = ConfigDict(title="CharacterAdjudication")
+
+    groups: list[SamePersonGroupEN] = Field(default_factory=list)
+    non_characters: list[str] = Field(
+        default_factory=list,
+        description="Candidates that are not people at all, such as titles, groups or insults",
+    )
+
+
+ADJUDICATION_SYSTEM_PROMPT_EN = """You are a character identity adjudicator.
+
+The input is character candidates extracted excerpt by excerpt from the same work. Each candidate comes with how often it appears in the source and a few quotations from it.
+
+You have two tasks only:
+1. Decide which candidates actually refer to the same person, group them, and choose the canonical name.
+2. Point out which candidates are not people at all.
+
+Rules:
+- Use only candidate names that appear in the input; never invent a new name.
+- canonical_name must be one of the group's candidates; prefer the one that appears most often in the source and looks most like a formal name.
+- Merge only when the evidence supports it. "Mr. Chen" and "Chen Qing" may be merged only if there is a clue that they are the same person.
+- Do not merge two candidates that both have plenty of independent evidence and show no link.
+- A title, job, group or insult (such as "young miss", "school bully", "jinx") that only addresses a known character should be merged into that character; if you cannot tell whom it addresses, put it in non_characters.
+- When unsure, neither merge nor put it in non_characters. Missing a merge only leaves a duplicate; a wrong merge destroys data."""
+
+
 ADJUDICATION_SYSTEM_PROMPT = """你是角色归一裁决器。
 
 输入是从同一部作品中逐段抽取出的角色候选，每个候选附带它在原文中的出现次数和几条原文引用。
@@ -874,7 +964,9 @@ ADJUDICATION_SYSTEM_PROMPT = """你是角色归一裁决器。
 - 不确定就不要合并，也不要放进 non_characters。漏合并只是留下重复项，错合并会毁掉数据。"""
 
 
-def _create_adjudication_agent(agent: Any = None):
+def _create_adjudication_agent(
+    agent: Any = None, language: AssetLanguage = DEFAULT_ASSET_LANGUAGE
+):
     if agent is not None:
         return agent
 
@@ -891,15 +983,19 @@ def _create_adjudication_agent(agent: Any = None):
             "gemini-3-flash-preview",
             capability="text.generate.agent",
         ),
-        system_prompt=ADJUDICATION_SYSTEM_PROMPT,
+        system_prompt=(
+            ADJUDICATION_SYSTEM_PROMPT_EN if language == "en" else ADJUDICATION_SYSTEM_PROMPT
+        ),
         model_settings=get_newapi_structured_output_model_settings(),
-        output_type=CharacterAdjudication,
+        output_type=CharacterAdjudicationEN if language == "en" else CharacterAdjudication,
         name="Structured Character Adjudicator",
     )
 
 
 def _adjudication_prompt(
-    merged: list[MergedCharacter], source_text: str = ""
+    merged: list[MergedCharacter],
+    source_text: str = "",
+    language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
 ) -> str:
     """Describe every candidate, with enough context to link nicknames to names.
 
@@ -909,13 +1005,21 @@ def _adjudication_prompt(
     get a window of the source around their occurrences — the same co-occurrence
     signal a graph search would surface, taken straight from the text.
     """
+    english = language == "en"
     lines: list[str] = []
     for item in merged:
-        detail = f"- {item.name}（出现 {len(item.evidence)} 次）"
-        if item.gender:
-            detail += f"，性别 {item.gender}"
-        if item.description:
-            detail += f"，{item.description}"
+        if english:
+            detail = f"- {item.name} (appears {len(item.evidence)} times)"
+            if item.gender:
+                detail += f", gender {item.gender}"
+            if item.description:
+                detail += f", {item.description}"
+        else:
+            detail = f"- {item.name}（出现 {len(item.evidence)} 次）"
+            if item.gender:
+                detail += f"，性别 {item.gender}"
+            if item.description:
+                detail += f"，{item.description}"
         lines.append(detail)
 
         rare = len(item.evidence) <= _CONTEXT_WINDOW_EVIDENCE_THRESHOLD
@@ -925,9 +1029,15 @@ def _adjudication_prompt(
                 start = max(0, int(evidence["source_start"]) - _CONTEXT_WINDOW_CHARS)
                 end = min(len(source_text), int(evidence["source_end"]) + _CONTEXT_WINDOW_CHARS)
                 window = source_text[start:end].replace("\n", " ")
-                lines.append(f"    上下文：…{window}…")
+                lines.append(f"    {'Context' if english else '上下文'}：…{window}…")
             else:
-                lines.append(f"    原文：{evidence['evidence_text']}")
+                lines.append(f"    {'Source' if english else '原文'}：{evidence['evidence_text']}")
+    if english:
+        return (
+            "Below are the character candidates from the same work. A candidate that "
+            "appears rarely is usually a nickname, job title or honorific of a main "
+            "character; use the context to decide whom it points to:\n" + "\n".join(lines)
+        )
     return (
         "以下是同一部作品的角色候选。出现次数少的候选通常是某个主要角色的"
         "昵称、职务或称号，请利用上下文判断它指向谁：\n" + "\n".join(lines)
@@ -953,6 +1063,7 @@ async def adjudicate_characters(
     roster: Optional[set[str]] = None,
     agent: Any = None,
     on_log: Optional[Callable[[str], None]] = None,
+    language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
 ) -> list[MergedCharacter]:
     """Resolve cross-chunk identity that per-chunk extraction cannot see.
 
@@ -974,8 +1085,8 @@ async def adjudicate_characters(
 
     by_name = {item.name: item for item in merged}
     try:
-        result = (await _create_adjudication_agent(agent).run(
-            _adjudication_prompt(merged, source_text)
+        result = (await _create_adjudication_agent(agent, language).run(
+            _adjudication_prompt(merged, source_text, language)
         )).output
     except Exception as exc:  # noqa: BLE001 - degrade to the rule-only result
         log(f"⚠️ 归一裁决失败，保留规则归一结果: {exc}")
@@ -1086,6 +1197,54 @@ class CharacterAppearanceList(BaseModel):
     characters: list[CharacterAppearance] = Field(default_factory=list)
 
 
+class CharacterAppearanceEN(CharacterAppearance):
+    name: str = Field(description="The character's main name; must match the supplied name exactly")
+    role: str = Field(
+        default="",
+        description="The character's role, such as protagonist, best friend, ex-boyfriend, queen",
+    )
+    is_main: bool = Field(
+        default=False, description="Whether this is the narrating protagonist or first-person narrator"
+    )
+    age_group: str = Field(
+        default="youth", description="Age band; must be one of child / youth / middle / elder"
+    )
+    body_type: str = Field(
+        default="",
+        description="Build, such as slim and tall, sturdy and broad-shouldered, petite and delicate",
+    )
+    face_prompt: str = Field(
+        default="",
+        description="Face features only (hair, eyes, skin, face shape), with no clothing",
+    )
+
+
+class CharacterAppearanceListEN(CharacterAppearanceList):
+    model_config = ConfigDict(title="CharacterAppearanceList")
+
+    characters: list[CharacterAppearanceEN] = Field(default_factory=list)
+
+
+CHARACTER_APPEARANCE_SYSTEM_PROMPT_EN = """You are a character appearance designer. The input is characters already confirmed in a work, plus excerpts from the source about them.
+
+Complete the appearance profile for each character. Reasonable inference is allowed at this step, but it must agree with the excerpts given and never contradict the source.
+role, body_type and face_prompt must use the output language the user message specifies.
+
+For each character give:
+1. name: must match the supplied name letter for letter; never rewrite, translate or merge it.
+2. role: the character's role (for example protagonist, best friend, ex-boyfriend, queen, homeroom teacher).
+3. is_main: whether this is the narrating protagonist or first-person narrator. At most one in the whole batch may be true; if you cannot tell, make them all false.
+4. age_group: must be one of child / youth / middle / elder.
+   Do not split a character's childhood or old-age form into another entry; take the age band of the period that matters most in the story.
+5. body_type: a description of the build.
+6. face_prompt: face features only.
+   Format: [gender], [age band], [hair style and color], [eye features], [skin tone], [face shape / bone structure]
+   Example: "female, in her twenties, long black hair in a ponytail, black almond eyes, wheat-toned skin, oval face"
+   ⚠️ Never describe clothing, accessories or setting in face_prompt. Clothing is handled separately by the later identity planning step.
+
+Do not add characters, remove characters or merge characters. Return as many as the input gives."""
+
+
 CHARACTER_APPEARANCE_SYSTEM_PROMPT = """你是角色形象设定师。输入是一部作品中已经确认的角色，以及原文中关于他们的片段。
 
 为每个角色补全形象设定。这一步允许合理推断，但推断必须与给出的原文片段一致，不要与原文冲突。
@@ -1148,9 +1307,15 @@ def _create_character_appearance_agent(
                 "gemini-3-flash-preview",
                 capability="text.generate.agent",
             ),
-            system_prompt=CHARACTER_APPEARANCE_SYSTEM_PROMPT,
+            system_prompt=(
+                CHARACTER_APPEARANCE_SYSTEM_PROMPT_EN
+                if language == "en"
+                else CHARACTER_APPEARANCE_SYSTEM_PROMPT
+            ),
             model_settings=get_newapi_structured_output_model_settings(),
-            output_type=CharacterAppearanceList,
+            output_type=(
+                CharacterAppearanceListEN if language == "en" else CharacterAppearanceList
+            ),
             retries={"output": model_gateway_output_retries(2)},
             name="Structured Character Appearance",
         ),
@@ -1172,7 +1337,8 @@ def _create_character_appearance_agent(
 # 4: pass verified extraction evidence_text into appearance prompts.
 # 5: role / body_type / face_prompt follow the project language; older English
 #    projects stored Chinese labels that must not be replayed.
-CHARACTER_APPEARANCE_CACHE_VERSION = 5
+# 6: English projects get an English prompt, scaffolding and schema descriptions.
+CHARACTER_APPEARANCE_CACHE_VERSION = 6
 
 CHARACTER_APPEARANCE_CACHE_TYPE = "character_appearance"
 
@@ -1512,9 +1678,23 @@ async def enrich_character_appearances(
     # build and bearing outright. Extraction already chunks it, but only as one
     # span among many; handing it to this stage whole is what legacy did, and
     # it is the densest appearance source the source text has.
-    synopsis_section = f"\n\n【剧本梗概与人物设定原文】\n{synopsis}" if synopsis else ""
+    english = language == "en"
+    synopsis_header = (
+        "[Script synopsis and character bible, verbatim]" if english else "【剧本梗概与人物设定原文】"
+    )
+    synopsis_section = f"\n\n{synopsis_header}\n{synopsis}" if synopsis else ""
 
     def describe(item: "MergedCharacter") -> str:
+        if english:
+            aliases = ", ".join(sorted(item.aliases)) or "none"
+            quotes = "\n".join(f"- {quote}" for quote in _appearance_quotes(item)) or "- none"
+            return (
+                f"### Character: {item.name}\n"
+                f"Aliases: {aliases}\n"
+                f"Gender: {item.gender or 'unknown'}\n"
+                f"Known description: {item.description or 'none'}\n"
+                f"Source excerpts:\n{quotes}"
+            )
         aliases = "、".join(sorted(item.aliases)) or "无"
         quotes = "\n".join(f"- {quote}" for quote in _appearance_quotes(item)) or "- 无"
         return (
@@ -1530,8 +1710,13 @@ async def enrich_character_appearances(
             asset_language_instruction(language)
             + "\n"
             + appearance_label_rule(language)
-            + "\n\n请为下面每一个角色补全形象设定，"
-            "name 必须与给出的角色名完全一致，不要合并或遗漏：\n\n"
+            + (
+                "\n\nComplete the appearance profile for each character below. name must "
+                "match the supplied name exactly; do not merge or omit any:\n\n"
+                if english
+                else "\n\n请为下面每一个角色补全形象设定，"
+                "name 必须与给出的角色名完全一致，不要合并或遗漏：\n\n"
+            )
             + "\n\n".join(describe(item) for item in batch)
             + synopsis_section
         )

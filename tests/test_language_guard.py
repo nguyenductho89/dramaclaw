@@ -227,9 +227,15 @@ def test_a_structured_scene_build_never_builds_the_chinese_agent_directly():
             assert "_create_scene_enrichment_agent" in called, node.name
 
 
-def test_the_english_scene_agent_carries_the_language_guard():
+def test_the_english_scene_agent_carries_the_language_guard(monkeypatch):
+    from pydantic_ai.models.test import TestModel
+
     from novelvideo.cognee import pipeline
 
+    # No gateway credentials are saved on a clean install; the agent only needs a model.
+    monkeypatch.setattr(
+        "novelvideo.config.get_newapi_text_pydantic_model", lambda *a, **k: TestModel()
+    )
     agent = pipeline._create_scene_enrichment_agent("en")
 
     assert agent._output_validators  # the Chinese-leak check is attached

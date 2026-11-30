@@ -148,11 +148,7 @@ _CALL_NAMES = {"Agent", "acompletion", "call_freezone_vision_model"}
 # be added without a reason, and an entry whose module now scopes its language (or no
 # longer calls a model) fails the second test, so the list only shrinks.
 UNSCOPED_MODULES = {
-    # Dead code (no caller): removed in the dead-code step.
-    "agents/character_fixer.py": "dead code",
-    "agents/character_reviewer.py": "dead code",
-    "agents/episode_fixer.py": "dead code",
-    "agents/episode_reviewer.py": "dead code",
+    # Dead code with tests that still pin it, or only partly dead.
     "agents/video_prompt_builder.py": "dead code",
     "agents/episode_planner.py": "legacy planning_mode=ai only",
     "agents/global_video_optimizer.py": "reviewer is dead code; the detector sends identity ids only",

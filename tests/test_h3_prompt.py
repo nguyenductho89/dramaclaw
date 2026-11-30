@@ -269,7 +269,7 @@ async def test_agent_run_returns_plain_text(monkeypatch):
             assert "Output only the final prompt" in task
             return SimpleNamespace(output=VALID_PROMPT)
 
-    monkeypatch.setattr(h3_prompt, "create_h3_prompt_composer_agent", lambda: FakeAgent())
+    monkeypatch.setattr(h3_prompt, "create_h3_prompt_composer_agent", lambda *_a, **_k: FakeAgent())
 
     out = await h3_prompt.compose_h3_prompt_with_agent(
         mode=Seedance2I2VMode.MULTIMODAL_REFERENCE,
@@ -536,3 +536,13 @@ def test_prepare_rejects_prompt_citing_unsent_render(monkeypatch):
     }
     with pytest.raises(ValueError, match="不会发送"):
         _prepare(monkeypatch, [_image(1, "scene:a")], config)
+
+
+def test_composer_dialogue_tag_follows_the_project_language():
+    from novelvideo.seedance2_i2v import h3_prompt
+
+    english = h3_prompt.h3_composer_system_prompt("en")
+    chinese = h3_prompt.h3_composer_system_prompt("zh")
+
+    assert "<d>[English] ...</d>" in english and "[Chinese]" not in english
+    assert "<d>[Chinese] ...</d>" in chinese

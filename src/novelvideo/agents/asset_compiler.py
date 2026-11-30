@@ -45,6 +45,31 @@ from novelvideo.workflows.literal_script_writing import (
 )
 
 
+_NOTES = {
+    "ai_reconcile": {
+        "zh": "由 AssetCompiler AI 校对创建 (ep{episode})",
+        "en": "Created by AssetCompiler AI reconcile (ep{episode})",
+    },
+    "narrated": {
+        "zh": "由 AssetCompiler 从解说稿自动创建 (ep{episode})",
+        "en": "Created automatically by AssetCompiler from the narration (ep{episode})",
+    },
+    "derived": {
+        "zh": "由 AssetCompiler 从场景 {parent} 派生",
+        "en": "Derived by AssetCompiler from scene {parent}",
+    },
+    "plate": {
+        "zh": "由 AssetCompiler 从场景 {parent} 创建的空 plate 槽位 (ep{episode})",
+        "en": "Empty plate slot created by AssetCompiler from scene {parent} (ep{episode})",
+    },
+}
+
+
+def _compiler_note(kind: str, language: AssetLanguage, **values: Any) -> str:
+    """System annotation on a scene row; shown to the user, so it follows the project language."""
+    return _NOTES[kind]["en" if language == "en" else "zh"].format(**values)
+
+
 _DERIVED_SCENE_FIELDS = ("label", "description", "lighting", "atmosphere")
 _DERIVED_SCENE_EXAMPLES = (
     "label: Snowy, Post-battle, Steam-filled, Blackout with flashlights; "
@@ -900,7 +925,9 @@ class AssetCompiler:
             )
             if decision.description and not str(scene.description or "").strip():
                 scene.description = decision.description
-            scene.notes = f"由 AssetCompiler AI 校对创建 (ep{episode.number})"
+            scene.notes = _compiler_note(
+                "ai_reconcile", store_asset_language(self.store), episode=episode.number
+            )
             await self.store.add_scene(scene)
             created.append(scene.name)
             log(f"  AI补全基础场景: {scene.name}")
@@ -1016,7 +1043,9 @@ class AssetCompiler:
                     time_of_day=scene_time,
                 )
             for requirement in normalized_derived:
-                derived_scene = self._build_derived_scene(existing, requirement)
+                derived_scene = self._build_derived_scene(
+                    existing, requirement, store_asset_language(self.store)
+                )
                 existing_derived = pending_scene_map.get(
                     derived_scene.name
                 ) or await self.store.get_scene(derived_scene.name)
@@ -1125,7 +1154,9 @@ class AssetCompiler:
                 enriched.description = str(req.description or "").strip()
             enriched.notes = (
                 str(enriched.notes or "").strip()
-                or f"由 AssetCompiler 从解说稿自动创建 (ep{episode.number})"
+                or _compiler_note(
+                    "narrated", store_asset_language(self.store), episode=episode.number
+                )
             )
             scenes.append(enriched)
 
@@ -1709,7 +1740,9 @@ class AssetCompiler:
 
     @staticmethod
     def _build_derived_scene(
-        parent_scene: NovelScene, requirement: DerivedSceneRequirement
+        parent_scene: NovelScene,
+        requirement: DerivedSceneRequirement,
+        language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
     ) -> NovelScene:
         label = str(requirement.label or "").strip()
         derived_name = compose_derived_scene_name(parent_scene.name, label)
@@ -1729,7 +1762,7 @@ class AssetCompiler:
             environment_prompt="",
             variant_prompt=variant_prompt,
             description=description,
-            notes=f"由 AssetCompiler 从场景 {parent_scene.name} 派生",
+            notes=_compiler_note("derived", language, parent=parent_scene.name),
         )
 
     @staticmethod
@@ -1781,7 +1814,9 @@ class AssetCompiler:
             time_of_day=scene_time,
             environment_prompt="",
             description="",
-            notes=f"由 AssetCompiler 从场景 {parent_scene.name} 创建的空 plate 槽位 (ep{episode.number})",
+            notes=_compiler_note(
+                "plate", language, parent=parent_scene.name, episode=episode.number
+            ),
         )
 
     @staticmethod

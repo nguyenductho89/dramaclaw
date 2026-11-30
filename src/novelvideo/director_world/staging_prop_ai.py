@@ -575,7 +575,7 @@ def normalize_prop(
     user_hint = str(request.get("user_hint") or "").strip()
     hint_lower = user_hint.lower()
     name = str(
-        generated.get("name") or generated.get("prop_id") or user_hint or "staging道具"
+        generated.get("name") or generated.get("prop_id") or user_hint or "staging prop"
     )
     prop_id = stable_prop_id(str(generated.get("prop_id") or name))
     semantic_label = infer_semantic_label(user_hint, generated)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from functools import partial
 from typing import Any
 
 from novelvideo.brainclaw_contract import BrainClawProfile
@@ -249,7 +250,14 @@ def build_h3_prompt_composer_task(
     )
 
 
-def create_h3_prompt_composer_agent():
+def h3_composer_system_prompt(language: AssetLanguage = DEFAULT_ASSET_LANGUAGE) -> str:
+    """The dialogue language tag in the example follows the project, like the draft's."""
+    return H3_COMPOSER_SYSTEM_PROMPT.replace(
+        "<d>[Chinese] ...</d>", f"<d>[{_language_tag(language)}] ...</d>"
+    )
+
+
+def create_h3_prompt_composer_agent(language: AssetLanguage = DEFAULT_ASSET_LANGUAGE):
     from pydantic_ai import Agent
 
     from novelvideo.config import get_newapi_text_pydantic_model
@@ -260,7 +268,7 @@ def create_h3_prompt_composer_agent():
             brainclaw_profile=BrainClawProfile.H3_PROMPT_COMPOSITION,
             capability="text.generate.workflow",
         ),
-        system_prompt=H3_COMPOSER_SYSTEM_PROMPT,
+        system_prompt=h3_composer_system_prompt(language),
         output_type=str,
         name="MiniMax H3 Prompt Composer",
     )
@@ -484,8 +492,9 @@ async def compose_h3_prompt_with_agent(
     duration: int | float | None = None,
     request_params: dict[str, Any] | None = None,
     manual_prompt_reference: str = "",
+    language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
 ) -> str:
-    agent = create_h3_prompt_composer_agent()
+    agent = create_h3_prompt_composer_agent(language)
     frame_observation = await observe_storyboard_frame(beat, assets)
     result = await agent.run(
         build_h3_prompt_composer_task(
@@ -532,7 +541,7 @@ async def generate_h3_prompt(
         # Written while the render was still sent: its role line and picture numbers are stale.
         manual_prompt_reference = ""
     try:
-        compose = composer or compose_h3_prompt_with_agent
+        compose = composer or partial(compose_h3_prompt_with_agent, language=language)
         prompt = await compose(
             mode=mode,
             beat=beat,

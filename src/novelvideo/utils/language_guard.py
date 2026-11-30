@@ -17,9 +17,15 @@ the input is never counted as a leak.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
+import json
 import logging
+import os
 import re
-from typing import Any, Awaitable, Callable, Iterable, Sequence, TypeVar
+import time
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Iterable, Iterator, Sequence, TypeVar
 
 from novelvideo.scene_headings import SCENE_HEADING_MARKER_RE
 from novelvideo.utils.source_language import AssetLanguage
@@ -158,3 +164,280 @@ async def retry_on_foreign_han(
             "English output still contains Chinese after retries: %s", ", ".join(leaked[:5])
         )
     return result
+
+
+# ── request-side enforcement ────────────────────────────────────────────────
+#
+# For an English project everything the code writes into a request is English:
+# system prompts, instructions, tool/JSON-schema descriptions, task scaffolding.
+# Chinese may only appear inside text the request *carries* (source text, names,
+# user-typed prompts), which callers register in a ``language_scope``. The check
+# sits where every model request passes, so a new prompt cannot skip it.
+
+GUARD_ENV = "LLM_LANGUAGE_GUARD"
+_MODES = {"off", "warn", "block"}
+_DEFAULT_MODE = "warn"
+
+# Words that are protocol tokens a downstream parser needs; they are not templates.
+_PROTOCOL_TOKEN_RE = re.compile(r"图片\s*\d+|音频\s*\d+|未发送|_默认")
+
+_SCOPE: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "novelvideo_language_scope", default=None
+)
+
+
+class RequestLanguageError(RuntimeError):
+    """An English project's request still carries Chinese template text."""
+
+    error_code = "REQUEST_LANGUAGE_MISMATCH"
+
+    def __init__(self, site: str, violations: list[dict[str, Any]]):
+        self.site = site
+        self.violations = violations
+        shown = "; ".join(
+            f"{v['where']}: {', '.join(v['runs'][:3])}" for v in violations[:3]
+        )
+        super().__init__(f"Request to the model still contains Chinese ({site}): {shown}")
+
+
+def guard_mode() -> str:
+    raw = (os.environ.get(GUARD_ENV) or "").strip().lower()
+    return raw if raw in _MODES else _DEFAULT_MODE
+
+
+@contextlib.contextmanager
+def language_scope(
+    language: AssetLanguage, *, supplied: Iterable[Any] = (), exempt: str = ""
+) -> Iterator[None]:
+    """Declare the project language and the data strings the next requests carry.
+
+    ``exempt`` marks a legacy path: violations are recorded but never block.
+    """
+    previous = _SCOPE.get()
+    carried = [str(item) for item in supplied if item]
+    if previous is not None and previous.get("language") == language:
+        carried = [*previous["supplied"], *carried]
+        exempt = exempt or previous.get("exempt", "")
+    token = _SCOPE.set({"language": language, "supplied": carried, "exempt": exempt})
+    try:
+        yield
+    finally:
+        _SCOPE.reset(token)
+
+
+def add_supplied(*texts: Any) -> None:
+    """Register more carried text in the current scope (no-op outside one)."""
+    scope = _SCOPE.get()
+    if scope is not None:
+        scope["supplied"].extend(str(text) for text in texts if text)
+
+
+def current_language_scope() -> dict[str, Any] | None:
+    return _SCOPE.get()
+
+
+_PROJECT_LANGUAGE_CACHE: dict[str, tuple[float, str | None]] = {}
+_CACHE_SECONDS = 30.0
+
+
+def _project_language_for_task() -> str | None:
+    """The explicit asset language of the project the running task belongs to.
+
+    Read-only: an older project without the field returns ``None`` instead of
+    having the default written into it, so a Chinese project that predates the
+    setting is never treated as English here.
+    """
+    try:
+        from novelvideo.task_backend.subprocesses import current_task_process_scope
+
+        project_id = str((current_task_process_scope() or {}).get("project_id") or "")
+    except Exception:
+        return None
+    if not project_id:
+        return None
+    cached = _PROJECT_LANGUAGE_CACHE.get(project_id)
+    now = time.monotonic()
+    if cached and now - cached[0] < _CACHE_SECONDS:
+        return cached[1]
+    language: str | None = None
+    try:
+        import sqlite3
+
+        from novelvideo import config
+        from novelvideo.project_config import load_project_config_file_from_state_dir
+
+        db = Path(config.STATE_DIR) / "local" / "projects.db"
+        if db.is_file():
+            with sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2) as conn:
+                row = conn.execute(
+                    "SELECT state_dir FROM projects WHERE id = ?", (project_id,)
+                ).fetchone()
+            if row and row[0]:
+                value = str(load_project_config_file_from_state_dir(row[0]).get("asset_language") or "")
+                language = value if value in ("zh", "en") else None
+    except Exception:
+        language = None
+    _PROJECT_LANGUAGE_CACHE[project_id] = (now, language)
+    return language
+
+
+def _strip_protocol(text: str) -> str:
+    return _PROTOCOL_TOKEN_RE.sub(" ", text)
+
+
+def check_request_parts(
+    *,
+    template: Iterable[tuple[str, Any]],
+    carried: Iterable[tuple[str, Any]] = (),
+    supplied: Sequence[str] = (),
+) -> list[dict[str, Any]]:
+    """Violations in a request: Han in template parts, or in carried parts beyond supplied text.
+
+    ``template`` parts are written by our code and may contain no Han at all.
+    ``carried`` parts hold data; a Han run there is fine only when it is part of
+    ``supplied``.
+    """
+    violations: list[dict[str, Any]] = []
+    for where, text in template:
+        runs = sorted(set(foreign_han_runs(_strip_protocol(str(text or "")), "")))
+        if runs:
+            violations.append({"where": where, "runs": runs[:_MAX_REPORTED_RUNS]})
+    supplied_text = "\n".join(supplied)
+    for where, text in carried:
+        runs = sorted(set(foreign_han_runs(_strip_protocol(str(text or "")), supplied_text)))
+        if runs:
+            violations.append({"where": where, "runs": runs[:_MAX_REPORTED_RUNS]})
+    return violations
+
+
+def _content_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, (list, tuple)):
+        return "\n".join(item for item in content if isinstance(item, str))
+    return ""
+
+
+def _tool_schema_text(tool: Any) -> str:
+    name = getattr(tool, "name", "")
+    description = getattr(tool, "description", "") or ""
+    schema = getattr(tool, "parameters_json_schema", None) or {}
+    return json.dumps({"name": name, "description": description, "schema": schema}, ensure_ascii=False)
+
+
+def pydantic_ai_request_texts(
+    messages: Any, parameters: Any
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Split a pydantic-ai request into (template parts, carried parts).
+
+    Model-generated parts (earlier answers, tool returns, retry prompts quoting an
+    answer) are skipped, so a retry meant to fix a Chinese answer is never blocked.
+    """
+    template: list[tuple[str, str]] = []
+    carried: list[tuple[str, str]] = []
+    for message in messages or []:
+        if getattr(message, "kind", "") != "request":
+            continue
+        instructions = getattr(message, "instructions", None)
+        if instructions:
+            template.append(("instructions", str(instructions)))
+        for part in getattr(message, "parts", []):
+            kind = getattr(part, "part_kind", "")
+            if kind == "system-prompt":
+                template.append(("system-prompt", _content_text(part.content)))
+            elif kind == "user-prompt":
+                carried.append(("user-prompt", _content_text(part.content)))
+    if parameters is not None:
+        for tool in [*(getattr(parameters, "function_tools", None) or []), *(getattr(parameters, "output_tools", None) or [])]:
+            template.append(("tool-schema", _tool_schema_text(tool)))
+        output_object = getattr(parameters, "output_object", None)
+        if output_object is not None:
+            template.append(
+                ("output-schema", json.dumps(getattr(output_object, "json_schema", {}), ensure_ascii=False))
+            )
+        for part in getattr(parameters, "instruction_parts", None) or []:
+            template.append(("instructions", str(getattr(part, "content", "") or "")))
+    return template, carried
+
+
+def litellm_request_texts(kwargs: dict[str, Any]) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    template: list[tuple[str, str]] = []
+    carried: list[tuple[str, str]] = []
+    for message in kwargs.get("messages") or []:
+        role = message.get("role") if isinstance(message, dict) else ""
+        text = _content_text(message.get("content")) if isinstance(message, dict) else ""
+        if not text and isinstance(message, dict) and isinstance(message.get("content"), list):
+            text = "\n".join(
+                str(item.get("text", "")) for item in message["content"] if isinstance(item, dict)
+            )
+        (template if role in ("system", "developer") else carried).append(
+            ("system-prompt" if role in ("system", "developer") else "user-prompt", text)
+        )
+    for key in ("tools", "response_format", "functions"):
+        if kwargs.get(key):
+            template.append(("tool-schema", json.dumps(kwargs[key], ensure_ascii=False, default=str)))
+    return template, carried
+
+
+def inspect_request(
+    template: list[tuple[str, str]], carried: list[tuple[str, str]]
+) -> tuple[list[dict[str, Any]], str]:
+    """Violations for the request in the current scope, and whether it may block.
+
+    Inside a ``language_scope`` both template and carried parts are checked. Outside
+    one only the project of the running task is known, so only template parts are.
+    """
+    if guard_mode() == "off":
+        return [], ""
+    scope = _SCOPE.get()
+    if scope is not None:
+        if scope["language"] != "en":
+            return [], ""
+        violations = check_request_parts(
+            template=template, carried=carried, supplied=scope["supplied"]
+        )
+        return violations, scope.get("exempt", "")
+    if _project_language_for_task() != "en":
+        return [], ""
+    return check_request_parts(template=template), ""
+
+
+def enforce_request_language(
+    violations: list[dict[str, Any]], *, site: str, exempt: str = ""
+) -> None:
+    """Warn, or in ``block`` mode refuse, a request that carries Chinese templates."""
+    if not violations:
+        return
+    mode = guard_mode()
+    if mode == "block" and not exempt:
+        raise RequestLanguageError(site, violations)
+    logger.warning(
+        "Request to the model contains Chinese (%s): %s",
+        site,
+        "; ".join(f"{v['where']}: {', '.join(v['runs'][:3])}" for v in violations[:3]),
+    )
+
+
+def audit_logged_request(request: dict[str, Any]) -> list[dict[str, Any]]:
+    """Template-part violations of a request as stored in the LLM call log.
+
+    The log keeps the request without knowing which strings the caller supplied, so
+    only the parts that must never contain Chinese are checked: system prompts,
+    instructions and tool/output schemas.
+    """
+    template: list[tuple[str, str]] = []
+    for message in request.get("messages") or []:
+        if not isinstance(message, dict):
+            continue
+        if message.get("instructions"):
+            template.append(("instructions", str(message["instructions"])))
+        if message.get("role") in ("system", "developer"):
+            template.append(("system-prompt", _content_text(message.get("content"))))
+        for part in message.get("parts") or []:
+            if isinstance(part, dict) and part.get("part_kind") == "system-prompt":
+                template.append(("system-prompt", _content_text(part.get("content"))))
+    for key in ("output_object", "output_tools", "function_tools"):
+        value = request.get(key)
+        if value:
+            template.append(("tool-schema", json.dumps(value, ensure_ascii=False, default=str)))
+    return check_request_parts(template=template)

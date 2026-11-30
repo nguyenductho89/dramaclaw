@@ -30,6 +30,7 @@ async def list_llm_logs(
     task_id: Annotated[str, Query(max_length=128)] = "",
     status: Annotated[str, Query(max_length=16)] = "",
     q: Annotated[str, Query(max_length=256)] = "",
+    violations_only: bool = False,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     before_id: Annotated[int | None, Query(ge=1)] = None,
     _user: dict = Depends(require_log_owner),
@@ -41,6 +42,7 @@ async def list_llm_logs(
         task_id=task_id,
         status=status,
         q=q,
+        violations_only=violations_only,
         limit=limit,
         before_id=before_id,
     )

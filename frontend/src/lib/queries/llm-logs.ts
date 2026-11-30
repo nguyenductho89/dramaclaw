@@ -13,6 +13,8 @@ export interface LlmLogFilters {
   project_id: string;
   status: string;
   q: string;
+  /** "1" lists only calls whose request still carried Chinese for an English project. */
+  violations: string;
 }
 
 export interface LlmLogSummary {
@@ -20,7 +22,7 @@ export interface LlmLogSummary {
   created_at: string;
   source: string;
   model: string;
-  status: "ok" | "error";
+  status: "ok" | "error" | "blocked";
   duration_ms: number;
   input_tokens: number | null;
   output_tokens: number | null;
@@ -29,9 +31,16 @@ export interface LlmLogSummary {
   project_id: string;
   bytes: number;
   error: string;
+  violation_count: number;
+}
+
+export interface LlmLogViolation {
+  where: string;
+  runs: string[];
 }
 
 export interface LlmLogDetail extends LlmLogSummary {
+  violations: LlmLogViolation[];
   request: unknown;
   response: unknown;
 }
@@ -46,6 +55,7 @@ export interface LlmLogStats {
   bytes: number;
   max_bytes: number;
   enabled: boolean;
+  violation_calls: number;
   task_types: string[];
   project_ids: string[];
 }
@@ -59,7 +69,9 @@ export function useLlmLogs(filters: LlmLogFilters) {
     queryFn: ({ pageParam, signal }) => {
       const searchParams: Record<string, string | number> = { limit: PAGE_SIZE };
       for (const [key, value] of Object.entries(filters)) {
-        if (value) searchParams[key] = value;
+        if (!value) continue;
+        if (key === "violations") searchParams.violations_only = "true";
+        else searchParams[key] = value;
       }
       if (pageParam) searchParams.before_id = pageParam;
       return jsonWithBackendError<OkResponse<LlmLogPage>>(

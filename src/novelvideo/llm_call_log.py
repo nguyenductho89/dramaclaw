@@ -30,7 +30,7 @@ from novelvideo.utils.error_redaction import redact_secrets
 logger = logging.getLogger(__name__)
 
 _SCHEMA_COMPONENT = "llm_call_log"
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _DEFAULT_MAX_MB = 200
 # A single string bigger than this is cut; a prompt is never this large, an
 # accidental base64 blob is.
@@ -41,7 +41,7 @@ _SK_TOKEN_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{8,}")
 
 _SUMMARY_COLUMNS = (
     "id, created_at, source, model, status, duration_ms, input_tokens,"
-    " output_tokens, task_type, task_id, project_id, bytes, error"
+    " output_tokens, task_type, task_id, project_id, bytes, error, violation_count"
 )
 
 _insert_count = 0
@@ -87,7 +87,9 @@ def _initialize(conn: sqlite3.Connection) -> None:
             request_json   TEXT NOT NULL DEFAULT '{}',
             response_json  TEXT NOT NULL DEFAULT 'null',
             error          TEXT NOT NULL DEFAULT '',
-            bytes          INTEGER NOT NULL DEFAULT 0
+            bytes          INTEGER NOT NULL DEFAULT 0,
+            violation_count     INTEGER NOT NULL DEFAULT 0,
+            language_violations TEXT NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS idx_llm_calls_created ON llm_calls(created_at);
         CREATE INDEX IF NOT EXISTS idx_llm_calls_task_type ON llm_calls(task_type);
@@ -95,6 +97,12 @@ def _initialize(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_llm_calls_task_id ON llm_calls(task_id);
         """
     )
+    # Version 2: request-language violations. Older databases gain the columns in place.
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(llm_calls)")}
+    if "violation_count" not in columns:
+        conn.execute("ALTER TABLE llm_calls ADD COLUMN violation_count INTEGER NOT NULL DEFAULT 0")
+    if "language_violations" not in columns:
+        conn.execute("ALTER TABLE llm_calls ADD COLUMN language_violations TEXT NOT NULL DEFAULT ''")
 
 
 def _connect() -> sqlite3.Connection:
@@ -189,6 +197,7 @@ def record_call(
     input_tokens: int | None = None,
     output_tokens: int | None = None,
     tags: dict[str, str] | None = None,
+    violations: list[dict[str, Any]] | None = None,
 ) -> None:
     """Persist one call. Never raises."""
     global _warned
@@ -201,18 +210,21 @@ def record_call(
         error_text = _redact_string(
             f"{type(error).__name__}: {error}" if isinstance(error, BaseException) else str(error or "")
         )
-        size = len(request_json) + len(response_json) + len(error_text)
+        violations = violations or []
+        violations_json = json.dumps(sanitize(violations), ensure_ascii=False) if violations else ""
+        blocked = type(error).__name__ == "RequestLanguageError"
+        size = len(request_json) + len(response_json) + len(error_text) + len(violations_json)
         with closing(_connect()) as conn:
             conn.execute(
                 """INSERT INTO llm_calls
                    (created_at, source, model, status, duration_ms, input_tokens,
                     output_tokens, task_type, task_id, project_id, request_json,
-                    response_json, error, bytes)
-                   VALUES (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    response_json, error, bytes, violation_count, language_violations)
+                   VALUES (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     source,
                     model or "",
-                    "error" if error else "ok",
+                    "blocked" if blocked else ("error" if error else "ok"),
                     int(duration_ms),
                     input_tokens,
                     output_tokens,
@@ -223,6 +235,8 @@ def record_call(
                     response_json,
                     error_text,
                     size,
+                    len(violations),
+                    violations_json,
                 ),
             )
             _enforce_retention(conn)
@@ -273,6 +287,7 @@ def list_calls(
     task_id: str = "",
     status: str = "",
     q: str = "",
+    violations_only: bool = False,
     limit: int = 50,
     before_id: int | None = None,
 ) -> dict[str, Any]:
@@ -290,6 +305,8 @@ def list_calls(
     if q:
         clauses.append("(model LIKE ? OR request_json LIKE ? OR response_json LIKE ? OR error LIKE ?)")
         params.extend([f"%{q}%"] * 4)
+    if violations_only:
+        clauses.append("violation_count > 0")
     if before_id:
         clauses.append("id < ?")
         params.append(int(before_id))
@@ -311,6 +328,11 @@ def get_call(call_id: int) -> dict[str, Any] | None:
     if row is None:
         return None
     item = dict(row)
+    raw_violations = item.pop("language_violations", "") or ""
+    try:
+        item["violations"] = json.loads(raw_violations) if raw_violations else []
+    except ValueError:
+        item["violations"] = []
     for key, target in (("request_json", "request"), ("response_json", "response")):
         raw = item.pop(key)
         try:
@@ -343,8 +365,12 @@ def _file_bytes() -> int:
 def stats() -> dict[str, Any]:
     with closing(_connect()) as conn:
         count = conn.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0]
+        violation_calls = conn.execute(
+            "SELECT COUNT(*) FROM llm_calls WHERE violation_count > 0"
+        ).fetchone()[0]
     return {
         "count": count,
+        "violation_calls": violation_calls,
         "bytes": _file_bytes(),
         "max_bytes": max_bytes(),
         "enabled": enabled(),
@@ -413,6 +439,16 @@ def install_litellm_call_log() -> None:
 
     async def logged_acompletion(*args: Any, **kwargs: Any) -> Any:
         start = time.monotonic()
+        violations: list[dict[str, Any]] = []
+        exempt = ""
+        try:
+            from novelvideo.utils import language_guard
+
+            violations, exempt = language_guard.inspect_request(
+                *language_guard.litellm_request_texts(kwargs)
+            )
+        except Exception:
+            violations = []
         request = {
             key: value
             for key, value in kwargs.items()
@@ -422,6 +458,10 @@ def install_litellm_call_log() -> None:
             request["args"] = list(args)
         model = str(kwargs.get("model") or (args[0] if args else ""))
         try:
+            if violations:
+                language_guard.enforce_request_language(
+                    violations, site=f"litellm {model}", exempt=exempt
+                )
             response = await original(*args, **kwargs)
         except BaseException as exc:
             await record_call_async(
@@ -430,6 +470,7 @@ def install_litellm_call_log() -> None:
                 request=request,
                 error=exc,
                 duration_ms=int((time.monotonic() - start) * 1000),
+                violations=violations,
             )
             raise
         usage = getattr(response, "usage", None)
@@ -441,6 +482,7 @@ def install_litellm_call_log() -> None:
             duration_ms=int((time.monotonic() - start) * 1000),
             input_tokens=getattr(usage, "prompt_tokens", None),
             output_tokens=getattr(usage, "completion_tokens", None),
+            violations=violations,
         )
         return response
 

@@ -11407,11 +11407,14 @@
     "filters": {
       "allTasks": "Todas as tarefas",
       "allProjects": "Todos os projetos",
-      "allStatuses": "Todos os estados"
+      "allStatuses": "Todos os estados",
+      "language": "Verificação de idioma",
+      "violationsOnly": "Chinês no pedido"
     },
     "status": {
       "ok": "OK",
-      "error": "Erro"
+      "error": "Erro",
+      "blocked": "Bloqueada"
     },
     "tabs": {
       "input": "Entrada",
@@ -11446,6 +11449,13 @@
       "description": "Apaga todas as chamadas LLM registadas e liberta o espaço em disco. Projetos, tarefas e recursos gerados não são afetados.",
       "confirm": "Limpar",
       "done": "{{count}} registos apagados"
-    }
+    },
+    "badge": {
+      "language": "Chinês"
+    },
+    "violations": {
+      "title": "O pedido ao modelo ainda continha chinês num projeto em inglês"
+    },
+    "statsViolations": "{{count}} pedidos com chinês"
   }
 }

@@ -374,6 +374,36 @@ def _newapi_text_openai_provider(
     return _LifecycleManagedOpenAIProvider()
 
 
+def _inspect_request_language(messages: Any, parameters: Any):
+    """Chinese template text in an English project's request, as ``(violations, exempt)``."""
+    try:
+        from novelvideo.utils import language_guard
+
+        template, carried = language_guard.pydantic_ai_request_texts(messages, parameters)
+        return language_guard.inspect_request(template, carried)
+    except Exception:
+        return [], ""
+
+
+def _enforce_request_language(
+    model_name: str, messages: Any, violations: list[dict[str, Any]], exempt: str
+) -> None:
+    """Warn about, or in block mode refuse, a request that is not in the project language."""
+    from novelvideo.utils import language_guard
+
+    head = ""
+    for message in messages or []:
+        for part in getattr(message, "parts", []):
+            if getattr(part, "part_kind", "") == "system-prompt":
+                head = str(part.content)[:60].replace("\n", " ")
+                break
+        if head:
+            break
+    language_guard.enforce_request_language(
+        violations, site=f"{model_name}: {head}" if head else model_name, exempt=exempt
+    )
+
+
 async def _log_pydantic_ai_call(
     model_name: str,
     messages: Any,
@@ -383,6 +413,7 @@ async def _log_pydantic_ai_call(
     *,
     response: Any = None,
     error: BaseException | None = None,
+    violations: list[dict[str, Any]] | None = None,
 ) -> None:
     """Record one text model request on the LLM Logs screen; never raises."""
     # A cancelled task must unwind without awaiting more work.
@@ -410,6 +441,7 @@ async def _log_pydantic_ai_call(
             duration_ms=int((time.monotonic() - started) * 1000),
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            violations=violations,
         )
     except Exception:
         pass
@@ -474,7 +506,14 @@ def _newapi_text_openai_model(
             token = begin_request_outcomes()
             started = time.monotonic()
             checked = model_settings
+            violations, exempt = _inspect_request_language(
+                messages, model_request_parameters
+            )
             try:
+                if violations:
+                    _enforce_request_language(
+                        self.model_name, messages, violations, exempt
+                    )
                 async with self:
                     checked = await self._checked_settings(
                         messages, model_settings, model_request_parameters
@@ -485,14 +524,14 @@ def _newapi_text_openai_model(
                 report_request_outcomes(passed=True)
                 await _log_pydantic_ai_call(
                     self.model_name, messages, checked, model_request_parameters,
-                    started, response=result,
+                    started, response=result, violations=violations,
                 )
                 return result
             except BaseException as exc:
                 report_request_outcomes(passed=False)
                 await _log_pydantic_ai_call(
                     self.model_name, messages, checked, model_request_parameters,
-                    started, error=exc,
+                    started, error=exc, violations=violations,
                 )
                 raise
             finally:
@@ -516,7 +555,14 @@ def _newapi_text_openai_model(
             token = begin_request_outcomes()
             started = time.monotonic()
             checked = model_settings
+            violations, exempt = _inspect_request_language(
+                messages, model_request_parameters
+            )
             try:
+                if violations:
+                    _enforce_request_language(
+                        self.model_name, messages, violations, exempt
+                    )
                 async with self:
                     checked = await self._checked_settings(
                         messages, model_settings, model_request_parameters
@@ -528,13 +574,13 @@ def _newapi_text_openai_model(
                 report_request_outcomes(passed=True)
                 await _log_pydantic_ai_call(
                     self.model_name, messages, checked, model_request_parameters,
-                    started, response=response.get(),
+                    started, response=response.get(), violations=violations,
                 )
             except BaseException as exc:
                 report_request_outcomes(passed=False)
                 await _log_pydantic_ai_call(
                     self.model_name, messages, checked, model_request_parameters,
-                    started, error=exc,
+                    started, error=exc, violations=violations,
                 )
                 raise
             finally:

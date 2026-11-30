@@ -22,7 +22,7 @@ import {
 } from "@/lib/queries/llm-logs";
 import { cn } from "@/lib/utils";
 
-const EMPTY_FILTERS: LlmLogFilters = { task_type: "", project_id: "", status: "", q: "" };
+const EMPTY_FILTERS: LlmLogFilters = { task_type: "", project_id: "", status: "", q: "", violations: "" };
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -97,6 +97,11 @@ function LogRow({
         <span className="truncate text-sm text-foreground">
           {item.task_type || t("llmLogs.noTask")}
         </span>
+        {item.violation_count > 0 ? (
+          <Badge variant="destructive" className="shrink-0">
+            {t("llmLogs.badge.language")}
+          </Badge>
+        ) : null}
         <span className="ml-auto shrink-0 text-xs text-muted-foreground">
           {formatTime(item.created_at)}
         </span>
@@ -190,6 +195,18 @@ function LogDetail({ id, onBack }: { id: number; onBack: () => void }) {
         </Badge>
         <span className="ml-auto truncate font-mono text-xs text-muted-foreground">{item.model}</span>
       </div>
+      {item.violations.length > 0 ? (
+        <div className="shrink-0 rounded-md bg-destructive/10 p-3 text-xs text-destructive">
+          <div className="mb-1 font-medium">{t("llmLogs.violations.title")}</div>
+          <ul className="space-y-0.5 font-mono">
+            {item.violations.map((violation) => (
+              <li key={violation.where} className="[overflow-wrap:anywhere]">
+                {violation.where}: {violation.runs.join(", ")}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <Tabs defaultValue="request" className="flex min-h-0 flex-1 flex-col">
         <TabsList className="shrink-0 self-start">
           <TabsTrigger value="request">{t("llmLogs.tabs.input")}</TabsTrigger>
@@ -274,6 +291,9 @@ export function LlmLogsPage() {
               size: formatBytes(statsData.bytes),
               max: formatBytes(statsData.max_bytes),
             })}
+            {statsData.violation_calls > 0
+              ? ` · ${t("llmLogs.statsViolations", { count: statsData.violation_calls })}`
+              : ""}
             {statsData.enabled ? "" : ` · ${t("llmLogs.disabled")}`}
           </span>
         ) : null}
@@ -329,7 +349,14 @@ export function LlmLogsPage() {
           options={[
             { value: "ok", label: t("llmLogs.status.ok") },
             { value: "error", label: t("llmLogs.status.error") },
+            { value: "blocked", label: t("llmLogs.status.blocked") },
           ]}
+        />
+        <FilterSelect
+          label={t("llmLogs.filters.language")}
+          value={filters.violations}
+          onChange={(value) => setFilter("violations", value)}
+          options={[{ value: "1", label: t("llmLogs.filters.violationsOnly") }]}
         />
       </div>
 

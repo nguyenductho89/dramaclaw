@@ -32,6 +32,7 @@ vi.mock("@/lib/queries/llm-logs", () => ({
                 project_id: "p1",
                 bytes: 2048,
                 error: "",
+                violation_count: 1,
               },
             ],
             next_before_id: null,
@@ -64,6 +65,8 @@ vi.mock("@/lib/queries/llm-logs", () => ({
               project_id: "p1",
               bytes: 2048,
               error: "",
+              violation_count: 1,
+              violations: [{ where: "system-prompt", runs: ["角色"] }],
               request: { messages: [{ content: "extract characters" }] },
               response: { parts: [{ content: "Maya" }] },
             },
@@ -76,6 +79,7 @@ vi.mock("@/lib/queries/llm-logs", () => ({
         bytes: 4096,
         max_bytes: 200 * 1024 * 1024,
         enabled: true,
+        violation_calls: 1,
         task_types: ["build_characters"],
         project_ids: ["p1"],
       },
@@ -110,6 +114,16 @@ describe("LLM logs page", () => {
     expect(screen.getAllByText("deepseek-v4-pro").length).toBeGreaterThan(0);
     await user.click(screen.getByRole("button", { name: /全部展开/ }));
     expect(screen.getByText("extract characters")).toBeInTheDocument();
+  });
+
+  it("flags a request that still carried Chinese for an English project", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    expect(screen.getByText("中文")).toBeInTheDocument();
+    expect(screen.getByText(/1 次请求含中文/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /build_characters/ }));
+    expect(screen.getByText("英文项目的模型请求里仍含中文模板文本")).toBeInTheDocument();
+    expect(screen.getByText(/system-prompt: 角色/)).toBeInTheDocument();
   });
 
   it("clears the log only after confirmation", async () => {

@@ -11405,11 +11405,14 @@
     "filters": {
       "allTasks": "Tất cả task",
       "allProjects": "Tất cả project",
-      "allStatuses": "Mọi trạng thái"
+      "allStatuses": "Mọi trạng thái",
+      "language": "Kiểm tra ngôn ngữ",
+      "violationsOnly": "Request có chữ Trung"
     },
     "status": {
       "ok": "Thành công",
-      "error": "Lỗi"
+      "error": "Lỗi",
+      "blocked": "Đã chặn"
     },
     "tabs": {
       "input": "Input",
@@ -11444,6 +11447,13 @@
       "description": "Xóa mọi lần gọi LLM đã ghi và giải phóng dung lượng ổ đĩa. Project, task và tài nguyên đã tạo không bị ảnh hưởng.",
       "confirm": "Xóa",
       "done": "Đã xóa {{count}} log"
-    }
+    },
+    "badge": {
+      "language": "Chữ Trung"
+    },
+    "violations": {
+      "title": "Request gửi model của project tiếng Anh vẫn còn chữ Trung"
+    },
+    "statsViolations": "{{count}} request có chữ Trung"
   }
 }

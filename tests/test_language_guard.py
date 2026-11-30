@@ -485,3 +485,187 @@ def test_chunk_labels_are_translated_for_the_model_only(label, english):
 
     assert localize_section_label(label, "en") == english
     assert localize_section_label(label, "zh") == label
+
+
+# ── request-side enforcement ────────────────────────────────────────────────
+
+
+def _en(supplied=(), exempt=""):
+    from novelvideo.utils.language_guard import language_scope
+
+    return language_scope("en", supplied=supplied, exempt=exempt)
+
+
+def test_a_chinese_template_in_an_english_request_is_a_violation():
+    from novelvideo.utils.language_guard import check_request_parts
+
+    violations = check_request_parts(
+        template=[("system-prompt", "你是角色抽取器"), ("tool-schema", '{"description": "角色名"}')],
+        carried=[("user-prompt", "### 角色：Maya")],
+        supplied=["Maya runs."],
+    )
+
+    assert {v["where"] for v in violations} == {"system-prompt", "tool-schema", "user-prompt"}
+
+
+def test_supplied_text_and_protocol_tokens_are_not_violations():
+    from novelvideo.utils.language_guard import check_request_parts
+
+    assert not check_request_parts(
+        template=[("system-prompt", "Keep 图片1 and 未发送 as they are."), ("system-prompt", "正面：front wall")],
+        carried=[("user-prompt", "Maya meets 林默 at the station.")],
+        supplied=["Characters: 林默"],
+    )
+
+
+def _request(system, user, *, schema=None, retry_content=None, answer=None):
+    from pydantic_ai.messages import (
+        ModelRequest,
+        ModelResponse,
+        RetryPromptPart,
+        SystemPromptPart,
+        TextPart,
+        UserPromptPart,
+    )
+    from pydantic_ai.models import ModelRequestParameters
+
+    messages = [ModelRequest(parts=[SystemPromptPart(system), UserPromptPart(user)])]
+    if answer:
+        messages.append(ModelResponse(parts=[TextPart(answer)]))
+        messages.append(ModelRequest(parts=[RetryPromptPart(retry_content or answer)]))
+    return messages, ModelRequestParameters()
+
+
+def test_model_generated_parts_are_never_checked():
+    """A retry that quotes a Chinese answer so it can be fixed must not be blocked."""
+    from novelvideo.utils.language_guard import inspect_request, pydantic_ai_request_texts
+
+    messages, parameters = _request("Be brief.", "Name the role.", answer="主角")
+
+    with _en():
+        violations, _ = inspect_request(*pydantic_ai_request_texts(messages, parameters))
+
+    assert violations == []
+
+
+def test_the_request_is_checked_only_for_english_projects(monkeypatch):
+    from novelvideo.utils.language_guard import (
+        inspect_request,
+        language_scope,
+        pydantic_ai_request_texts,
+    )
+
+    messages, parameters = _request("你是助手。", "hello")
+    texts = pydantic_ai_request_texts(messages, parameters)
+
+    with language_scope("zh"):
+        assert inspect_request(*texts)[0] == []
+    with _en():
+        assert inspect_request(*texts)[0][0]["where"] == "system-prompt"
+    monkeypatch.setenv("LLM_LANGUAGE_GUARD", "off")
+    with _en():
+        assert inspect_request(*texts)[0] == []
+
+
+def test_block_mode_refuses_and_warn_mode_does_not(monkeypatch):
+    from novelvideo.utils.language_guard import RequestLanguageError, enforce_request_language
+
+    violations = [{"where": "system-prompt", "runs": ["助手"]}]
+
+    monkeypatch.setenv("LLM_LANGUAGE_GUARD", "warn")
+    enforce_request_language(violations, site="x")
+    monkeypatch.setenv("LLM_LANGUAGE_GUARD", "block")
+    with pytest.raises(RequestLanguageError, match="助手"):
+        enforce_request_language(violations, site="x")
+    enforce_request_language(violations, site="x", exempt="legacy-only")  # exempt never blocks
+
+
+def test_scopes_nest_and_collect_supplied_text():
+    from novelvideo.utils.language_guard import add_supplied, current_language_scope, language_scope
+
+    assert current_language_scope() is None
+    with language_scope("en", supplied=["a"]):
+        with language_scope("en", supplied=["b"]):
+            add_supplied("c")
+            assert current_language_scope()["supplied"] == ["a", "b", "c"]
+        assert current_language_scope()["supplied"] == ["a"]
+    assert current_language_scope() is None
+
+
+async def test_the_model_hook_logs_and_blocks_a_chinese_request(tmp_path, monkeypatch):
+    """The hook every pydantic-ai request passes records violations and, in block mode, refuses."""
+    from pydantic_ai.models.openai import OpenAIChatModel
+
+    from novelvideo import config, llm_call_log
+    from novelvideo.utils.language_guard import RequestLanguageError
+
+    monkeypatch.setattr(config, "RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("LLM_CALL_LOG_ENABLED", "true")
+    sent = []
+
+    async def fake_request(self, messages, settings, parameters):
+        from pydantic_ai.messages import ModelResponse, TextPart
+
+        sent.append(messages)
+        return ModelResponse(parts=[TextPart("ok")], model_name=self.model_name)
+
+    monkeypatch.setattr(OpenAIChatModel, "request", fake_request)
+    model = config._newapi_text_openai_model(
+        "m", api_key="sk-testkeyvalue1234", base_url="http://127.0.0.1:9/v1", timeout_seconds=5, profile=None
+    )
+    messages, parameters = _request("你是助手。", "hello")
+
+    monkeypatch.setenv("LLM_LANGUAGE_GUARD", "warn")
+    with _en():
+        await model.request(messages, None, parameters)
+    assert len(sent) == 1
+    warned = llm_call_log.list_calls()["items"][0]
+    assert warned["status"] == "ok" and warned["violation_count"] == 1
+    assert llm_call_log.get_call(warned["id"])["violations"][0]["where"] == "system-prompt"
+
+    monkeypatch.setenv("LLM_LANGUAGE_GUARD", "block")
+    with _en(), pytest.raises(RequestLanguageError):
+        await model.request(messages, None, parameters)
+    assert len(sent) == 1  # nothing went to the provider
+    blocked = llm_call_log.list_calls()["items"][0]
+    assert blocked["status"] == "blocked"
+    assert [i["id"] for i in llm_call_log.list_calls(violations_only=True)["items"]] == [
+        blocked["id"],
+        warned["id"],
+    ]
+
+
+def test_the_audit_script_rechecks_logged_requests(tmp_path, monkeypatch):
+    import importlib.util
+
+    from novelvideo import config, llm_call_log
+
+    monkeypatch.setattr(config, "RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("LLM_CALL_LOG_ENABLED", "true")
+    spec = importlib.util.spec_from_file_location(
+        "audit_llm_language", Path(__file__).resolve().parents[1] / "scripts" / "audit_llm_language.py"
+    )
+    audit_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(audit_module)
+
+    def record(system, task_type):
+        llm_call_log.record_call(
+            source="pydantic_ai",
+            model="m",
+            request={"messages": [{"parts": [{"part_kind": "system-prompt", "content": system}]}]},
+            tags={"task_type": task_type, "task_id": "t", "project_id": "p1"},
+        )
+
+    record("You are an extractor.", "build_characters")
+    record("你是角色抽取器。", "build_characters")
+    record("你是别的项目。", "x")  # another project's call is not audited
+    llm_call_log.record_call(
+        source="pydantic_ai", model="m", request={"messages": []},
+        tags={"task_type": "x", "task_id": "t", "project_id": "p2"},
+    )
+
+    result = audit_module.audit("p1")
+
+    assert result["calls"] == 3
+    assert [item["id"] for item in result["flagged"]] == [2, 3]
+    assert result["by_task"]["build_characters"] == [2, 1]

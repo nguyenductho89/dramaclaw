@@ -11405,11 +11405,14 @@
     "filters": {
       "allTasks": "All tasks",
       "allProjects": "All projects",
-      "allStatuses": "All statuses"
+      "allStatuses": "All statuses",
+      "language": "Language check",
+      "violationsOnly": "Chinese in request"
     },
     "status": {
       "ok": "OK",
-      "error": "Error"
+      "error": "Error",
+      "blocked": "Blocked"
     },
     "tabs": {
       "input": "Input",
@@ -11444,6 +11447,13 @@
       "description": "Deletes every logged LLM call and frees its disk space. Projects, tasks and generated assets are not affected.",
       "confirm": "Clear",
       "done": "Cleared {{count}} log entries"
-    }
+    },
+    "badge": {
+      "language": "Chinese"
+    },
+    "violations": {
+      "title": "The request to the model still contained Chinese for an English project"
+    },
+    "statsViolations": "{{count}} with Chinese in the request"
   }
 }

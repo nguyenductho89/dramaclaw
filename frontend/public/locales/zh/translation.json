@@ -11405,11 +11405,14 @@
     "filters": {
       "allTasks": "全部任务",
       "allProjects": "全部项目",
-      "allStatuses": "全部状态"
+      "allStatuses": "全部状态",
+      "language": "语言检查",
+      "violationsOnly": "请求含中文"
     },
     "status": {
       "ok": "成功",
-      "error": "失败"
+      "error": "失败",
+      "blocked": "已拦截"
     },
     "tabs": {
       "input": "输入",
@@ -11444,6 +11447,13 @@
       "description": "删除所有 LLM 调用记录并释放磁盘空间。项目、任务和已生成的素材不受影响。",
       "confirm": "清空",
       "done": "已清空 {{count}} 条日志"
-    }
+    },
+    "badge": {
+      "language": "中文"
+    },
+    "violations": {
+      "title": "英文项目的模型请求里仍含中文模板文本"
+    },
+    "statsViolations": "{{count}} 次请求含中文"
   }
 }

@@ -8,6 +8,7 @@ what keeps the runtime guard from blocking real users.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -408,3 +409,109 @@ async def test_freezone_video_story_script_request_is_english(monkeypatch, tmp_p
 
     recorder.assert_english(["Describe the clip."])
     monkeypatch.setattr(text_node, "_video_story_script_agent_en", None)
+
+
+_VERIFY_OK = {"passed": True, "score": 9.0, "issues": [], "summary": "fine", "suggested_action": "none"}
+
+
+def _png(path):
+    from PIL import Image
+
+    Image.new("RGB", (64, 64), "white").save(path)
+    return str(path)
+
+
+@pytest.mark.parametrize("source", ["english", "chinese"])
+async def test_sketch_and_frame_verification_requests_are_english(monkeypatch, tmp_path, source):
+    from novelvideo.verification.frame_verifier import FrameVerifier
+    from novelvideo.verification.image_verifier import ImageVerifier
+    from novelvideo.verification.sketch_comparer import SketchComparer
+    from novelvideo.verification.sketch_scorer import SketchScorer
+
+    desc, scene, camera = (
+        ("{{Maya}} runs.", "Platform", "wide shot")
+        if source == "english"
+        else ("{{小明}}奔跑。", "站台", "远景")
+    )
+    img = _png(tmp_path / "a.png")
+    img2 = _png(tmp_path / "b.png")
+    colors = {"Maya_Youth": "#FF0000 RED"}
+    recorder = RequestRecorder()
+    shared = recorder.model(
+        [
+            _VERIFY_OK,
+            _VERIFY_OK,
+            {"script_match": 8, "identity_clarity": 8, "total": 8},
+            {"selected_index": 1, "ranking": [], "comparison_summary": "x"},
+        ]
+    )
+    monkeypatch.setattr("novelvideo.config.get_pydantic_model", lambda *a, **k: shared)
+
+    await ImageVerifier("en").verify_sketch(
+        img, desc, ["Maya"], scene, time_of_day="night", camera_context=camera,
+        color_mapping=colors, resolved_scene_name=scene, time_baked=True,
+    )
+    await FrameVerifier("en").verify_frame(img2, img, desc, "realistic")
+    await SketchScorer("en").score_sketch(img, desc, colors)
+    await SketchComparer("en").compare_sketches([("p1", img), ("p2", img2)], desc, [img])
+
+    recorder.assert_english_in_scope()
+    assert len(recorder.requests) == 4
+
+
+async def test_chinese_projects_keep_their_chinese_verifier_prompts():
+    from novelvideo.utils.language_guard import foreign_han_runs
+    from novelvideo.verification.prompts import verification_prompt
+
+    for name in ("SKETCH_VERIFY", "CONSISTENCY_VERIFY", "SKETCH_SCORE", "SKETCH_COMPARE",
+                 "SKETCH_CONTINUITY", "EPISODE_OVERVIEW", "FRAME_VERIFY"):
+        assert foreign_han_runs(verification_prompt(name))
+        assert not foreign_han_runs(verification_prompt(name, "en")), name
+
+
+@pytest.mark.parametrize("source", ["english", "chinese"])
+async def test_episode_level_verification_requests_are_english(monkeypatch, tmp_path, source):
+    from novelvideo.verification import consistency_verifier, continuity_verifier, episode_reviewer
+
+    desc, scene, name = (
+        ("{{Maya}} runs.", "Platform", "Maya") if source == "english" else ("{{小明}}奔跑。", "站台", "小明")
+    )
+    beats = [
+        {
+            "beat_number": n,
+            "visual_description": desc,
+            "scene_id": scene,
+            "character_identities": {name: "Maya_Youth"},
+        }
+        for n in range(1, 5)
+    ]
+    img = _png(tmp_path / "s.png")
+
+    async def fake_beats(*_a, **_k):
+        return beats
+
+    for module in (consistency_verifier, continuity_verifier, episode_reviewer):
+        monkeypatch.setattr(module, "load_all_beats", fake_beats)
+        monkeypatch.setattr(module, "find_sketch_for_beat", lambda *_a, **_k: Path(img))
+        monkeypatch.setattr(module, "safe_resolve_under", lambda _root, p: Path(p))
+    monkeypatch.setattr(consistency_verifier, "find_frame_for_beat", lambda *_a, **_k: Path(img))
+    monkeypatch.setattr(episode_reviewer, "_build_numbered_grid", lambda *_a, **_k: Path(img))
+    monkeypatch.setattr(episode_reviewer, "compress_image", lambda *_a, **_k: b"x")
+
+    recorder = RequestRecorder()
+    shared = recorder.model(
+        [
+            {"characters": [], "summary": "ok", "overall_passed": True},
+            *[{"transitions": [], "weak_transitions": [], "overall_score": 9}] * 3,
+            {"visual_rhythm": 8, "composition_diversity": 8, "narrative_arc": 8, "style_unity": 8,
+             "total": 8, "issues": [], "overall_passed": True, "summary": "ok"},
+        ]
+    )
+    monkeypatch.setattr("novelvideo.config.get_pydantic_model", lambda *a, **k: shared)
+
+    await consistency_verifier.ConsistencyVerifier("en").verify_consistency(tmp_path, 1)
+    await continuity_verifier.ContinuityVerifier("en").verify_continuity(tmp_path, 1)
+    await episode_reviewer.EpisodeReviewer("en").review_episode(tmp_path, 1)
+
+    recorder.assert_english_in_scope()
+    assert len(recorder.requests) >= 3

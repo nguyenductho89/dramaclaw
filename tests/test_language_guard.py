@@ -167,13 +167,6 @@ UNSCOPED_MODULES = {
     "freezone/vision_gateway.py": "transport; callers build the prompt",
     # Waiting for their step: Freezone, verification, blockout.
     "freezone/recipe_runtime.py": "pending: recipes step",
-    "verification/consistency_verifier.py": "pending: verification step",
-    "verification/continuity_verifier.py": "pending: verification step",
-    "verification/episode_reviewer.py": "pending: verification step",
-    "verification/frame_verifier.py": "pending: verification step",
-    "verification/image_verifier.py": "pending: verification step",
-    "verification/sketch_comparer.py": "pending: verification step",
-    "verification/sketch_scorer.py": "pending: verification step",
     "director_world/blockout/generation_agent.py": "pending: DirectorWorld step",
 }
 

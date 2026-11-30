@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from novelvideo.sqlite_store import SQLiteStore
+from novelvideo.utils.source_language import store_asset_language
 
 from .report_formatter import save_verify_report
 from .utils import load_all_beats
@@ -124,6 +125,7 @@ async def run_sketch_select_episode(
         score_gap_for_auto_select=score_gap_for_auto_select,
         color_prefilter=color_prefilter,
         fact_check=fact_check,
+        language=store_asset_language(store),
     )
 
     promoted = 0

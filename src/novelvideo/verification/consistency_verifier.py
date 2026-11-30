@@ -10,8 +10,9 @@ from pydantic_ai import Agent, BinaryContent
 logger = logging.getLogger(__name__)
 
 from .models import CharacterConsistencyReport, ConsistencyResult
-from .prompts import CONSISTENCY_VERIFY_PROMPT
+from .prompts import verification_prompt
 from .sanitize import sanitize_prompt_input
+from novelvideo.utils.language_guard import language_scope
 from .utils import (
     compress_image,
     find_frame_for_beat,
@@ -22,7 +23,8 @@ from .utils import (
 
 
 class ConsistencyVerifier:
-    def __init__(self):
+    def __init__(self, language: str = "zh"):
+        self.language = language
         self._agent: Agent | None = None
 
     def _get_agent(self) -> Agent:
@@ -34,7 +36,7 @@ class ConsistencyVerifier:
 
             self._agent = Agent(
                 get_pydantic_model(),
-                system_prompt=CONSISTENCY_VERIFY_PROMPT,
+                system_prompt=verification_prompt("CONSISTENCY_VERIFY", self.language),
                 output_type=ConsistencyResult,
                 model_settings=get_newapi_structured_output_model_settings(),
                 output_retries=2,
@@ -134,12 +136,22 @@ class ConsistencyVerifier:
             appearance_ref = ""
             if identity_id in identity_appearances:
                 safe_appearance = sanitize_prompt_input(identity_appearances[identity_id])
-                appearance_ref = f"\n\nIdentity 外观设定参考：\n{safe_appearance}"
+                appearance_ref = (
+                    f"\n\nIdentity appearance spec (reference):\n{safe_appearance}"
+                    if self.language == "en"
+                    else f"\n\nIdentity 外观设定参考：\n{safe_appearance}"
+                )
 
             safe_char_name = sanitize_prompt_input(char_name)
             safe_identity_id = sanitize_prompt_input(identity_id)
             task = (
-                f"检查角色「{safe_char_name}」（身份: {safe_identity_id}）在以下 beat 中的外观一致性：\n"
+                f"Check the appearance consistency of the character \"{safe_char_name}\" (identity: {safe_identity_id}) in these beats:\n"
+                f"Beat numbers: {beat_nums}\n"
+                f"The images below follow beat order; compare whether the same character stays consistent across them.\n"
+                f"Score each dimension in turn (face, hair, skin_tone, gender, clothing_style, clothing_color, accessories, body_type)."
+                f"{appearance_ref}"
+                if self.language == "en"
+                else f"检查角色「{safe_char_name}」（身份: {safe_identity_id}）在以下 beat 中的外观一致性：\n"
                 f"Beat 编号: {beat_nums}\n"
                 f"以下图片按 beat 顺序排列，请对比同一角色在不同画面中是否一致。\n"
                 f"请按维度（face, hair, skin_tone, gender, clothing_style, clothing_color, accessories, body_type）逐一评分。"
@@ -154,7 +166,11 @@ class ConsistencyVerifier:
                 )
 
             start = time.monotonic()
-            result = await agent.run(prompt_parts)
+            with language_scope(
+                self.language,
+                supplied=[char_name, identity_id, identity_appearances.get(identity_id, "")],
+            ):
+                result = await agent.run(prompt_parts)
             elapsed = time.monotonic() - start
             output = result.output
             logger.info(
@@ -170,9 +186,12 @@ class ConsistencyVerifier:
         overall_passed = all(r.passed for r in all_reports) if all_reports else True
 
         # 构建返回字典
-        summary = "未发现角色一致性问题"
+        en = self.language == "en"
+        summary = "No character consistency problems found" if en else "未发现角色一致性问题"
         if all_reports:
-            summary = getattr(output, "summary", "角色一致性检查完成")
+            summary = getattr(
+                output, "summary", "Character consistency check complete" if en else "角色一致性检查完成"
+            )
         return {
             "total_beats": len(beats),
             "characters": [r.model_dump() for r in all_reports],

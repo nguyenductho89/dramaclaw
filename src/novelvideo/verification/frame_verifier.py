@@ -6,8 +6,9 @@ import time
 from pydantic_ai import Agent, BinaryContent
 
 from .models import VerificationResult
-from .prompts import FRAME_VERIFY_PROMPT
+from .prompts import verification_prompt
 from .sanitize import sanitize_prompt_input
+from novelvideo.utils.language_guard import language_scope
 from .utils import compress_image
 
 logger = logging.getLogger(__name__)
@@ -16,7 +17,8 @@ logger = logging.getLogger(__name__)
 class FrameVerifier:
     """首帧渲染质量验证。"""
 
-    def __init__(self):
+    def __init__(self, language: str = "zh"):
+        self.language = language
         self._agent: Agent | None = None
 
     def _get_agent(self) -> Agent:
@@ -28,7 +30,7 @@ class FrameVerifier:
 
             self._agent = Agent(
                 get_pydantic_model(),
-                system_prompt=FRAME_VERIFY_PROMPT,
+                system_prompt=verification_prompt("FRAME_VERIFY", self.language),
                 output_type=VerificationResult,
                 model_settings=get_newapi_structured_output_model_settings(),
                 output_retries=2,
@@ -53,8 +55,16 @@ class FrameVerifier:
         """
         safe_desc = sanitize_prompt_input(visual_description)
         safe_style = sanitize_prompt_input(project_style)
-        style_line = f"\n项目视觉风格: {safe_style}" if safe_style else ""
-        task = (
+        if self.language == "en":
+            style_line = f"\nProject visual style: {safe_style}" if safe_style else ""
+            task = (
+                f"Check the first-frame render quality.\n"
+                f"Image description: {safe_desc}{style_line}\n\n"
+                f"Two images follow: the first is the sketch (content reference), the second is the first frame (the target to check)."
+            )
+        else:
+            style_line = f"\n项目视觉风格: {safe_style}" if safe_style else ""
+        task = task if self.language == "en" else (
             f"验证首帧渲染质量。\n"
             f"画面描述: {safe_desc}{style_line}\n\n"
             f"以下两张图：第一张是草图（内容参考），第二张是首帧（检查目标）。"
@@ -70,11 +80,12 @@ class FrameVerifier:
 
         agent = self._get_agent()
         start = time.monotonic()
-        result = await agent.run([
-            task,
-            BinaryContent(data=sketch_bytes, media_type="image/jpeg"),
-            BinaryContent(data=frame_bytes, media_type="image/jpeg"),
-        ])
+        with language_scope(self.language, supplied=[visual_description, project_style]):
+            result = await agent.run([
+                task,
+                BinaryContent(data=sketch_bytes, media_type="image/jpeg"),
+                BinaryContent(data=frame_bytes, media_type="image/jpeg"),
+            ])
         elapsed = time.monotonic() - start
         logger.info(
             "Frame verify: score=%.1f passed=%s elapsed=%.1fs",

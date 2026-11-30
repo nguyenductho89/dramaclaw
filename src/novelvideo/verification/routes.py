@@ -14,6 +14,7 @@ from novelvideo.api.auth import get_api_user
 from novelvideo.api.deps import make_sqlite_store_for_context, resolve_project_scope
 from novelvideo.ports import get_task_backend
 from novelvideo.task_identity import project_task_state_key, task_config_scope
+from novelvideo.utils.source_language import store_asset_language
 
 from .consistency_verifier import ConsistencyVerifier
 from .continuity_verifier import ContinuityVerifier
@@ -133,7 +134,7 @@ async def verify_beat(
         scenes=scenes,
     )
 
-    verifier = ImageVerifier()
+    verifier = ImageVerifier(store_asset_language(store))
     try:
         result = await verifier.verify_sketch(
             str(image_path),
@@ -257,7 +258,7 @@ async def verify_consistency(
     logger.info("verify_consistency: project=%s ep=%d type=%s", project, episode_num, body.verify_type)
 
     store = await make_sqlite_store_for_context(resolved.ctx)
-    verifier = ConsistencyVerifier()
+    verifier = ConsistencyVerifier(store_asset_language(store))
     try:
         data = await verifier.verify_consistency(project_dir, episode_num, verify_type=body.verify_type, sqlite_store=store)
     except FileNotFoundError as e:
@@ -322,7 +323,7 @@ async def verify_frame(
 
     # 4. 调用验证
     visual_desc = beat.get("visual_description", "")
-    verifier = FrameVerifier()
+    verifier = FrameVerifier(store_asset_language(store))
     try:
         result = await verifier.verify_frame(
             str(frame_path),
@@ -406,7 +407,7 @@ async def score_beat(
     except Exception:
         pass
 
-    scorer = SketchScorer()
+    scorer = SketchScorer(store_asset_language(store))
     try:
         result = await scorer.score_sketch(
             str(image_path),
@@ -461,7 +462,7 @@ async def score_batch(
         return {"ok": False, "error": "No pool index found"}
 
     target_beats = body.beat_numbers if body.beat_numbers else list(range(1, len(beats) + 1))
-    scorer = SketchScorer()
+    scorer = SketchScorer(store_asset_language(store))
     beat_results = []
 
     for beat_num in target_beats:
@@ -557,7 +558,7 @@ async def compare_beat(
             if full_path.exists():
                 reference_paths.append(str(full_path))
 
-    comparer = SketchComparer()
+    comparer = SketchComparer(store_asset_language(store))
     try:
         result = await comparer.compare_sketches(
             candidate_paths,
@@ -601,7 +602,7 @@ async def verify_continuity(
     logger.info("verify_continuity: project=%s ep=%d range=%s window=%d", project, episode_num, body.beat_range, body.window_size)
 
     store = await make_sqlite_store_for_context(resolved.ctx)
-    verifier = ContinuityVerifier()
+    verifier = ContinuityVerifier(store_asset_language(store))
     try:
         data = await verifier.verify_continuity(
             project_dir,
@@ -705,6 +706,7 @@ async def sketch_select(
             score_gap_for_auto_select=body.score_gap_for_auto_select,
             color_prefilter=body.color_prefilter,
             fact_check=body.fact_check,
+            language=store_asset_language(store),
         )
     except Exception as e:
         logger.error("sketch_select failed: %s", e, exc_info=True)
@@ -755,7 +757,7 @@ async def verify_episode_overview(
     logger.info("verify_episode_overview: project=%s ep=%d", project, episode_num)
 
     store = await make_sqlite_store_for_context(resolved.ctx)
-    reviewer = EpisodeReviewer()
+    reviewer = EpisodeReviewer(store_asset_language(store))
     try:
         data = await reviewer.review_episode(project_dir, episode_num, sqlite_store=store)
     except (FileNotFoundError, ValueError) as e:

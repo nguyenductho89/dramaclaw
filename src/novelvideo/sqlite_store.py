@@ -3212,6 +3212,32 @@ class SQLiteStore:
         )
         await db.commit()
 
+    async def reset_character_analysis(self) -> None:
+        """Forget every stored character-build result so the next build asks the model again.
+
+        Chunk rows stay as the plan and go back to pending; the settled cast and
+        the appearance answers are dropped. Scene caches share the table and are
+        left alone.
+        """
+        db = await self._ensure_db()
+        try:
+            await db.execute("BEGIN")
+            await db.execute(
+                """UPDATE story_analysis_chunks
+                   SET status = 'pending', error = '', result_json = '{}'"""
+            )
+            await db.execute(
+                "DELETE FROM story_analysis_artifacts WHERE artifact_type = 'characters'"
+            )
+            await db.execute(
+                """DELETE FROM story_analysis_item_cache
+                   WHERE artifact_type IN ('character_appearance', 'character_narrator')"""
+            )
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+
     async def replace_entity_evidence(
         self, run_id: str, entity_type: str, entity_id: str, evidence: list[dict]
     ) -> None:

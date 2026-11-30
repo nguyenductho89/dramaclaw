@@ -2276,7 +2276,9 @@
       "description": "Hệ thống đang nhận diện nhân vật từ sơ đồ. Chúng sẽ hiện ở đây khi xong."
     },
     "reExtractTitle": "Trích xuất lại nhân vật",
-    "reExtractDesc": "Trích xuất lại nhân vật? Thao tác này sẽ lấy lại từ sơ đồ và ghi đè dữ liệu nhân vật hiện có.",
+    "reExtractDesc": "Trích xuất lại nhân vật? Nhân vật còn thiếu sẽ được thêm, nhân vật hiện có được giữ nguyên.",
+    "reExtractFresh": "Bỏ kết quả phân tích đã lưu và gọi lại model",
+    "reExtractFreshHint": "Gọi model cho từng đoạn và tốn token. Muốn tên hoặc chi tiết của một nhân vật được tạo lại thì hãy xóa nhân vật đó trước.",
     "costumeAlt": "Trang phục"
   },
   "auth": {

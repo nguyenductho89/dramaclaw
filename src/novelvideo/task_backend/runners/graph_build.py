@@ -73,10 +73,15 @@ async def _load_store(ctx: ProjectContext):
 def run_build_characters(
     envelope: dict[str, Any], ctx: ProjectContext
 ) -> dict[str, Any] | None:
-    return _run_async(_run_build_characters(ctx), envelope, "build_characters")
+    fresh = bool((envelope.get("payload") or {}).get("fresh"))
+    return _run_async(
+        _run_build_characters(ctx, fresh=fresh), envelope, "build_characters"
+    )
 
 
-async def _run_build_characters(ctx: ProjectContext) -> dict[str, Any]:
+async def _run_build_characters(
+    ctx: ProjectContext, *, fresh: bool = False
+) -> dict[str, Any]:
     require_imported_novel(ctx.output_dir)
     store = await _load_store(ctx)
     try:
@@ -88,6 +93,8 @@ async def _run_build_characters(ctx: ProjectContext) -> dict[str, Any]:
         if is_structured_pipeline(ctx.state_dir):
             from novelvideo.structured_builders import build_characters_structured
 
+            if fresh:
+                await store.reset_character_analysis()
             added = await build_characters_structured(
                 store, on_progress=on_progress, on_log=on_log
             )

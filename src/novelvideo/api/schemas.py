@@ -2494,6 +2494,10 @@ class CharacterAssetRestoreRequest(BaseModel):
     identity_id: Optional[str] = None
 
 
+class BuildCharactersRequest(BaseModel):
+    fresh: bool = False
+
+
 class CharacterImageSelectionRequest(BaseModel):
     character_image_selection: str
 

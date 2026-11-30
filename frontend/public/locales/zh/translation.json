@@ -2376,7 +2376,9 @@
       "description": "系统正在从图谱中识别角色，完成后会显示在这里。"
     },
     "reExtractTitle": "确认重新生成角色",
-    "reExtractDesc": "确认重新生成角色？这将从图谱重新提取角色，现有角色数据将被覆盖。",
+    "reExtractDesc": "确认重新生成角色？只会补充缺失的角色，现有角色会保留。",
+    "reExtractFresh": "丢弃缓存的分析结果并重新调用模型",
+    "reExtractFreshHint": "会对每个片段重新调用模型并消耗 token。若想重新生成某个角色的名字或设定，请先删除该角色。",
     "costumeAlt": "服装",
     "identityPeriods": {
       "earlyChildhood": "幼年时期",

@@ -110,6 +110,7 @@ import {
 } from "@/lib/character-main-copy";
 import type { FreezonePresetCanvasRequest } from "@/api/canvas";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { SUBTLE_HEADER_ACTION_BUTTON_CLASS } from "@/components/ui/header-action-styles";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -3195,6 +3196,7 @@ function CharactersPageContent() {
   // loading 绑任务中心而不是组件本地 state：刷新后后台还在跑的提取任务仍能认出来。
   const buildActivity = useTaskActivity("build_characters", { episode: 0 });
   const [rebuildDialogOpen, setRebuildDialogOpen] = useState(false);
+  const [rebuildFresh, setRebuildFresh] = useState(false);
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [attempts, setAttempts] = useState<Record<string, number>>({});
   const ownerIndex = useIdentityOwnerIndex(project, charactersVisible);
@@ -3296,9 +3298,11 @@ function CharactersPageContent() {
   }, [identityDeepLinkId, identityOwner]);
 
   const handleBuild = async () => {
+    const fresh = rebuildFresh;
     setRebuildDialogOpen(false);
+    setRebuildFresh(false);
     try {
-      const res = await buildChars.mutateAsync();
+      const res = await buildChars.mutateAsync({ fresh });
       if (res.ok === false) {
         toast.error(backendErrorResponseToastMessage(res, t));
         return;
@@ -3394,7 +3398,13 @@ function CharactersPageContent() {
       )}
 
       {/* Rebuild confirm */}
-      <AlertDialog open={rebuildDialogOpen} onOpenChange={setRebuildDialogOpen}>
+      <AlertDialog
+        open={rebuildDialogOpen}
+        onOpenChange={(open) => {
+          setRebuildDialogOpen(open);
+          if (!open) setRebuildFresh(false);
+        }}
+      >
         <AlertDialogTrigger className="hidden" />
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -3405,6 +3415,19 @@ function CharactersPageContent() {
               {t("characters.reExtractDesc")}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <Label className="items-start gap-2 text-sm font-normal">
+            <Checkbox
+              checked={rebuildFresh}
+              onCheckedChange={(checked) => setRebuildFresh(checked === true)}
+              className="mt-0.5"
+            />
+            <span>
+              {t("characters.reExtractFresh")}
+              <span className="block text-muted-foreground">
+                {t("characters.reExtractFreshHint")}
+              </span>
+            </span>
+          </Label>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction onClick={handleBuild}>

@@ -2376,7 +2376,9 @@
       "description": "The system is identifying characters from the graph. They will appear here when ready."
     },
     "reExtractTitle": "Re-extract characters",
-    "reExtractDesc": "Re-extract characters? This will re-extract from the graph and overwrite existing character data.",
+    "reExtractDesc": "Re-extract characters? Missing characters are added; existing characters are kept.",
+    "reExtractFresh": "Discard cached analysis and ask the model again",
+    "reExtractFreshHint": "Calls the model for every chunk and uses tokens. Delete a character first if you want its name or details regenerated.",
     "costumeAlt": "Costume",
     "identityPeriods": {
       "earlyChildhood": "Early childhood",

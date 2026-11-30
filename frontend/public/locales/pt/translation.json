@@ -2376,7 +2376,9 @@
       "description": "O sistema está a identificar personagens a partir do grafo. Estas aparecerão aqui quando estiverem prontas."
     },
     "reExtractTitle": "Voltar a extrair personagens",
-    "reExtractDesc": "Voltar a extrair as personagens? Esta ação voltará a extraí-las do grafo e substituirá os dados existentes.",
+    "reExtractDesc": "Voltar a extrair as personagens? As em falta são adicionadas e as existentes são mantidas.",
+    "reExtractFresh": "Descartar a análise em cache e consultar o modelo de novo",
+    "reExtractFreshHint": "Chama o modelo para cada trecho e gasta tokens. Apague uma personagem antes se quiser que o nome ou os detalhes sejam gerados de novo.",
     "costumeAlt": "Traje",
     "identityPeriods": {
       "earlyChildhood": "Primeira infância",

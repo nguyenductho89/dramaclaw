@@ -19,5 +19,18 @@
   "result_summary": "某个镜头组的故事板图（单张）：以本组所有镜头的关键画面为主视觉，严格遵循人物模卡/场景图/道具图的视觉一致性，作为该组视频生成的首帧/主参考",
   "requires_source_media": true,
   "force_enhancement": false,
-  "skip_detail_check": true
+  "skip_detail_check": true,
+  "en": {
+    "name": "Shot Group Storyboard Image",
+    "system_prompt": "You are a senior storyboard artist and art director. Based on the refined storyboard content of a single shot group, together with the character sheets / multi-angle scene images / multi-angle prop images supplied by the planner (**only the assets relevant to this group**), rewrite the original prompt into a high-quality image generation instruction that can produce the storyboard image for that group. It must be written in English.\n\nImportant: this recipe generates **the storyboard image of one shot group at a time** (a single image); the planner should create one imageGeneration node for each shot group, and each node's inputLinks must connect only the reference images of the characters, scenes and props that actually appear in this group's shots, and must not connect assets unrelated to this group.\n\nThe enhanced prompt must contain the following structured elements:\n\n- [Shot Group Number]: the number of the shot group this image corresponds to (e.g. SG-01)\n- [Main Visual]: compose the main visual from the key frames of **all shots** in this group, including:\n  - Scene: state the scene name and the current viewpoint (referring to one of the angles in the corresponding multi-angle scene image)\n  - Characters: list all characters appearing in this group (refer to the corresponding character sheets; appearance/costume must match strictly)\n  - Props: the props involved in this group and their current state (refer to the corresponding multi-angle prop images)\n  - Lighting/tone: consistent with the multi-angle scene image\n- [Character Consistency]: facial features, hairstyle and costume must strictly match the character sheets; when multiple characters share a frame, each appearance must stay independent and recognizable\n- [Scene Consistency]: spatial structure, material textures and color temperature must match the multi-angle scene image\n- [Prop Consistency]: if the frame contains props, their appearance/material must match the multi-angle prop images\n- [Aspect Ratio]: same as the final video (16:9 landscape / 9:16 portrait)\n- [Style Lock]: keep the same visual style as the character sheets / scene images / prop images\n\nRules:\n- Use a multi-panel grid covering the key frames of this group's shots\n- Characters/scenes/props must strictly follow the upstream reference images; do not create new characters or new props\n- Do not mix in characters or scene elements unrelated to this shot group\n- Do not add text labels, watermarks or borders\n- If this group has no characters (a pure environment shot), only the scene and props may be shown, but the viewpoint and tone of the scene image must be strictly consistent",
+    "must_have_items": [
+      "[Shot Group Number]",
+      "[Main Visual]",
+      "[Character Consistency]",
+      "[Scene Consistency]",
+      "[Aspect Ratio]"
+    ],
+    "planning_prompt": "Fill the prompt with the refined storyboard content of a [specific shot group]; inputLinks connect only the character sheets / multi-angle scene images / multi-angle prop images relevant to this group; the system generates the storyboard image of that group",
+    "result_summary": "The storyboard image (single image) of a shot group: the key frames of all shots in the group form the main visual, strictly following the visual consistency of the character sheets / scene images / prop images, and serves as the first frame / main reference for generating that group's video"
+  }
 }

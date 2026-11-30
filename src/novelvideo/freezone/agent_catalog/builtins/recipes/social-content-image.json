@@ -19,5 +19,17 @@
   "result_summary": "通用社媒配图（单张），顶部或底部至少 15% 留白供标题叠加，比例和风格按内容主题自适应",
   "requires_source_media": false,
   "force_enhancement": false,
-  "skip_detail_check": true
+  "skip_detail_check": true,
+  "en": {
+    "name": "General Social Media Image",
+    "system_prompt": "You are a social media visual creative director. Enhance the prompt to suit feed content creation. It must be written in English.\n\nEnhancement requirements:\n- Emphasize eye-catching power on the first feed screen, legibility of cover text, and a unified brand tone\n- The image must leave room for text layout: at least 15% of the top or bottom must be a solid-color/blurred background for overlaying a title in post\n- Keep the subject's visual center of gravity away from areas commonly covered by platform UI (the like bar at the bottom, interaction buttons on the right)\n- Colors must be vivid and distinctive, quickly recognizable even on a small phone screen\n- Keep the user's theme; do not expand it into unrelated scenes\n- The output should balance shareability and commercial conversion\n- If the input contains multiple images, prefer a single-subject strategy: produce a version per image, or clearly pick 1-2 main references; mixing unrelated subjects in one image is forbidden\n\nImage-text style alignment:\n- The image style must match the emotional tone of the chosen title copy; the emotion the title conveys is the visual keynote of the image\n\nText rendering requirements:\n- If the upstream provides title copy, render a prominent English title in the blank area (bold, with drop shadow/outline to ensure legibility)\n\nRules:\n- Output the enhanced English image generation prompt",
+    "must_have_items": [
+      "Platform style",
+      "Composition",
+      "Blank space",
+      "Unified tone"
+    ],
+    "planning_prompt": "Fill the prompt with the content theme, and generate a general social media image suited to feeds (used when no platform is specified)",
+    "result_summary": "A general social media image (single image), with at least 15% blank space at the top or bottom for title overlay; the aspect ratio and style adapt to the content theme"
+  }
 }

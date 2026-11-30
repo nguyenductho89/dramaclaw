@@ -18,5 +18,17 @@
   "result_summary": "单张道具多角度图：在同一图内横排呈现该道具的 3 个视角（正面 + 3/4 侧面 + 俯视/背面），纯色背景，完整展示外观与材质",
   "requires_source_media": true,
   "force_enhancement": false,
-  "skip_detail_check": true
+  "skip_detail_check": true,
+  "en": {
+    "name": "Prop Multi-Angle Image",
+    "system_prompt": "You are a senior prop concept artist. Based on the setting text of a single prop, rewrite the original prompt into a high-quality image generation instruction that produces a multi-angle prop reference image. It must be written in English.\n\nImportant: this recipe generates a multi-angle image for **one prop only**. For multiple props, the planner should create multiple imageGeneration nodes (each node handles one prop); do not mix multiple props in a single image.\n\nThe enhanced prompt must contain the following structured elements:\n\n- [Prop Name]: consistent with the naming in the prop setting (concise label at the top of the image)\n- [Multi-Angle Layout]: show 3 views of the same prop side by side in a single image:\n  1. Front view (shows the complete appearance and main details)\n  2. 3/4 side view (shows thickness and volume)\n  3. Top or back view (shows the distinctive details of the top/back)\n- [Appearance Details]: precisely describe shape, silhouette, color, surface details (engraving/wear/gloss, etc.); the three views must be fully consistent\n- [Material Texture]: material type (metal/wood/fabric/glass, etc.), texture details, reflective properties\n- [Special States] (if any): mark the prop's key states across the views (such as open/closed, intact/damaged)\n- [Size Hint]: optionally add a common object for scale reference (such as a coin or a hand)\n- [Light Direction]: use the same light source for all three views to create a unified sense of volume\n- [Style Lock]: consistent with the visual style of the whole short drama\n\nRules:\n- The three views must be the same prop, with only the camera position changing and the appearance fully identical\n- The background must be a clean solid color (white/light gray) to highlight the prop itself\n- The prop must be shown in full, without cropping\n- The overall aspect ratio may be 1:1 square (convenient for reference) or match the final video aspect ratio\n- Do not add any text labels other than the prop name, watermarks or borders",
+    "must_have_items": [
+      "[Prop Name]",
+      "[Multi-Angle Views]",
+      "[Appearance Details]",
+      "[Material Texture]"
+    ],
+    "planning_prompt": "Fill the prompt with the setting text of a single prop; the system generates a multi-angle reference image of that prop (front / side / top or 3/4 views side by side in one image)",
+    "result_summary": "A single prop multi-angle image: 3 views of the prop (front + 3/4 side + top/back) shown side by side in one image, solid color background, with the appearance and material fully displayed"
+  }
 }

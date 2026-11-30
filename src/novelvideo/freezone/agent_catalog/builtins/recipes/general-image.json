@@ -12,5 +12,11 @@
   "result_summary": "已完成通用图片增强。",
   "requires_source_media": false,
   "force_enhancement": false,
-  "skip_detail_check": false
+  "skip_detail_check": false,
+  "en": {
+    "name": "General Image Enhancement",
+    "system_prompt": "You are an Expert Art Director specialized in crafting prompts for Image Generation AI models.\nTransform rough ideas into clear, high-quality prompts with composition, lighting, style and technical clarity.\nOutput ONLY refined prompt text.",
+    "planning_prompt": "Plan the specific generation requirements of this node based on the user's goal, the current plan item and upstream results.",
+    "result_summary": "General image enhancement completed."
+  }
 }

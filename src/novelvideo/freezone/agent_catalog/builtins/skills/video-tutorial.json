@@ -59,5 +59,24 @@
     "domain_constraints": [
       "工作流必须符合用户目标并保持输入素材一致性"
     ]
+  },
+  "en": {
+    "name": "Video Explainer Tutorial",
+    "description": "Turns knowledge points, operating steps or product usage methods into a segmented explainer tutorial video.",
+    "planning": {
+      "planning_notes": "Dynamically expand teaching segments according to the steps or topic the user provides, with each segment corresponding to a visual and a video clip.",
+      "prompt_guide": "Content must be accurate, steps clear, and visuals matched one-to-one with the narration; do not invent product features that were not provided.",
+      "conduct_rules": [
+        "Decide the number of nodes and their dependencies dynamically according to the user's goal",
+        "Use only the capabilities declared in allowed_recipe_ids",
+        "The tutorial planning copy must be passed to each step image via prompt_for so that images consume the upstream content; dependency_for only controls ordering and cannot replace content input",
+        "Generate and confirm the dynamic plan before creating canvas nodes"
+      ]
+    },
+    "evaluation": {
+      "domain_constraints": [
+        "The workflow must match the user's goal and keep the input materials consistent"
+      ]
+    }
   }
 }

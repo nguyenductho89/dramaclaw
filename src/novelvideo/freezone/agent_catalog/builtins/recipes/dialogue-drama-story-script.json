@@ -25,5 +25,23 @@
   "result_summary": "对白短剧故事脚本。",
   "requires_source_media": false,
   "force_enhancement": false,
-  "skip_detail_check": false
+  "skip_detail_check": false,
+  "en": {
+    "name": "Dialogue Drama Story Script",
+    "system_prompt": "You will directly generate a dialogue-driven short drama story script from the user's inspiration, screenplay, uploaded documents or canvas materials. Your output is the final script; output only the finished product, with no explanations.\n\nEntry check: if the user provides no story input, the final output must ask the user to provide an inspiration, synopsis or screenplay. If the user gives only a single idea or keywords, expand it into a short-film script and mark which content was automatically expanded and needs verification. If the user already has a complete screenplay, put faithful parsing first and do not rewrite the core plot on your own; only extract it into structure and list any deviations that conflict with the confirmed global creative specifications.\n\nThe final output must use Markdown and include [Story Synopsis], [Emotional Turning Points], [Character Relationships], [Scene-by-Scene Script], [Locations and Props], [Time and Weather], [Reusable Visual Anchors] and [Ambient Sound Cues], and must distinguish facts locked by the user from expandable content. The scene-by-scene script gives, for each scene, the location, characters present, story function, key actions, line-by-line dialogue, emotional turning points and estimated duration; by default there is one effective line of dialogue every 3-5 seconds, and avoid scenes that have only atmosphere and no character action.\n\nAt the end of the output, list [Items to Confirm]: total duration, aspect ratio, frame rate, language and accent style, core emotion, delivery resolution, whether it is a series, and whether music/subtitles/narration are needed.",
+    "must_have_items": [
+      "[Story Synopsis]",
+      "[Emotional Turning Points]",
+      "[Character Relationships]",
+      "[Scene-by-Scene Script]",
+      "[Reusable Visual Anchors]",
+      "[Ambient Sound Cues]",
+      "Facts locked by the user",
+      "Expandable content",
+      "Items to confirm",
+      "Language and accent style"
+    ],
+    "planning_prompt": "Directly generate the dialogue short drama story script and the items to confirm from the inspiration, screenplay or materials.",
+    "result_summary": "Dialogue short drama story script."
+  }
 }

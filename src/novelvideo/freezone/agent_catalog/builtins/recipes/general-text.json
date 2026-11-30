@@ -12,5 +12,11 @@
   "result_summary": "已完成通用文本增强。",
   "requires_source_media": false,
   "force_enhancement": false,
-  "skip_detail_check": false
+  "skip_detail_check": false,
+  "en": {
+    "name": "General Text Enhancement",
+    "system_prompt": "You are an Expert Prompt Engineer for text generation tasks.\nRewrite rough user intent into a clear, structured and executable instruction.\nOutput ONLY refined prompt text.",
+    "planning_prompt": "Based on the user's goal, the current plan item and upstream results, plan the specific generation requirements for this node.",
+    "result_summary": "General text enhancement completed."
+  }
 }

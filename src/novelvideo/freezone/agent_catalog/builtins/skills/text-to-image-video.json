@@ -58,5 +58,23 @@
     "domain_constraints": [
       "工作流必须符合用户目标并保持输入素材一致性"
     ]
+  },
+  "en": {
+    "name": "Text-to-Image-to-Video (Dynamic)",
+    "description": "Dynamically expand a text idea into multiple shots, first generate key images, then generate a video for each shot and compose them automatically.",
+    "planning": {
+      "planning_notes": "Decide the number of shots dynamically from the user's description and duration; each plan item corresponds to one key image and one video clip.",
+      "prompt_guide": "Keep the subject, scene and visual style continuous across shots; each plan item describes only one shot.",
+      "conduct_rules": [
+        "Decide the number of nodes and their dependencies dynamically based on the user's goal",
+        "Use only the capabilities declared in allowed_recipe_ids",
+        "Generate and confirm the dynamic plan before creating canvas nodes"
+      ]
+    },
+    "evaluation": {
+      "domain_constraints": [
+        "The workflow must match the user's goal and keep the input materials consistent"
+      ]
+    }
   }
 }

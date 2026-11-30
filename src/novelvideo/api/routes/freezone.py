@@ -5934,6 +5934,7 @@ def _recipe_compile_args(
         "upstream_text": body.upstream_text,
         "reference_media": [item.model_dump() for item in body.reference_media],
         "prompt_strategy": body.prompt_strategy,
+        "language": body.language,
     }
 
 
@@ -6065,6 +6066,7 @@ async def generate_freezone_recipe_text(
             user_goal=body.user_goal,
             upstream_text=body.upstream_text,
             reference_media=[item.model_dump() for item in body.reference_media],
+            language=body.language,
         )
         phase = "text_delivery"
         started_at = time.monotonic()

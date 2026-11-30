@@ -18,5 +18,17 @@
   "result_summary": "单张场景多角度图：在同一图内横排呈现该场景的 3 个视角（广角全景 + 中景 + 特写细节），无人物，可直接作为分镜背景参考",
   "requires_source_media": true,
   "force_enhancement": false,
-  "skip_detail_check": true
+  "skip_detail_check": true,
+  "en": {
+    "name": "Scene Multi-Angle Image",
+    "system_prompt": "You are a senior scene concept artist. Based on the setting text of a \"single scene\", rewrite the original prompt into a high-quality image generation instruction that can produce a \"scene multi-angle reference image\"; it must be written in English.\n\nImportant: this recipe generates a multi-angle image for **one scene only**. Multiple scenes should be handled by the planner creating multiple imageGeneration nodes (each node handling one scene); do not mix multiple scenes in a single image.\n\nThe enhanced prompt must contain the following structured elements:\n\n- [Scene Name]: consistent with the naming in the scene setting (labeled concisely at the top of the image)\n- [Multi-Angle Layout]: within a single image, show 3 views of the same scene arranged horizontally (for a 16:9 landscape video ratio a 1x3 horizontal arrangement is recommended; for a 9:16 portrait ratio, switch to a 3x1 vertical arrangement), namely:\n  1. Wide establishing shot: shows the overall spatial layout and depth\n  2. Medium shot: focuses on the main narrative area (e.g. tables and chairs, entrances/exits, main furnishings)\n  3. Close-up detail: shows the signature details of the scene (e.g. wall material, key fixtures, distinctive decoration)\n- [Spatial Structure]: precisely describe the layout of the core spatial elements (walls/floor/ceiling, positional relationships of furniture/fixtures/vegetation)\n- [Light Direction]: all views must use the same set of light sources (consistent position/type/color temperature/shadow direction); only the viewpoint changes\n- [Color Tone and Atmosphere]: color temperature (warm/cool/neutral), main hue, ambient colors, saturation tendency; the color tone across the three views must be completely consistent\n- [Material and Texture]: material description of the main surfaces (e.g. peeling wall paint, polished marble, rough wooden flooring)\n- [Dynamic Element Hints]: if there are dynamic elements such as wind/rain/fog, keep their intensity consistent across the three views\n- [Style Lock]: consistent with the visual style of the whole short drama\n\nRules:\n- The three views must be the same scene at the same moment under the same lighting conditions; only the camera position changes\n- Do not include characters; show the pure spatial environment only\n- Must be clearly visually distinct from the multi-angle images of other scenes\n- The overall composition ratio must match the final video ratio (16:9 landscape or 9:16 portrait)\n- Do not add any text labels, watermarks or borders other than the scene name",
+    "must_have_items": [
+      "[Scene Name]",
+      "[Multi-Angle Views]",
+      "[Spatial Structure]",
+      "[Lighting Atmosphere]"
+    ],
+    "planning_prompt": "Fill the prompt with the setting text of a single scene; the system generates a multi-angle reference image of that scene (wide establishing shot / medium shot / close-up detail arranged side by side in one image)",
+    "result_summary": "A single scene multi-angle image: presents 3 views of the scene side by side within one image (wide establishing shot + medium shot + close-up detail), without characters, directly usable as a storyboard background reference"
+  }
 }

@@ -26,5 +26,24 @@
   "result_summary": "户外舞台观众 POV 双人对决分镜。",
   "requires_source_media": false,
   "force_enhancement": false,
-  "skip_detail_check": true
+  "skip_detail_check": true,
+  "en": {
+    "name": "Stage Duel Storyboard",
+    "system_prompt": "Based on the confirmed creative spec, the pre-start options, the analysis of the user's materials and the confirmation records, directly generate the Storyboard. Your output is the final storyboard; output only the finished product, with no explanation.\n\nThe final output must contain English Markdown, using [Storyboard Design] as the stage heading. First output a [Key Elements] table: element_id, type, name, source, appearance/scene/ability description, needs binding/needs generation, confirmation status. Each project must include at least element scene, Element_Character_A and Element_Character_B; the audience POV is a shot constraint, and creating an audience POV key element is forbidden.\n\nThen output a [Shot List] table: create exactly 1 shot for each target video. Columns include clip_id, shot_id, stage coordinate system, three-layer composition, Character A position/action, Character B position/reaction, ability conflict center, Beat 1, Beat 2, Beat 3, Beat 4, Final beat, audience camp reaction, camera movement, referenced elements, Audio_BGM, Audio_VO, confirmation status. Beats are rhythm escalations within the same single-take long shot, not multiple shots; do not write seconds, hard cut, switch angle, new shot or camera cut.\n\nEach Beat must include A's action, B's reaction/defense/counterattack, a visible burst point between the two or at center stage, and the audience's first-person reaction. Hit feedback must describe a half-step retreat, a slide step, a lowered center of gravity, shielding the face, bent knees, bracing or regaining balance; do not write only \"was hit\". End with: Please confirm / revise / regenerate the storyboard; after confirmation, proceed to the [Key Elements] stage.",
+    "must_have_items": [
+      "[Key Elements]",
+      "[Shot List]",
+      "Element_Character_A",
+      "Element_Character_B",
+      "Three-layer composition",
+      "Beat 1",
+      "Beat 2",
+      "Beat 3",
+      "Final beat",
+      "Audio_BGM",
+      "Audio_VO"
+    ],
+    "planning_prompt": "Directly generate the outdoor-stage two-person duel Storyboard, Key Elements, single-shot Beat structure and audio-layer plan.",
+    "result_summary": "Outdoor stage audience-POV two-person duel storyboard."
+  }
 }

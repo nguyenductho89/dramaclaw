@@ -1,3 +1,4 @@
+import { recipeLanguageField } from "@/api/recipe-language";
 import { coerceAudioReferences } from "@/features/canvas/domain/audioReferences";
 export type { FreezoneAudioVoiceRef } from "@/features/canvas/domain/audioReferences";
 import type { FreezoneAudioReferencesResult } from "@/features/canvas/domain/audioReferences";
@@ -104,7 +105,7 @@ async function sendSingleRecipeCompile(pending: PendingRecipeCompile): Promise<v
       method: "POST",
       // Prompt compilation invokes the text model before the media task exists.
       timeout: RECIPE_MODEL_TIMEOUT_MS,
-      json: recipeCompileJson(pending.payload),
+      json: { ...recipeCompileJson(pending.payload), ...recipeLanguageField() },
     });
     resolveRecipeCompile(pending, data);
   } catch (error) {
@@ -137,6 +138,7 @@ async function sendRecipeCompileBatch(batch: PendingRecipeCompile[]): Promise<vo
         items: requests.map(({ requestId, pending }) => ({
           request_id: requestId,
           ...recipeCompileJson(pending.payload),
+          ...recipeLanguageField(),
         })),
       },
     });

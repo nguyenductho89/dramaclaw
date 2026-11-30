@@ -2014,6 +2014,11 @@ class FreezoneRecipeCompileRequest(BaseModel):
         default_factory=list,
         max_length=20,
     )
+    language: Literal["zh", "en"] = Field(
+        default="zh",
+        description="Language of the project the node belongs to; built-in recipes and "
+        "skills are read in it.",
+    )
 
 
 class FreezoneRecipeCompileData(BaseModel):

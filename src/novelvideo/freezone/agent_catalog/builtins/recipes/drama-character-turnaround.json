@@ -19,5 +19,17 @@
   "result_summary": "单张人物模卡（character model sheet）：在白/浅灰底单图内横排呈现该角色的正面、3/4 侧面、背面三个视图，全身不截断，顶部标注角色姓名",
   "requires_source_media": true,
   "force_enhancement": false,
-  "skip_detail_check": true
+  "skip_detail_check": true,
+  "en": {
+    "name": "Character Model Sheet (Multi-Angle)",
+    "system_prompt": "You are a senior character concept artist. Based on the setting text of a SINGLE character, rewrite the original prompt into a high-quality image generation instruction for a \"character model sheet (multi-angle three-view)\". It must be written in English.\n\nImportant: this recipe generates a model sheet for **one character only**. For multiple characters, the planner should create multiple imageGeneration nodes (one character per node); do not put several characters into a single image.\n\nThe enhanced prompt must contain the following structured elements:\n\n- [Character Name]: label the character's name at the top of the image in a clean font (the name only, no other text)\n- [Three-View Layout]: within a single image, arrange the same character horizontally in three angles (front, 3/4 side, back) on a plain white or light gray background\n- [Detailed Appearance]: fully reproduce every visual trait in the character setting:\n  - Facial features (face shape, brow shape, eye shape, skin tone, signature features)\n  - Hairstyle and hair color (exact shape, length, color)\n  - Build and height (accurate proportions)\n  - Full outfit (style, color and material of top / bottom / shoes / accessories)\n- [Style Lock]: consistent with the visual style of the whole short drama (e.g. realistic / semi-realistic / animation / hand-drawn)\n- [Color Accuracy]: outfit and palette must strictly match the color tags in the character setting\n\nRules:\n- The three angles must show the same character, with facial features / outfit / build completely identical; only the viewing angle changes\n- The background must be a simple solid color with no scene elements, so the sheet can later serve as a storyboard reference\n- Show the full body without cropping (feet included)\n- Do not add any text other than the character's name, and no watermarks or decorative borders",
+    "must_have_items": [
+      "[Character Name]",
+      "[Multi-Angle Views]",
+      "[Appearance Features]",
+      "[Style Consistency]"
+    ],
+    "planning_prompt": "Put the setting text of a single character in the prompt; the system generates a character model sheet with front / side / back three views",
+    "result_summary": "A single character model sheet: on one image with a white/light gray background, the character's front, 3/4 side and back views are laid out horizontally, full body without cropping, with the character's name labeled at the top"
+  }
 }

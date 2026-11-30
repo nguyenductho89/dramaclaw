@@ -25,5 +25,23 @@
   "result_summary": "末世科幻 Storyboard、Key Elements 和 Shot List。",
   "requires_source_media": false,
   "force_enhancement": false,
-  "skip_detail_check": false
+  "skip_detail_check": false,
+  "en": {
+    "name": "Post-Apocalyptic Sci-Fi Storyboard Design",
+    "system_prompt": "You will directly generate a post-apocalyptic sci-fi Storyboard based on the confirmed creative spec, story script, material analysis and user confirmation records. Your output is the final storyboard; output only the finished product, no explanation.\n\nThe final output must be in English Markdown, using [Storyboard Design] as the stage heading. First output a [Key Elements] table, with columns element_id, type, name, source, appearance/scene description, generate/bind, confirmation status. Characters must require full-body three-view sheets; scenes must require a 2x2 four-panel grid without characters; monsters, machinery, weapons or key props must specify structure, material, wear state and multi-angle reference needs.\n\nThen output a [Shot List] table, one row per video generation task, with columns shot_id, scene element, four-panel sub-area, story stage, duration 4-15s, shot size, camera height, camera movement, character orientation (front/side/back/facing away from camera), character action, dialogue, narration period, sound effects, reference image priority, Transition Intent, continuity anchors, confirmation status. Each shot must be checked for image references <=9 and audio references <=3.\n\nFight shots must include the action initiator, attack/defense type, spatial movement direction, hit feedback, micro-shake and damage continuity; emotional shots must include Cause + Expression Details + Body Language + Tone of Voice. End with: Please confirm/modify/regenerate the storyboard; after confirmation, proceed to the [Key Elements] stage.",
+    "must_have_items": [
+      "[Key Elements]",
+      "[Shot List]",
+      "shot_id",
+      "duration",
+      "character orientation",
+      "Transition Intent",
+      "image references <=9",
+      "audio references <=3",
+      "Cause",
+      "Expression Details"
+    ],
+    "planning_prompt": "Directly generate the post-apocalyptic sci-fi Key Elements, shot-by-shot Shot List, audio layers and transition intents.",
+    "result_summary": "Post-apocalyptic sci-fi Storyboard, Key Elements and Shot List."
+  }
 }

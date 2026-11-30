@@ -54,5 +54,23 @@
     "domain_constraints": [
       "工作流只包含规划和图片生成阶段，不得强制添加视频节点"
     ]
+  },
+  "en": {
+    "name": "Text to Image (Dynamic)",
+    "description": "Plans and generates one or more ordinary images from a text request, without adding video, audio or social platform template stages.",
+    "planning": {
+      "planning_notes": "Determine the number of images from the user's description; first form a content plan, then generate one image for each plan item, without creating video or audio nodes.",
+      "prompt_guide": "Each plan item describes the subject, scene, composition and style of one image; multiple images must maintain the visual consistency the user requires.",
+      "conduct_rules": [
+        "Generate only the image stages the user asked for, and do not automatically add video or audio stages",
+        "Use only the capabilities declared in allowed_recipe_ids",
+        "Before creating canvas nodes, first generate and confirm the dynamic plan"
+      ]
+    },
+    "evaluation": {
+      "domain_constraints": [
+        "The workflow contains only planning and image generation stages, and must not force-add video nodes"
+      ]
+    }
   }
 }

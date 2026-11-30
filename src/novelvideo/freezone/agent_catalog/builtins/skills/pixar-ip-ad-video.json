@@ -224,5 +224,49 @@
       "每个视频镜头中主角只出现一次，不得出现重复角色或分身",
       "品牌 Logo 展示须与道具锚点一致，文字清晰可读"
     ]
+  },
+  "en": {
+    "name": "Pixar-Style IP Brand Ad Short",
+    "description": "Develops an IP character description, brand/prop settings, and an ad storyline or reference material into a Pixar-style 3D cartoon brand ad short, advancing in stages through character attribute locking, prop anchoring, storyboard planning, video clip generation, and audio compositing, so that the character, prop, storyboard, and video reference chain stays consistent.",
+    "planning": {
+      "planning_notes": "[Interactive Progressive Information Gathering]\nGate 1: Confirm the brand name, product category, character archetype, and aspect ratio.\nGate 2: Confirm the target duration, narrative tone, and dialogue needs.\nGate 3: Confirm the character attribute sheet, which must include at least color, body type, eyes, body appendages such as ears/horns/wings/tail, profession marker, costume and accessories, and key exclusions; if the user chooses a preset character, give 4 complete attribute options + a custom option.\nGate 4: Only after the character attributes are locked, move on to prop anchoring, distinguishing product props from character-related props.\nGate 5: Offer 3 narrative frameworks to choose from: discovery structure, challenge structure, and vision structure, and allow a custom one.\nGate 6: Integrate the brand, character, props, narrative, aspect ratio, tone, and audio needs into a style lock card and a scene outline.\n\n[Execution Path]\n1. After the character attributes are locked, generate the ad IP character anchor portrait; the character anchor must be a source node and must not reference itself; once the character anchor is done, move on to prop anchoring.\n2. The prop anchoring stage distinguishes product props from character-related props: product props are shown independently, and character-related props must reference the character anchor; multiple props can run in parallel.\n3. Based on the character anchor, prop anchors, and narrative framework, generate the storyboard plan, organized as Sequence -> Shot Group -> Shot, keeping the storyboard plan clear and reviewable.\n4. Split and generate video clips according to the storyboard plan. A 15-second ad is usually split into 4 video clips; a 30-second ad is usually split into 6 video clips; a single clip is no longer than 8 seconds.\n5. Generate the audio layer only after all video clips are done, including background music, sound effects, narration or voice-over; video clips by default contain only English sound effects, with no BGM mixed in early.\n6. After all video clips and the audio layer are done, final editing, mixing, and export are handled by the canvas compositing node.\n\n[Panel Count Formula]\n15-second ad = 9 panels; 30-second ad = 12-15 panels; 60-second ad = 18-24 panels.\nThe aspect ratio confirmed before starting must run through all image and video stages.",
+      "prompt_guide": "Write all prompts in English.\n\n[Pixar Visual Language]\nPixar-style 3D cartoon rendering, C4D + Octane texture, rounded character modeling, finely detailed plush or smooth materials, soft warm-orange lighting, overall bright, approachable, and commercial-ad friendly; avoid realistic, horror, cyberpunk, ink-wash, gloomy gray, or adult-looking textures.\n\n[Anchor Image Style]\nCharacter and prop anchors use a minimalist light beige or light gray solid-color background, with the subject complete, edges clear, and easy to cut out and reference downstream; the logo and brand text must be clearly readable.\n\n[Storyboard and Video Style]\nStoryboard sketches stay as black-and-white pencil line drawings, with no color and no grayscale; video clips keep the same Pixar cartoon look, warm natural light, rounded character proportions, and clean ad-grade composition.\n\n[Cross-Stage Expression]\nCharacter prompts must contain the full attribute sheet and the line \"Character look locked: ..., downstream nodes must not change it\"; downstream prompts must quote the character's core features, prop anchors, and brand name verbatim, keeping the tone consistent and shot descriptions specific.",
+      "conduct_rules": [
+        "Collect information in gate order; do not ask for later, more complex details before the basic creative identity is confirmed",
+        "Do not generate the character anchor until the character attribute sheet is complete",
+        "The character portrait must be a source node and must not reference itself; only after it is done may the prop anchor and storyboard sketch stages begin",
+        "Strictly follow the order character portrait -> prop anchors -> storyboard sketches -> video clips -> audio layer -> final compositing, and do not skip steps",
+        "Each stage creates only its corresponding nodes; do not merge character, props, storyboard, video, and audio into one output",
+        "Prop anchors must distinguish product props from character-related props: product props are shown independently, and character-related props must reference the character anchor",
+        "Prop anchors and the storyboard plan must take the character portrait as a reference input.",
+        "For props, prioritize clear structure and brand legibility by default; show multiple angles only when the user explicitly chooses it",
+        "The storyboard plan must include numbering, time ranges, shot goals, actions, scenes, when props appear, and the final brand/product lock-in frame.",
+        "Move on to the video stage only after the storyboard planning stage is complete.",
+        "Shot-by-shot videos must use the confirmed storyboard as the storyboard guide, while also referencing the character portrait and prop anchors.",
+        "Video clips may be generated in parallel, but each clip must be bound to a contiguous range of storyboard panels, with a single clip no longer than 8 seconds",
+        "Each video clip must keep the full reference chain of character portrait, prop anchors, and storyboard sketches intact, with no break",
+        "Video prompts must include the character look lock and the constraint that the protagonist is not duplicated",
+        "Sound effects in video clip prompts must be described in English and must explicitly state no background music",
+        "The audio layer is generated after all video clips are done; do not mix BGM into video clips early",
+        "Final compositing is handled by the canvas compositing node.",
+        "Final compositing accepts only video and audio artifacts; do not use text, briefs, or prompts as media input",
+        "The character's core features (fur color, body type, ears, expression, etc.) must be quoted verbatim and locked in all downstream node prompts",
+        "The brand name and product selling points must not be rewritten or omitted in storyboard and video prompts",
+        "When the user modifies the character, regenerate the character anchor and cascade updates to the props, storyboards, and videos that reference it",
+        "When the user modifies a prop, regenerate only the prop anchor and the video clips that reference that prop",
+        "When the user modifies the storyboard, regenerate only the affected panels and the corresponding video clips, without rerunning the full process"
+      ]
+    },
+    "evaluation": {
+      "domain_constraints": [
+        "The character look is locked throughout; core features must not change in the storyboard/video/compositing stages",
+        "Prop appearance must strictly match the prop anchor, with no deformation, no unrelated added details, and no altered brand spelling",
+        "The storyboard plan must cover the ad narrative arc, brand/product showcase, and the final closing frame",
+        "Video clips must reference the corresponding shot actions and composition of the confirmed storyboard",
+        "Each video clip must reference the character portrait and, as needed, the relevant prop anchors, with the reference chain unbroken",
+        "The protagonist appears only once in each video shot, with no duplicated characters or doubles",
+        "The brand logo display must match the prop anchor, with clear and readable text"
+      ]
+    }
   }
 }

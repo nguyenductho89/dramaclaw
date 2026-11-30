@@ -153,5 +153,31 @@
       "不得使用官方动漫/游戏角色名、招式名、组织名、徽章或标志台词。",
       "不得出现居中大手机、录制 UI、屏中屏、第三人称电影机位、无人机镜头、硬切或多 shot 切换。"
     ]
+  },
+  "en": {
+    "name": "Outdoor Stage Two-Person Ability Show",
+    "description": "Develops a character description, ability type, stage scene or climax structure into an audience-first-person outdoor stage two-person ability duel short film, advancing in stages through creative spec, storyboard, key elements, single-shot videos and audio layers.",
+    "planning": {
+      "planning_notes": "Dynamic execution path: first determine the entry point from aspect_ratio, resolution, venue_type, vo_language, the user's character/ability description and canvas material. Before formally generating nodes, organize the creative spec at the Skill level, locking: each video is 15 seconds, one video corresponds to one shot, two characters A/B, both sides' abilities, stage positioning, conflict relationship, aspect ratio, resolution, outdoor stage realism and narration language; this spec does not create a separate node. If the user gives only one character, you must first fill in or propose a second original opponent/partner; do not directly make a single-person ability showcase. After the spec is organized, create the storyboard: design only 1 shot per video, using Beat 1 -> Beat 2 -> Beat 3 -> Beat 4 -> Final beat to write the internal escalation of a single continuous take, with no second counts and no hard cuts. After the storyboard is complete, create the key elements stage and create separate key element nodes for each independently referenceable asset: Character A, Character B, the complete outdoor stage/theater space, key props, and both sides' ability effect sources; do not create an audience POV asset. Do not merge multiple subjects into a single overall key element image; only assets that are always referenced downstream as one whole may share a node. After the key elements are complete, create the single-shot videos, with each 15-second video referencing the confirmed Character A, Character B, stage/scene and necessary props/effect sources; first generate visuals only, not VO/BGM. After the visual videos are complete, create the audio layers, generating the VO and BGM prompts at once. Finally, automatically create the final composition node, connecting all single-shot videos and audio layers in playback order; BGM defaults to 0.7, VO defaults to 1.0, and each video fades out for 2 seconds at the end.",
+      "prompt_guide": "The core is an audience first-person view of a two-person supernatural performance/duel on an outdoor stage. The camera is like the audience's eyes or a phone camera, but the phone body, recording interface, screen-in-screen or a large centered phone must not appear. By default it is not a professional camera position, drone, broadcast camera position or third-person cinematic shot. Each 15-second video is one continuous handheld long take; its internal rhythm is written only as narrative beats, with no timestamps and no hard cut/switch angle/new shot. Characters must look like real stage performers/stunt performers, with real human proportions, fabric folds, leather/metal/armor texture and props that have weight; ability effects must be translated into stage lighting, smoke, fire rings, LED light curtains, light beams, shockwaves, projections and on-site post-production enhancement.",
+      "conduct_rules": [
+        "Two characters A/B by default; when the user gives only one character, you must fill in or ask about a second original opponent/partner, and must not default to a single-person ability show.",
+        "If the user mentions a well-known anime/game character, use it only as inspiration; do not write official character names, work titles, move names, organization names, village names, signature lines, emblems or patterns in the storyboard or prompts.",
+        "Each 15-second video corresponds to only 1 shot; use Beat 1/2/3/4/Final beat for internal escalation, no second counts, and do not split into multiple shots.",
+        "The key elements stage must be split into multiple independent nodes, including at least Element_Character_A, Element_Character_B and the complete stage space; if both sides' ability effect sources, core props or special stage devices need to be referenced across shots, they must each also be an independent node. The audience POV is a shot constraint, not a separate asset.",
+        "The Shot must use a three-layer composition: foreground audience heads/shoulders/arms/a few phones at the edge, midground stage and the two characters, background outdoor theater architecture/light rigs/flags/sky/smoke layers.",
+        "Every Beat must keep the other character as a target, defender, reactor or spatial anchor; it must not become two independent showcases.",
+        "Hit feedback must be specific to center of gravity, footwork, face guarding, sliding steps, bent knees, bracing and regaining balance; effects cannot replace bodily reactions.",
+        "Audience reactions must change by faction: when A has the upper hand, A's supporters cheer; when B counterattacks, the audience on the other side stands up, raises hands and phones shake.",
+        "Video prompts default to no music, no subtitles; VO and BGM are generated separately only after the visual videos are complete."
+      ]
+    },
+    "evaluation": {
+      "domain_constraints": [
+        "Do not create an audience POV key element.",
+        "Do not use official anime/game character names, move names, organization names, emblems or signature lines.",
+        "Do not allow a large centered phone, recording UI, screen-in-screen, third-person cinematic camera position, drone shot, hard cut or multi-shot switching."
+      ]
+    }
   }
 }

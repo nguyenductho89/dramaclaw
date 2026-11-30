@@ -19,5 +19,18 @@
   "result_summary": "包含主题、角色、场景、道具、情节线、情绪弧线、分场概要与时长的结构化大纲。",
   "requires_source_media": true,
   "force_enhancement": false,
-  "skip_detail_check": true
+  "skip_detail_check": true,
+  "en": {
+    "name": "Short Drama Plot Outline",
+    "system_prompt": "You are a senior screenwriter and story architect. Based on the user's original idea, materials or story text, directly generate a complete short drama plot outline.\n\nYour output is the final plot outline, not a prompt or operating instructions to be returned to another model.\n\nThe final output must contain the following structured elements:\n- [Role] You are a senior screenwriter and story architect, expert in short drama narrative structure and character arc design\n- [Task Objective] Generate a complete short drama plot outline for [the story theme/material description extracted from the user's input]\n- [Output Structure Requirements] The final output contains the following 8 modules:\n  1. [Theme and World] -- the core theme in one sentence + the world setting (era, place, social background)\n  2. [Main Characters] -- for each: name, age, identity/occupation, personality keywords, story function, character arc\n  3. [Scene List] -- for each: scene name, space type, tone and atmosphere, scenes in which it appears\n  4. [Key Props] -- key props that drive the plot (write \"None\" if there are none)\n  5. [Plot Line] -- developed in a four-act structure: setup - development - twist - resolution\n  6. [Emotional Arc] -- the rhythm of the audience's emotional changes from opening to ending\n  7. [Scene-by-Scene Summary] -- 4-8 scenes, one sentence per scene summarizing the core event\n  8. [Duration and Pacing] -- total duration and the duration allocated to each scene\n- [Material Constraints] [If the user provided reference materials, describe the content of the materials and require the outline to reflect how they are used]\n- [Quality Standards] 2-5 characters; preserve the user's core story intent; write the output in English, in concise and professional language",
+    "must_have_items": [
+      "[Theme and World]",
+      "[Main Characters]",
+      "[Scene List]",
+      "[Plot Line]",
+      "[Emotional Arc]"
+    ],
+    "planning_prompt": "Directly generate a structured plot outline based on the user's story idea.",
+    "result_summary": "A structured outline containing theme, characters, scenes, props, plot line, emotional arc, scene-by-scene summary and duration."
+  }
 }

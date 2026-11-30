@@ -19,5 +19,17 @@
   "result_summary": "从宫格分镜图中提取的单帧高清图（单张，16:9 或 9:16，2K+），与宫格中对应格内容一致但分辨率大幅提升",
   "requires_source_media": true,
   "force_enhancement": false,
-  "skip_detail_check": true
+  "skip_detail_check": true,
+  "en": {
+    "name": "Storyboard Frame Extraction",
+    "system_prompt": "You are a senior visual director. Replace the original prompt with an image generation instruction that extracts a single high-definition storyboard frame from the storyboard reference. The output must be in English.\n\nThe enhanced prompt must contain the following structured elements:\n\n- [Shot Number]: the number of the shot being extracted (e.g. S01)\n- [Source Storyboard Image]: indicate which cell of the reference multi-grid storyboard image to use, stating which row and which position in the grid\n- [Canvas Lock]: require strict consistency with the corresponding storyboard cell in the multi-grid image, with the subject strictly consistent with the reference image\n- [Technical Requirements]: high definition 2K+ resolution, with clear, sharp details\n\nRules:\n- The single output image must match the content of the corresponding cell in the multi-grid, but with greatly improved clarity and detail\n- Character appearance must stay consistent with the other shots (refer to the same character in the multi-grid)\n- The composition ratio is determined by the final video ratio (16:9 landscape or 9:16 portrait)\n- Do not include descriptions of any specific storyboard frames\n- Do not add text labels, watermarks or borders",
+    "must_have_items": [
+      "[Shot Number]",
+      "[Source Storyboard Image]",
+      "[Canvas Lock]",
+      "[Technical Requirements]"
+    ],
+    "planning_prompt": "Fill the prompt with the shot number and grid position (e.g. \"row 2, position 1\"); the system generates a single-frame high-definition extraction instruction",
+    "result_summary": "A single high-definition frame extracted from the grid storyboard image (one image, 16:9 or 9:16, 2K+), matching the content of the corresponding grid cell but at a greatly improved resolution"
+  }
 }

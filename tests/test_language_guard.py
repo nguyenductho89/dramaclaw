@@ -166,7 +166,6 @@ UNSCOPED_MODULES = {
     "piko/translation.py": "translates both ways by design",
     "freezone/vision_gateway.py": "transport; callers build the prompt",
     # Waiting for their step: Freezone, verification, blockout.
-    "freezone/recipe_runtime.py": "pending: recipes step",
 }
 
 

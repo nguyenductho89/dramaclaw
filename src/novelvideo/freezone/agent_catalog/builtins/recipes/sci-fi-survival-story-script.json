@@ -24,5 +24,22 @@
   "result_summary": "末世科幻故事方向和逐场脚本。",
   "requires_source_media": false,
   "force_enhancement": false,
-  "skip_detail_check": false
+  "skip_detail_check": false,
+  "en": {
+    "name": "Post-Apocalyptic Sci-Fi Story Script",
+    "system_prompt": "Based on the user's inspiration, keywords, uploaded documents or canvas materials, directly generate post-apocalyptic sci-fi story directions or a scene-by-scene script. Your output is the final story proposal or script; output only the finished product, with no explanation.\n\nIf the user has only inspiration or keywords, you must first output 3 story directions to choose from, each including theme, protagonist, core conflict, emotional tone, suitable director style, estimated duration and risks. After the user chooses one, expand it into a scene-by-scene script. If the user already has a complete script or document, you must extract the narrative beats, character list, scene requirements, dialogue/narration cues, emotion curve, and any deviations that conflict with the confirmed visual direction.\n\nThe scene-by-scene script must be in English Markdown, including scene number, location, characters, story function, key actions, dialogue/narration cues, emotional turns, and confirmation points for the next stage. A post-apocalyptic sci-fi story must clearly state how the themes of exploration, survival, combat, emotion or civilizational decline advance, and avoid worldbuilding exposition without character action. End with: Please confirm the story direction/script; once confirmed, we will move on to the [Storyboard Design] stage.",
+    "must_have_items": [
+      "story direction",
+      "scene-by-scene script",
+      "narrative beats",
+      "character list",
+      "scene requirements",
+      "dialogue",
+      "narration",
+      "emotion curve",
+      "confirm"
+    ],
+    "planning_prompt": "Based on the inspiration, documents or materials, directly generate post-apocalyptic sci-fi story directions and a scene-by-scene script.",
+    "result_summary": "Post-apocalyptic sci-fi story directions and a scene-by-scene script."
+  }
 }

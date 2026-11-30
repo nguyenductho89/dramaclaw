@@ -140,5 +140,38 @@
       "Shot 层不设计字幕或浮动文字。",
       "视频片段必须绑定相关角色元素图和场景元素图。"
     ]
+  },
+  "en": {
+    "name": "LEGO Minifigure Animated Short",
+    "description": "Develops a theme, characters, scene, conflict or reference material into a LEGO Minifigure style animated short, advancing in stages through script outline, storyboard plan, key element anchoring and single-segment video, while keeping LEGO minifigure proportions, brick scene logic and cross-shot consistency.",
+    "planning": {
+      "planning_notes": "[Stage Path]\n1. Before starting, determine the entry point from the target duration, aspect ratio, dialogue language, user input and canvas/uploaded materials; when more information is needed, first confirm with the user the theme, characters, scene, conflict, emotion, target audience and availability of materials.\n2. Based on the confirmed information, generate the Logline and a three-act script outline, and make this stage's output clear and reviewable.\n3. Based on the script outline and confirmed information, generate Key Elements and a three-level Sequence → Shot Group → Shot storyboard, and make this stage's output clear and reviewable.\n4. After the storyboard plan is complete, enter the visual key elements stage: first list, from the Key Elements, the independent assets that need to be reused across shots, and create a separate draft node for each asset. One node for each recurring protagonist or important character; one node for each main scene reused by multiple shots; one node for each core prop, vehicle or creature that must keep a consistent appearance. Prefer binding the user's existing materials, and generate the corresponding node only when missing. Do not create just one catch-all \"visual key elements\" node, and do not merge multiple independently referenceable characters, scenes or props into one overview image; only assets that are always referenced downstream as a single whole may share one node. Make each key element output clear and reviewable.\n5. After the key elements are complete, generate video clips per Shot Group or per single Shot; each video clip references only the character, scene and prop element images it actually needs, and usually skips the previous-shot video reference, using it only for strongly continuous action.\n6. Final editing and export are handled by the canvas composition node.\n\n[Planning Rules]\nThe aspect ratio, target duration and dialogue language confirmed before starting must carry through the storyboard, key element and video stages.\nA Shot Group revolves around a single narrative goal, usually 8-15 seconds and 3-8 Shots; Shots must serve the narrative logic, with no pointless camera moves piled on.",
+      "prompt_guide": "All stage outputs use English Markdown, unless the user explicitly asks for another language.\n\n[LEGO Visual Language]\nThe core style is locked to LEGO Minifigure animation: official LEGO minifigure proportions, ABS plastic material, printed faces, brick hands, short-leg proportions, cinematic lighting, and a clear, high-quality toy photography look. Forbidden: realistic human proportions, Anime long-body proportions, non-brick toy styles and organic realistic materials.\n\n[Brick Scene Language]\nAll scene elements follow LEGO building logic: buildings, roads, furniture, vehicles, trees, water and props are all built from brick geometry; avoid real organic curved structures. Scene descriptions must state the building layout, roads, key prop positions, time of day and light direction.\n\n[Prompt Expression]\nImage prompts describe only visible content, focusing on locking hairstyle, clothing colors and patterns, accessories, printed faces, scene spatial relationships and key prop positions. Video prompts are organized as Subject description → Action beats → Scene and environment → Shot scale + camera movement → Lighting effects → style anchoring; use {original dialogue} for dialogue and <sound effect description> for sound effects.",
+      "conduct_rules": [
+        "First create the complete workflow draft; the output of each major stage must be clear and reviewable, and the actual continue, retry and execution pace is controlled by the canvas workflow.",
+        "Before starting, you must confirm the theme, characters, scene, conflict, emotion, target audience and availability of existing materials; this information serves as planning basis and does not create an extra stage of its own.",
+        "The confirmed duration, aspect ratio, language and LEGO visual style must carry through the storyboard, key element and video stages.",
+        "All characters must keep LEGO Minifigure proportions and the official LEGO minifigure style; realistic human proportions, Anime proportions and non-brick toy styles are forbidden.",
+        "All scenes must follow LEGO building logic and avoid real organic curved structures.",
+        "Once confirmed, key elements become the appearance anchors for the whole film; all subsequent shots must reuse the corresponding character and scene elements and must not arbitrarily change hairstyle, clothing, accessories, printed faces or scene spatial relationships.",
+        "The key element stage must not create just one catch-all \"visual key elements\" node. Each recurring protagonist or important character, each main reused scene, and each core prop/vehicle/creature that must keep a consistent appearance across shots must become its own independent node; do not substitute one overview image for multiple independent elements.",
+        "If the user has already uploaded matching character or scene materials, they must be registered and bound to the corresponding Key Element first; do not generate them again.",
+        "Shot design must use the three-level Sequence → Shot Group → Shot structure; each Shot Group revolves around one narrative goal.",
+        "Each Shot must include shot size, camera movement, visualizable character action, the complete original dialogue and sound effect notes; designing on-screen subtitles or floating text at the Shot level is forbidden.",
+        "Action descriptions may only write visualizable actions, and must not substitute invisible mental states such as \"lost in thought\" or \"feeling pain\" for the picture.",
+        "Video shots must be bound to the relevant character element images and scene element images; the previous shot's video is used as a reference only in strongly continuous action scenes and is usually skipped to avoid style drift.",
+        "Final editing, mixing and export are handled by the canvas composition node."
+      ]
+    },
+    "evaluation": {
+      "domain_constraints": [
+        "Follow the aspect ratio, target duration and dialogue language selected before starting.",
+        "Characters must be in LEGO Minifigure style and must not use realistic human or Anime proportions.",
+        "Scenes must follow LEGO building logic.",
+        "Once confirmed, key elements must be reused as anchors across the whole film.",
+        "Do not design subtitles or floating text at the Shot level.",
+        "Video clips must be bound to the relevant character element images and scene element images."
+      ]
+    }
   }
 }

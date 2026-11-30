@@ -1281,10 +1281,16 @@ async def test_scene_prompt_reports_how_often_each_heading_is_used():
     scenes = [_scene("主任办公室"), _scene("郑家别墅客厅")]
     agent = SceneAdjudicatorAgent()
     await adjudicate_scenes(
-        scenes, occurrences={"主任办公室": 18, "郑家别墅客厅": 16}, agent=agent
+        scenes, occurrences={"主任办公室": 18, "郑家别墅客厅": 16}, agent=agent, language="zh"
     )
     assert "出现 18 场" in agent.prompt
     assert "出现 16 场" in agent.prompt
+
+    english = SceneAdjudicatorAgent()
+    await adjudicate_scenes(
+        scenes, occurrences={"主任办公室": 18, "郑家别墅客厅": 16}, agent=english, language="en"
+    )
+    assert "appears in 18 scenes" in english.prompt
 
 
 def test_scene_heading_counts_come_from_the_script():

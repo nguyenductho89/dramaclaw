@@ -529,6 +529,7 @@ async def build_scenes_structured(
         occurrences=_scene_heading_counts(novel_text),
         on_log=log,
         cache=cache,
+        language=store_asset_language(store),
     )
 
     report(0.85, lmsg("tasks.progress.scenes.saving", "保存新增场景..."))

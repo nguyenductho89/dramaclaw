@@ -1831,6 +1831,36 @@ class SceneAdjudication(BaseModel):
     groups: list[SameLocationGroup] = Field(default_factory=list)
 
 
+class SameLocationGroupEN(SameLocationGroup):
+    canonical_name: str = Field(description="The group's main name; must come from the candidate list")
+    alias_names: list[str] = Field(
+        default_factory=list,
+        description="Other candidate names that point to the same location; must come from the candidate list",
+    )
+    reason: str = Field(default="", description="The basis for the decision")
+
+
+class SceneAdjudicationEN(SceneAdjudication):
+    model_config = ConfigDict(title="SceneAdjudication")
+
+    groups: list[SameLocationGroupEN] = Field(default_factory=list)
+
+
+SCENE_ADJUDICATION_SYSTEM_PROMPT_EN = """You are a scene identity adjudicator.
+
+The input is location candidates parsed from the scene headings of the same screenplay, each with the number of scenes it appears in.
+
+You have one task only: decide which candidates are really the same physical location, group them, and choose a main name.
+
+Rules:
+- Use only candidate names that appear in the input; never invent a new name.
+- canonical_name must be one of the group's candidates; prefer the one that appears in the most scenes and is the most complete and specific.
+- Merge different spellings of the same location, for example "Dance studio in front of the mirror" and "Dance studio looking in the mirror", "Zheng Yuqin's office" and "Zheng Yuqin's office, inside", "School classroom" and "Mingmen Academy classroom".
+- Different rooms in the same building are different locations and must never be merged: "Zheng villa living room" and "Zheng villa dining room" are two scenes, and so are "Zheng villa exterior" and "Zheng villa living room".
+- Time, weather and damage do not make a new location, but every candidate here is already a base location, so ignore those.
+- When unsure, do not merge. An extra duplicate scene is only redundant assets; a wrong merge makes two different stretches of the story share one scene image."""
+
+
 SCENE_ADJUDICATION_SYSTEM_PROMPT = """你是场景归一裁决器。
 
 输入是从同一部剧本的场次头中解析出的地点候选，每个附带它在剧本中出现的场次数。
@@ -1848,7 +1878,9 @@ SCENE_ADJUDICATION_SYSTEM_PROMPT = """你是场景归一裁决器。
 - 不确定就不要合并。多留一个重复场景只是资产冗余，错误合并会让两处戏共用一个场景图。"""
 
 
-def _create_scene_adjudication_agent(agent: Any = None):
+def _create_scene_adjudication_agent(
+    agent: Any = None, language: AssetLanguage = DEFAULT_ASSET_LANGUAGE
+):
     if agent is not None:
         return agent
 
@@ -1865,9 +1897,13 @@ def _create_scene_adjudication_agent(agent: Any = None):
             "gemini-3-flash-preview",
             capability="text.generate.agent",
         ),
-        system_prompt=SCENE_ADJUDICATION_SYSTEM_PROMPT,
+        system_prompt=(
+            SCENE_ADJUDICATION_SYSTEM_PROMPT_EN
+            if language == "en"
+            else SCENE_ADJUDICATION_SYSTEM_PROMPT
+        ),
         model_settings=get_newapi_structured_output_model_settings(),
-        output_type=SceneAdjudication,
+        output_type=SceneAdjudicationEN if language == "en" else SceneAdjudication,
         name="Structured Scene Adjudicator",
     )
 
@@ -1884,6 +1920,7 @@ async def adjudicate_scenes(
     agent: Any = None,
     on_log: Optional[Callable[[str], None]] = None,
     cache: Any = None,
+    language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
 ) -> list:
     """Fold differently-written spellings of one location into a single scene.
 
@@ -1905,11 +1942,18 @@ async def adjudicate_scenes(
 
     counts = occurrences or {}
     by_name = {scene.name: scene for scene in scenes}
-    listing = "\n".join(
-        f"- {scene.name}（出现 {counts.get(scene.name, 0)} 场）"
-        f"{'，别名 ' + '、'.join(scene.aliases) if scene.aliases else ''}"
-        for scene in scenes
-    )
+    if language == "en":
+        listing = "\n".join(
+            f"- {scene.name} (appears in {counts.get(scene.name, 0)} scenes)"
+            f"{', aliases ' + ', '.join(scene.aliases) if scene.aliases else ''}"
+            for scene in scenes
+        )
+    else:
+        listing = "\n".join(
+            f"- {scene.name}（出现 {counts.get(scene.name, 0)} 场）"
+            f"{'，别名 ' + '、'.join(scene.aliases) if scene.aliases else ''}"
+            for scene in scenes
+        )
 
     # Only the model's grouping is cached, never the merge that follows it. The
     # occurrence ceiling and the canonical-name choice are code, so re-applying
@@ -1943,9 +1987,15 @@ async def adjudicate_scenes(
 
     if groups is None:
         try:
-            result = (await _create_scene_adjudication_agent(agent).run(
-                "以下是同一部剧本的地点候选：\n" + listing
-            )).output
+            with language_scope(language, supplied=[listing]):
+                result = (await _create_scene_adjudication_agent(agent, language).run(
+                    (
+                        "Here are the location candidates of the same screenplay:\n"
+                        if language == "en"
+                        else "以下是同一部剧本的地点候选：\n"
+                    )
+                    + listing
+                )).output
         except Exception as exc:  # noqa: BLE001 - degrade to the unmerged result
             log(f"⚠️ 场景归一裁决失败，保留原始场景: {exc}")
             return scenes

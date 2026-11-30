@@ -177,3 +177,65 @@ async def test_the_harness_catches_a_chinese_request(monkeypatch):
 
     wheres = {v["where"] for v in recorder.violations([ENGLISH_SOURCE])}
     assert {"system-prompt", "tool-schema", "user-prompt"} <= wheres
+
+
+# ── screenplay scene-header normalizer ──────────────────────────────────────
+
+HEADER_SOURCE = "1-1 CHICAGO L STATION - 11:47 PM\nMaya runs down the stairs.\n"
+
+
+async def test_the_header_normalizer_request_is_english_and_maps_back_to_stored_keys(monkeypatch):
+    from novelvideo import config
+    from novelvideo.cognee.screenplay_normalizer import normalize_screenplay_scene_header
+
+    recorder = RequestRecorder()
+    answer = {
+        "episode_number": 1, "scene_no": "1-1", "location": "Chicago L Station",
+        "time_of_day": "night", "interior_exterior": "interior", "aliases": [], "scene_type": "interior",
+    }
+    monkeypatch.setattr(config, "get_newapi_text_pydantic_model", lambda *a, **k: recorder.model(answer))
+
+    result = await normalize_screenplay_scene_header(
+        "1-1 CHICAGO L STATION - 11:47 PM",
+        time_of_day_hint="夜晚", interior_exterior_hint="内",
+        context_lines=["Maya runs down the stairs."], output_language="en",
+    )
+
+    recorder.assert_english([HEADER_SOURCE])
+    # The English answer is stored under the Chinese protocol keys everything else looks up.
+    assert (result.time_of_day, result.interior_exterior) == ("夜晚", "内")
+    # The program's stored hints reach the model as English words, not as Chinese keys.
+    assert "time_of_day: night" in "\n".join(t for _, t in recorder.requests[0][1])
+
+
+async def test_the_batch_normalizer_request_is_english_and_maps_back_to_stored_keys(monkeypatch):
+    from novelvideo import config
+    from novelvideo.cognee import screenplay_normalizer as sn
+
+    recorder = RequestRecorder()
+    answer = {"scenes": [{
+        "index": 0, "episode_number": 1, "scene_no": "1-1", "location": "Station platform",
+        "time_of_day": "dusk", "interior_exterior": "exterior", "aliases": [], "scene_type": "exterior",
+    }]}
+    monkeypatch.setattr(config, "get_newapi_text_pydantic_model", lambda *a, **k: recorder.model(answer))
+    monkeypatch.setattr(sn, "normalize_scene_header_locally", lambda _block: None)
+    source = "SCENE 1 - THE PLATFORM\nMaya waits.\n"
+
+    blocks = await sn.normalize_screenplay_scenes(source, output_language="en")
+
+    recorder.assert_english([source])
+    assert blocks and (blocks[0].time_of_day, blocks[0].interior_exterior) == ("黄昏", "外")
+
+
+async def test_scene_adjudication_request_is_english(monkeypatch):
+    from novelvideo import config
+    from novelvideo.models import NovelScene
+    from novelvideo.structured_extraction import adjudicate_scenes
+
+    recorder = RequestRecorder()
+    monkeypatch.setattr(config, "get_newapi_text_pydantic_model", lambda *a, **k: recorder.model({"groups": []}))
+    scenes = [NovelScene(name="Chicago L Platform"), NovelScene(name="L Platform", aliases=["The Platform"])]
+
+    await adjudicate_scenes(scenes, occurrences={"Chicago L Platform": 3}, language="en")
+
+    recorder.assert_english(["Chicago L Platform", "L Platform", "The Platform"])

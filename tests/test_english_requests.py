@@ -572,3 +572,21 @@ async def test_style_analyzer_and_identity_detector_templates_are_english(monkey
                 pass
 
     recorder.assert_english(["Look."])
+
+
+def test_english_adjudication_prompt_uses_ascii_punctuation():
+    from novelvideo.structured_extraction import MergedCharacter, _adjudication_prompt
+
+    source = "MAYA: Hello.  MOM (PHONE): Come home, Maya."
+    common = MergedCharacter(
+        name="Maya",
+        evidence=[{"evidence_text": "Hello.", "source_start": 6, "source_end": 12, "chunk_id": "c0"}] * 30,
+    )
+    rare = MergedCharacter(
+        name="MOM",
+        evidence=[{"evidence_text": "Come home", "source_start": 28, "source_end": 37, "chunk_id": "c0"}],
+    )
+    prompt = _adjudication_prompt([common, rare], source, "en")
+    assert "Source: " in prompt and "Context: ..." in prompt
+    assert "：" not in prompt and "…" not in prompt
+    assert "上下文：…" in _adjudication_prompt([rare], source, "zh")

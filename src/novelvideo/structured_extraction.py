@@ -155,6 +155,7 @@ Rules:
   Fill it only when the context of this excerpt shows whom it points to; otherwise leave it out.
 - If you are unsure whether two forms of address are the same person, output two characters; do not merge them.
 - Narration, voice-over and camera directions are not characters.
+- Anonymous announcements and system voices (a station announcer, a PA system, an automated message) are not characters.
 - Groups (the crowd, the soldiers, the villagers) are not characters."""
 
 
@@ -173,6 +174,7 @@ CHARACTER_EXTRACTION_SYSTEM_PROMPT = """你是剧本/小说的角色抽取器。
   只有在本片段的上下文里能看出指向该角色时才填；看不出来就不要填。
 - 不确定两个称呼是不是同一个人时，分别输出两个角色，不要合并。
 - 旁白、画外音、镜头提示不是角色。
+- 匿名的广播和系统语音（车站广播、扩音器、自动播报）不是角色。
 - 群体（众人、士兵们、村民们）不是角色。"""
 
 
@@ -1034,9 +1036,15 @@ def _adjudication_prompt(
                 start = max(0, int(evidence["source_start"]) - _CONTEXT_WINDOW_CHARS)
                 end = min(len(source_text), int(evidence["source_end"]) + _CONTEXT_WINDOW_CHARS)
                 window = source_text[start:end].replace("\n", " ")
-                lines.append(f"    {'Context' if english else '上下文'}：…{window}…")
+                lines.append(
+                    f"    Context: ...{window}..." if english else f"    上下文：…{window}…"
+                )
             else:
-                lines.append(f"    {'Source' if english else '原文'}：{evidence['evidence_text']}")
+                lines.append(
+                    f"    Source: {evidence['evidence_text']}"
+                    if english
+                    else f"    原文：{evidence['evidence_text']}"
+                )
     if english:
         return (
             "Below are the character candidates from the same work. A candidate that "

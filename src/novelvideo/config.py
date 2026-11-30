@@ -460,6 +460,7 @@ def _newapi_text_openai_model(
 
     from pydantic_ai.models.openai import OpenAIChatModel
     from novelvideo.utils.model_context_budget import TextContextBudget
+    from novelvideo.utils.tool_call_json import repair_tool_call_arguments
 
     context_budget = TextContextBudget.from_env()
 
@@ -521,6 +522,7 @@ def _newapi_text_openai_model(
                     result = await super().request(
                         messages, checked, model_request_parameters
                     )
+                    repair_tool_call_arguments(result)
                 report_request_outcomes(passed=True)
                 await _log_pydantic_ai_call(
                     self.model_name, messages, checked, model_request_parameters,

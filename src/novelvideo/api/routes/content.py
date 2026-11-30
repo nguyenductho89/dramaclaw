@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from novelvideo.utils.source_language import store_asset_language
 from novelvideo.api.auth import get_api_user, require_project_scope
 from novelvideo.api.deps import get_sqlite_store, resolve_project_scope
 from novelvideo.api.schemas import ContentUpdateRequest, RewriteGenerateRequest
@@ -189,6 +190,7 @@ async def generate_rewrite(
             target_beats=body.target_beats,
             beat_chars_range=(body.beat_chars_min, body.beat_chars_max),
             narration_style=body.narration_style or "first_person",
+            language=store_asset_language(store),
         )
         normalized = rewritten.strip()
         if normalized == raw_content:

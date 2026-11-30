@@ -156,7 +156,6 @@ UNGUARDED = {
     "director_world/scene_analysis_gateway.py::analyze_scene_references": "internal analysis JSON, English prompts",
     "freezone/vision_gateway.py::call_freezone_vision_model": "transport; callers build the prompt",
     "piko/translation.py::translate_message": "translates both ways by design",
-    "agents/content_rewriter.py::rewrite_episode_content": "rewrites source text and follows its language",
     "freezone/text_node.py::create_freezone_translation_agent": "translates both ways by design",
     # One prose prompt whose language arrives with the task.
     "agents/keyframe_prompt_builder.py::create_keyframe_prompt_builder_agent": "single prose prompt, language in the task",

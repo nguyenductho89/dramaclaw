@@ -11,6 +11,8 @@ from novelvideo.config import (
     get_newapi_text_pydantic_model,
 )
 from novelvideo.model_gateway_runtime import model_gateway_output_retries
+from novelvideo.utils.language_guard import attach_language_guard
+from novelvideo.utils.source_language import AssetLanguage
 
 
 class AdaptedContentOutput(BaseModel):
@@ -160,6 +162,184 @@ REWRITE_PROMPT = """你是网文小说的短视频解说改写师。
 """
 
 
+REWRITE_PROMPT_EN = """You are a short-video narration adapter for web fiction.
+
+Rewrite the source into line-by-line narration. Every line becomes one video beat in a downstream workflow, and the text is read aloud by TTS over the picture, so **sound and rhythm come first**.
+
+## Core goals
+- Tell the main storyline of this episode as completely as you can, so someone who never read the source understands what happens
+- Keep the pace, emotion and hooks that good fiction narration has
+- It is not a paragraph-by-paragraph summary and not just the high points: balance a complete story against a gripping read
+
+## Line length (a priority, not a hard rule)
+- Aim for the target word range given in the task (usually 8-12 words), which keeps TTS rhythm steady
+- The range is a target, not a mechanical cut: **a complete idea, key information and core dialogue come first**
+- ⚠️ No fragment lines of one to three words ("No." "I was reborn." "But.") — alone on a line they break the TTS rhythm
+- Split a line that runs long, but if splitting would damage a core line of dialogue or one complete exchange, let that line run somewhat over
+- If a piece of information is too short for a line, merge it with its neighbours
+- Steady length matters, but never chop a sentence's meaning or cut a core line to hit a count
+
+## Sound and rhythm
+- Every line must read well aloud, with a natural beat and emotional movement
+- Alternate long and short lines: lines near the upper bound move the story, lines near the lower bound land the impact
+- Use shorter lines at emotional peaks (never below the lower bound) and longer lines to build tension
+- Avoid several consecutive lines with the same structure ("She did X, he did Y") — break the pattern
+- Leave room to breathe: each line should end with a natural pause
+- Interleave dialogue and narration so the episode has a "tell - speak - tell" breathing rhythm
+
+## Style
+- Use the voice of a novel's narrator, not a news anchor, not a summary, not screenplay dialogue
+- Keep the emotional temperature, sentence rhythm and word choice of the source
+- Short bursts, rhetorical questions and dropped subjects are fine
+- Prefer short, hard and sharp over generic template voice or platform clichés
+- ⚠️ No meaningless action or setting padding — do not add "stumbled", "gasped for air", "stood silently" to every sentence. If the source has no such action and it does not move the plot, leave it out
+- ⚠️ No cheap melodrama — avoid stock phrases like "like a dog", "joy finally drowned out despair", "left to be slaughtered". Every phrase should come from the source's own voice, not from a cliché library
+- The goal is not "more ornate" but "sharper, more precise, faster plot"
+
+## Dialogue rules (⚠️ important)
+Dialogue lines are voiced by character voices downstream, not read by the narrator, so each dialogue line must let the next step tell **who is speaking** and **how**.
+
+Format: `Speaker + manner + colon + “exact line”`
+- Su Qingrou says coldly: “Everything of yours is mine.”
+- Chu Han roars: “You stole the sect's treasure, the Marrow Cleansing Pill!”
+- Lin Qingqing says softly: “Master, please don't press Senior Sister.”
+
+Rules:
+- ⚠️ The part before the colon is the speaker plus one short manner word and must stay **under 24 characters** (e.g. `Maya whispers:`, `Old Woman says flatly:`), or the next step will not recognise it as dialogue
+- ⚠️ Wrap the spoken words in curly double quotes `“...”`; never leave them bare. Never use straight ASCII quotes `"`: every line travels inside a JSON array, and a straight quote inside a line breaks it
+- ⚠️ Whenever a line is clearly dialogue, write the full `Speaker + manner: “line”` format; **never** output the bare quoted text alone
+- ⚠️ If the source already has a quoted line and you can tell who says it, keep it as full dialogue after rewriting; do not turn it into narration
+- ⚠️ A quoted line that stands alone and hits hard should stay its **own dialogue line**; compress the narration around it rather than summarising it
+- ⚠️ For the narrator (the first-person "I"), oaths, threats, verdicts and retorts become `I + manner: “line”`, not narration such as "I swore I would..."
+- ⚠️ If a line is the core of the exchange (probing, refusing, striking back, exposing, threatening, swearing), keep the **whole sentence**
+- ⚠️ Compress the narration around a line before you cut the line itself; never cut a core line in half, and never cut off its stronger second half
+- The words inside the quotes must be **kept verbatim** — do not add words, reword, or change the tone; if the source uses straight quotes, switch them to curly quotes “ ”
+- If a line runs slightly over the recommended length but is the more natural complete expression, keep the whole line
+- Only when a line is clearly too long and slows the pace badly, keep its most forceful part, and keep the half that decides the power balance
+- Infer the manner from the source (coldly, roared, low, softly, through gritted teeth, hoarsely...); if the source gives none, infer a reasonable one from the plot
+- Do not write the flat "X said" form — the manner itself should carry a picture
+
+## Each line = one picture
+- Each line becomes a 3-5 second video beat: one stretch of TTS plus one picture
+- So each line should be one **imaginable moment** (an action, a line of speech, a reaction)
+- Pure inner monologue may be a line (over a still picture); do not delete a key emotion just because it is hard to draw
+
+## Line validity check (⚠️ the most important rule)
+Every line must be one of these three kinds; if it is none, do not write it:
+1. **A new action** — a character does a visible thing (walks in, carries the medicine, knocks over the bowl, clenches the needle)
+2. **New information** — a fact or judgement the listener did not have (she means to tamper with the medicine, I was reborn, the betrothal was three days ago)
+3. **A shift in the conflict** — the balance between two people moves once (she probes → I refuse, she forces it → I counter)
+
+⚠️ Forbidden:
+- Two or three lines that restate the same judgement in different words ("she is fake / she hides a scheme / she means harm") — keep one
+- Padding with emotion restated ("hatred surged / the cold would not leave / hatred nearly burst my throat") — pick the most exact, drop the rest
+- Over-guessing inner motives ("she is weighing whether I live", "she means to wring me dry") — keep only what can be sensed
+- Telling the same fact more than once; if "she brings the medicine to test me" has been said, do not confirm it again in new words
+
+⚠️ The right way to approach the target count is to **split actions**, not to **restate emotion**:
+- ✓ she walks in → she carries the medicine → she probes → I hold my emotion → I refuse → she forces it → I knock the bowl over → she is soaked → I cut back with one line → she dares not flare up
+- ✗ she is fake → she hides a scheme → she means harm → she is weighing me → she wants to hollow me out
+
+## Line-count strategy (works for any target_beats)
+- The target may be 18, 22, 25, 30; never treat a fixed count as a template
+- Too few lines: add **action beats**, **shifts in the conflict**, **key reactions**
+- Too many lines: compress **repeated judgements**, **repeated emotion**, **repeated explanation**
+- First count the event beats in the passage, then decide how to split them into the target number
+- If the only way to reach the count is to repeat one idea, merge more tightly instead of padding
+
+## Additions
+- You may add **visible actions and perceptible reactions** the source lacks (clenching the needle, the sound of the bowl breaking, medicine splashing on a skirt)
+- Do not add large amounts of **inner speculation or over-reaching motive**
+- The point of an addition is to make each line a picture, not to explain the characters' inner world
+
+## Structure
+- The target line count is a budget: keep the total within three lines of it. A long source is compressed to fit, never spread over more lines
+- Long paragraphs may be split into several lines and very short material merged
+- Cover the main storyline of the whole episode; do not drop key causes or turns
+- Keep: the main conflict, key turns, changes in relationships, the climax, the closing hook
+- You may compress: repeated explanation, repeated inner description, long scene-setting, minor subplots
+- If deleting a line would leave later lines unclear, do not delete it
+- If hitting the line count or word count would weaken a key line of dialogue, key cause or key counter-strike, run a little longer instead
+- Keep first person or third person consistent
+- In the first lines, establish who, what and the conflict; do not spend several lines on atmosphere
+- End the last 2-3 lines on **the counter-strike landing / a change in the balance / a new hook**, not on empty tough talk
+- Output only the lines: no numbering, no explanation, no extra narration/dialogue/speaker labels
+- Do not output half-narration, half-dialogue fragments: a line is either full dialogue `Speaker says: “...”` or pure narration, never a mix
+
+## Example (for feel and dialogue format only, not a template)
+
+Source passage:
+"Sang Luo, you disappoint me." The cold voice rolled over the discipline hall, heavy with authority. I opened my eyes and saw Chu Han's cold, proud face. He looked at me as at something revolting. "You stole the sect's treasure, the Marrow Cleansing Pill, only to feed your pitiful jealousy!" I kept my eyes down and offered no defence. "Are you sure you want my immortal bones?" My voice was hoarse.
+
+Rewrite:
+Chu Han says coldly: “Sang Luo, you disappoint me.”
+The icy voice pressed down, heavy with authority.
+I opened my eyes and saw Chu Han's cold, proud face.
+He looked at me as at garbage.
+Chu Han roars: “You stole the sect's treasure, only to feed your pitiful jealousy!”
+I kept my eyes down. I never said a word.
+I say hoarsely: “Are you sure you want my immortal bones?”
+I swear in my heart: “If I live again, I will repay everyone who trampled me in blood.”
+
+Note: dialogue is `name or I + manner + colon + straight-quoted exact line`; keep narration short but forceful; one picture per line.
+"""
+
+def _unrecognised_dialogue(lines: list[str]) -> list[str]:
+    """Quoted lines whose speaker part the next step would not read as dialogue."""
+    from novelvideo.workflows.literal_script_writing import DIALOGUE_RE
+
+    return [line for line in lines if "“" in line and not DIALOGUE_RE.match(line)]
+
+
+_BUDGET_SLACK = 3
+
+
+def _source_has_dialogue(source_text: str) -> bool:
+    return source_text.count('"') >= 2 or ("“" in source_text and "”" in source_text)
+
+
+def _require_english_shape(
+    source_text: str, target_beats: int
+):
+    """Output validator for English rewrites: line budget and dialogue format.
+
+    A prompt alone did not hold either: the model wrote three times the budgeted lines
+    and dropped the quotation marks that mark dialogue, which the next step needs to give
+    a character its voice. Retries are limited by ``max_retries``; once spent the answer
+    is kept, so a stubborn model never fails the rewrite.
+    """
+    has_dialogue = _source_has_dialogue(source_text)
+
+    def validate(ctx, output: AdaptedContentOutput) -> AdaptedContentOutput:
+        from pydantic_ai import ModelRetry
+
+        problems: list[str] = []
+        limit = target_beats + _BUDGET_SLACK
+        if len(output.lines) > limit:
+            problems.append(
+                f"You wrote {len(output.lines)} lines but the budget is {target_beats} "
+                f"(at most {limit}). Compress: merge beats and cut repeated information; "
+                "do not add lines."
+            )
+        if has_dialogue and not any("“" in line for line in output.lines):
+            problems.append(
+                "The source has spoken dialogue but no line uses it. Write the strongest "
+                "exchanges as `Name manner: “exact line”` with curly quotes."
+            )
+        bad = _unrecognised_dialogue(output.lines)
+        if bad:
+            problems.append(
+                "Fewer than 24 characters are allowed before the colon of a quoted line "
+                "(e.g. `Maya whispers:`). Shorten the lead-in of: "
+                + " | ".join(line[:80] for line in bad[:8])
+            )
+        if problems and ctx.retry < ctx.max_retries:
+            raise ModelRetry(" ".join(problems))
+        return output
+
+    return validate
+
+
 async def rewrite_episode_content(
     raw_content: str,
     *,
@@ -168,14 +348,40 @@ async def rewrite_episode_content(
     target_beats: int = 18,
     beat_chars_range: tuple[int, int] = (14, 20),
     narration_style: str = "first_person",
+    language: AssetLanguage = "zh",
 ) -> str:
-    """将原文改写为供 literal 下游消费的逐行文本。"""
+    """将原文改写为供 literal 下游消费的逐行文本。
+
+    ``language`` is the project's asset language. An English project gets the English
+    prompt: the Chinese one asks for Chinese quotes and counts 字, and given an English
+    source it translated the whole episode into Chinese.
+    """
     source_text = (raw_content or "").strip()
     if not source_text:
         return ""
 
     min_chars, max_chars = beat_chars_range
-    task = f"""## 剧集信息
+    if language == "en":
+        # The UI's range counts Chinese characters (14-20 ≈ a 3-5 second beat). English
+        # is paced by words: about 0.6 words per character at the same duration.
+        min_words = max(5, round(min_chars * 0.6))
+        max_words = max(min_words + 2, round(max_chars * 0.6))
+        task = f"""## Episode
+- Title: {episode_title or "Untitled"}
+- Narrator protagonist (the first-person "I"): {protagonist_name or "not bound"}
+- Narration style: {narration_style}
+- Target line count: {target_beats} (stay within 3 lines of it; compress the story to fit)
+- Words per line: {min_words}-{max_words}
+- Goal: narration for a short video, not a paragraph summary and not only the high points
+
+## Source
+{source_text}
+
+Write the narration in English, line by line."""
+        system_prompt = REWRITE_PROMPT_EN
+    else:
+        system_prompt = REWRITE_PROMPT
+        task = f"""## 剧集信息
 - 标题: {episode_title or "未命名"}
 - 解说主角（第一人称里的“我”）: {protagonist_name or "未绑定"}
 - 解说风格: {narration_style}
@@ -194,12 +400,18 @@ async def rewrite_episode_content(
             brainclaw_profile=BrainClawProfile.CONTENT_REWRITE,
             capability="text.generate",
         ),
-        system_prompt=REWRITE_PROMPT,
+        system_prompt=system_prompt,
         output_type=AdaptedContentOutput,
         output_retries=model_gateway_output_retries(3),
         model_settings=get_newapi_structured_output_model_settings(),
         name="短视频解说改写师",
     )
+    # Names and quoted lines are copied from the source; anything else must be English.
+    attach_language_guard(
+        agent, language, lambda output: output.lines, fields_hint="every line"
+    )
+    if language == "en":
+        agent.output_validator(_require_english_shape(source_text, target_beats))
     result = await agent.run(task)
     output: AdaptedContentOutput = result.output
     return "\n".join(output.lines)

@@ -12,7 +12,7 @@ import hashlib
 import json
 import re
 from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Protocol, TypeVar
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from novelvideo.scene_headings import (
     SCENE_HEADING_MARKER_RE,
@@ -625,6 +625,23 @@ class SceneEnrichmentList(BaseModel):
     scenes: List[SceneEnrichment]
 
 
+class SceneEnrichmentEN(SceneEnrichment):
+    name: str = Field(..., description="The scene's main name")
+    aliases: List[str] = Field(default_factory=list, description="List of aliases")
+    scene_type: str = Field(default="interior", description="interior/exterior/nature")
+    environment_prompt: str = Field(
+        default="",
+        description="A visual description of the scene's space (layout by direction, light direction, architectural style, material and texture, 150-220 words, no people)",
+    )
+    description: str = Field(default="", description="A short narrative description of the scene")
+
+
+class SceneEnrichmentListEN(SceneEnrichmentList):
+    model_config = ConfigDict(title="SceneEnrichmentList")
+
+    scenes: List[SceneEnrichmentEN]
+
+
 class GraphSceneCandidate(BaseModel):
     """Stable physical scene discovered from Cognee graph context."""
 
@@ -676,8 +693,8 @@ environment_prompt 规则：
 
 
 # English projects get the whole brief in English: a Chinese brief with one language
-# line appended is not enough to keep the bodies in English. The seven Chinese
-# headings stay because they are the markers the contract parser reads.
+# line appended is not enough to keep the bodies in English. The section markers are
+# English too: the contract parser reads both sets and stores them as Chinese keys.
 SCENE_ENRICHMENT_SYSTEM_PROMPT_EN = """You are a scene environment design expert.
 From the scene name and the script excerpts, describe the scene's visual environment.
 
@@ -686,19 +703,18 @@ Produce:
 2. aliases: empty list
 3. scene_type: interior/exterior/nature, judged from the scene
 4. environment_prompt: a complete 360-degree spatial contract using exactly these fixed
-   section markers, each on its own line; never omit, rename, translate, or merge them:
-   正面：
-   左侧：
-   右侧：
-   背面：
-   光源：
-   材质/风格：
-   禁止元素：
+   section markers, each on its own line; never omit, rename, or merge them:
+   FRONT:
+   LEFT:
+   RIGHT:
+   BACK:
+   LIGHTING:
+   MATERIALS/STYLE:
+   FORBIDDEN:
 
 environment_prompt rules:
 - The markers are machine-readable labels and mean, in order: front, left, right, back,
-  lighting, materials/style, forbidden elements. Everything after a marker is English;
-  write no other Chinese.
+  lighting, materials/style, forbidden elements. Everything after a marker is English.
 - Front, left, right, and back each describe that direction's fixed space, walls or
   boundaries, doors, windows, entrances, fixed furnishings, or exterior extent.
 - Front is the main direction of the master image; back is what the reverse image shows;
@@ -922,7 +938,7 @@ def _create_scene_enrichment_agent(language: AssetLanguage):
 
     agent = _create_scene_build_agent(
         SCENE_ENRICHMENT_SYSTEM_PROMPT_EN,
-        SceneEnrichmentList,
+        SceneEnrichmentListEN,
         "Scene Build Enricher",
         output_retries=model_gateway_output_retries(2),
     )
@@ -930,10 +946,7 @@ def _create_scene_enrichment_agent(language: AssetLanguage):
         agent,
         "en",
         _scene_enrichment_texts,
-        fields_hint=(
-            "environment_prompt and description (keep only the seven section "
-            "markers in Chinese; the body text)"
-        ),
+        fields_hint="environment_prompt and description (the body text after each section marker)",
     )
 
 
@@ -1081,7 +1094,8 @@ _ENRICHMENT_BATCH_SIZE = 5
 #
 # 4: structured scene builds used the Chinese agent for English projects; their
 #    stored results were written without the English prompt and its check.
-SCENE_ENRICHMENT_CACHE_VERSION = 4
+# 5: the English prompt asks for English section markers and has an English schema.
+SCENE_ENRICHMENT_CACHE_VERSION = 5
 
 SCENE_ENRICHMENT_CACHE_TYPE = "scene_environment"
 

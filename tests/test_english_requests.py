@@ -239,3 +239,24 @@ async def test_scene_adjudication_request_is_english(monkeypatch):
     await adjudicate_scenes(scenes, occurrences={"Chicago L Platform": 3}, language="en")
 
     recorder.assert_english(["Chicago L Platform", "L Platform", "The Platform"])
+
+
+async def test_scene_enrichment_request_is_english(monkeypatch):
+    from novelvideo import config
+    from novelvideo.cognee import pipeline
+
+    recorder = RequestRecorder()
+    answer = {"scenes": [{
+        "name": "Kitchen", "aliases": [], "scene_type": "interior",
+        "environment_prompt": "FRONT: a steel counter.\nLEFT: tiles.\nRIGHT: a window.\nBACK: a door.\nLIGHTING: warm.\nMATERIALS/STYLE: steel.\nFORBIDDEN: people.",
+        "description": "A kitchen.",
+    }]}
+    monkeypatch.setattr(config, "get_newapi_text_pydantic_model", lambda *a, **k: recorder.model(answer))
+
+    scene = await pipeline.enrich_scene_environment_from_context(
+        scene_name="Kitchen", time_of_day="夜晚",
+        context_lines=["The chef wipes down the steel counter after closing."], output_language="en",
+    )
+
+    recorder.assert_english(["Kitchen", "The chef wipes down the steel counter after closing."])
+    assert scene.environment_prompt.startswith("正面：")  # stored as the Chinese key

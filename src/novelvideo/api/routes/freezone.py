@@ -303,7 +303,7 @@ from novelvideo.freezone.workflow_runs import (
     workflow_task_keys,
 )
 from novelvideo.freezone.image_node import (
-    DEFAULT_IMAGE_REVERSE_PROMPT_INSTRUCTION,
+    default_image_reverse_prompt_instruction,
     reverse_prompt_from_image,
 )
 from novelvideo.freezone.mark_node import detect_freezone_mark
@@ -524,7 +524,7 @@ from novelvideo.video_billing import (
 from novelvideo.task_state import get_task_manager
 from novelvideo.utils.background_anchor import copy_to_beat_selected_background
 from novelvideo.utils.document_parsers import count_billable_text_chars
-from novelvideo.utils.source_language import project_asset_language
+from novelvideo.utils.source_language import AssetLanguage, project_asset_language
 from novelvideo.utils.path_resolver import (
     PathResolver,
     canonical_beat_director_env_only_path,
@@ -9281,6 +9281,7 @@ def _start_freezone_story_script_task(
     node_id: str | None = None,
     character_refs: list[dict] | None = None,
     character_image_paths: list[str] | None = None,
+    language: AssetLanguage = "zh",
 ) -> None:
     task_type = "freezone_story_script"
     task_manager = get_task_manager()
@@ -9321,7 +9322,7 @@ def _start_freezone_story_script_task(
                     source_text=source_text,
                     prompt=prompt,
                     character_refs=character_refs,
-                    language=project_asset_language(project_dir),
+                    language=language,
                 )
             else:
                 data = await generate_freezone_story_script(
@@ -9329,7 +9330,7 @@ def _start_freezone_story_script_task(
                     prompt=prompt,
                     model=model,
                     character_refs=character_refs,
-                    language=project_asset_language(project_dir),
+                    language=language,
                 )
             bind_story_script_assets(data, character_refs=character_refs)
             out = _story_script_output_path(project_dir, job_id)
@@ -9488,6 +9489,7 @@ async def freezone_story_script_generate(
             node_id=body.node_id or None,
             character_refs=character_refs,
             character_image_paths=character_image_paths,
+            language=project_asset_language(getattr(ctx, "state_dir", None)),
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -9513,6 +9515,7 @@ def _start_freezone_image_reverse_prompt_task(
     instruction: str = "",
     canvas_id: str | None = None,
     node_id: str | None = None,
+    language: AssetLanguage = "zh",
 ) -> None:
     task_type = "freezone_image_reverse_prompt"
     task_manager = get_task_manager()
@@ -9548,7 +9551,7 @@ def _start_freezone_image_reverse_prompt_task(
             prompt = await reverse_prompt_from_image(
                 image_path=source_path,
                 instruction=instruction,
-                language=project_asset_language(project_dir),
+                language=language,
             )
             out = _image_reverse_prompt_output_path(project_dir, job_id)
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -10535,7 +10538,7 @@ async def freezone_mark_detect(
                 box_y=body.box_y,
                 box_width=body.box_width,
                 box_height=body.box_height,
-                language=project_asset_language(project_dir),
+                language=project_asset_language(getattr(ctx, "state_dir", None)),
             )
         except Exception as exc:
             if reservation_id:
@@ -10621,7 +10624,9 @@ async def freezone_image_reverse_prompt(
     source_path = Path(source_paths[0])
     if not source_path.exists():
         raise HTTPException(404, f"source not found: {source_path}")
-    instruction = body.instruction.strip() or DEFAULT_IMAGE_REVERSE_PROMPT_INSTRUCTION
+    instruction = body.instruction.strip() or default_image_reverse_prompt_instruction(
+        project_asset_language(getattr(ctx, "state_dir", None))
+    )
     billable_chars = count_billable_text_chars(instruction)
 
     try:
@@ -10655,6 +10660,7 @@ async def freezone_image_reverse_prompt(
             instruction=instruction,
             canvas_id=body.canvas_id or None,
             node_id=body.node_id or None,
+            language=project_asset_language(getattr(ctx, "state_dir", None)),
         )
     except RuntimeError as exc:
         _handle_task_start_runtime_error("reverse prompt failed", exc)

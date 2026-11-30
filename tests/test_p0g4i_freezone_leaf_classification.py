@@ -322,6 +322,7 @@ async def test_analyze_shots_leaf_receives_the_organization_egress_context(
         analysis_mode,
         duration_sec,
         egress_context=None,
+        language="zh",
     ):
         seen.append(egress_context)
         return {"output_path": str(analysis), "model": "m", "analysis_mode": "shots"}
@@ -382,6 +383,7 @@ async def test_video_breakdown_leaf_receives_the_organization_egress_context(
         model,
         progress,
         egress_context=None,
+        language="zh",
     ):
         seen.append(egress_context)
         return {"model": "m", "dimensions": ["storyboard"], "frame_paths": []}

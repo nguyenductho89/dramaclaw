@@ -34,7 +34,7 @@ from novelvideo.shared.failure_signals import with_upstream_status
 from novelvideo.freezone.paths import output_path_for_job, outputs_dir
 from novelvideo.freezone.video_slowdown import slowdown_factor
 from novelvideo.utils.language_guard import output_language_directive
-from novelvideo.utils.source_language import AssetLanguage, project_asset_language
+from novelvideo.utils.source_language import AssetLanguage
 from novelvideo.egress_context import (
     TrustedEgressContext,
     ambient_organization_egress_context,
@@ -2245,6 +2245,7 @@ async def run_freezone_analyze_shots(
     analysis_mode: str = "shots",
     duration_sec: Optional[float] = None,
     egress_context: TrustedEgressContext | None = None,
+    language: AssetLanguage = "zh",
 ) -> dict:
     """Send N frames to a Vision model and parse a structured JSON response.
 
@@ -2285,7 +2286,7 @@ async def run_freezone_analyze_shots(
         )
         if mode == "video_story"
         else SHOT_ANALYSIS_PROMPT
-    ) + _analysis_language_directive(project_asset_language(project_dir))
+    ) + _analysis_language_directive(language)
 
     del api_key
     frame_inputs = await load_compact_vision_inputs(
@@ -2828,6 +2829,7 @@ async def run_freezone_video_breakdown(
     model: Optional[str] = None,
     progress: Optional[Callable[[float, MessageLike], None]] = None,
     egress_context: TrustedEgressContext | None = None,
+    language: AssetLanguage = "zh",
 ) -> dict[str, Any]:
     """逐帧拉片：抽帧 → Vision 拆解 → 真的把分镜图 / 运镜片段 / BGM 切出来。
 
@@ -2907,7 +2909,6 @@ async def run_freezone_video_breakdown(
             frameCount=len(frame_paths),
         ),
     )
-    language = project_asset_language(project_dir)
     prompt = build_video_breakdown_prompt(
         frame_count=len(frame_paths),
         duration_sec=total_duration,

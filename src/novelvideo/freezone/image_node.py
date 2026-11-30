@@ -18,6 +18,19 @@ from novelvideo.utils.source_language import AssetLanguage
 DEFAULT_IMAGE_REVERSE_PROMPT_INSTRUCTION = (
     "根据图片生成结构化中文提示词，包括主体描述、环境、光影、镜头语言、风格关键词。"
 )
+DEFAULT_IMAGE_REVERSE_PROMPT_INSTRUCTION_EN = (
+    "Write a structured English prompt from the image, covering the subject, the setting, "
+    "the lighting, the camera language and style keywords."
+)
+
+
+def default_image_reverse_prompt_instruction(language: AssetLanguage) -> str:
+    """The instruction used when the user types none; sent to the model as the user's request."""
+    return (
+        DEFAULT_IMAGE_REVERSE_PROMPT_INSTRUCTION_EN
+        if language == "en"
+        else DEFAULT_IMAGE_REVERSE_PROMPT_INSTRUCTION
+    )
 
 
 def build_image_reverse_prompt_task(

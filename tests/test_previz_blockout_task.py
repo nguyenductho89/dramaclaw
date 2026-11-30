@@ -120,6 +120,7 @@ def runner_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
             render_check=False,
             model=None,
             egress_context=None,
+            language="zh",
         ):
             calls.append(
                 {
@@ -129,6 +130,7 @@ def runner_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
                     "render_check": render_check,
                     "model": model,
                     "egress_context": egress_context,
+                    "language": language,
                 }
             )
             if isinstance(outcome, BaseException):
@@ -174,6 +176,7 @@ async def test_runner_writes_the_artifacts_and_returns_a_summary(runner_env):
             "render_check": False,
             "model": None,
             "egress_context": None,
+            "language": "en",
         }
     ]
     assert sorted(path.name for path in runner_env.out_dir.iterdir()) == [

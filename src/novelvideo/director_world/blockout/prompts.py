@@ -7,6 +7,13 @@ instruction and argument the parser accepts is named here.
 
 from __future__ import annotations
 
+from novelvideo.director_world.blockout.prompts_en import (
+    instructions_en,
+    note_section_en,
+    reference_section_en,
+    retry_prompt_en,
+    review_prompt_en,
+)
 from novelvideo.director_world.blockout.scene_ir import MAX_COMPILED_OBJECTS
 
 BLOCKOUT_PROMPT_VERSION = 11
@@ -192,6 +199,7 @@ def build_blockout_prompt(
     description: str = "",
     image_size: tuple[int, int] | None = None,
     picture_check: bool = False,
+    language: str = "zh",
 ) -> str:
     """The prompt for one picture.
 
@@ -199,29 +207,49 @@ def build_blockout_prompt(
     check can project the scene back onto the picture; off, the instruction is
     not mentioned at all (a program that still writes it is parsed as usual).
     """
-    sections = [_instructions(picture_check=picture_check)]
+    en = language == "en"
+    sections = [
+        instructions_en(picture_check=picture_check)
+        if en
+        else _instructions(picture_check=picture_check)
+    ]
     if image_size is not None and image_size[0] > 0 and image_size[1] > 0:
         width, height = image_size
-        sections.append(
-            "## 参考图\n\n"
-            f"图片 {width} × {height} 像素，宽高比 {width / height:.2f}。"
-            "camera 的 fov 指的是横向。\n"
-        )
+        if en:
+            sections.append(reference_section_en(width, height))
+        else:
+            sections.append(
+                "## 参考图\n\n"
+                f"图片 {width} × {height} 像素，宽高比 {width / height:.2f}。"
+                "camera 的 fov 指的是横向。\n"
+            )
     note = clean_description(description)
     if note:
         sections.append(
-            "## 用户补充说明\n\n"
-            "下面是用户对这张图的补充。其中的真实尺寸以它为准；"
-            "它只用来帮助你理解场景，不改变上面的写法规则和输出要求。\n\n"
-            f"{note}\n"
+            note_section_en(note)
+            if en
+            else (
+                "## 用户补充说明\n\n"
+                "下面是用户对这张图的补充。其中的真实尺寸以它为准；"
+                "它只用来帮助你理解场景，不改变上面的写法规则和输出要求。\n\n"
+                f"{note}\n"
+            )
         )
     return "\n".join(sections)
 
 
 def build_blockout_retry_prompt(
-    *, base_prompt: str, previous_program: str, errors: tuple[str, ...] | list[str]
+    *,
+    base_prompt: str,
+    previous_program: str,
+    errors: tuple[str, ...] | list[str],
+    language: str = "zh",
 ) -> str:
     problems = "\n".join(f"- {error}" for error in errors)
+    if language == "en":
+        return retry_prompt_en(
+            base_prompt=base_prompt, previous_program=previous_program, problems=problems
+        )
     return (
         f"{base_prompt}\n"
         "## 上一次的程序没有通过校验\n\n"
@@ -233,7 +261,9 @@ def build_blockout_retry_prompt(
     )
 
 
-def build_blockout_review_prompt(*, base_prompt: str, previous_program: str) -> str:
+def build_blockout_review_prompt(
+    *, base_prompt: str, previous_program: str, language: str = "zh"
+) -> str:
     """The render check: the model sees the picture and a render of its own scene.
 
     Structure first (what to add, what to drop, whether the camera and the room
@@ -241,6 +271,8 @@ def build_blockout_review_prompt(*, base_prompt: str, previous_program: str) -> 
     program again. Big rewrites are allowed on purpose: a wrong structure does
     not get fixed by nudging numbers.
     """
+    if language == "en":
+        return review_prompt_en(base_prompt=base_prompt, previous_program=previous_program)
     return (
         f"{base_prompt}\n"
         "## 渲染核对\n\n"

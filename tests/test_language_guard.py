@@ -167,7 +167,6 @@ UNSCOPED_MODULES = {
     "freezone/vision_gateway.py": "transport; callers build the prompt",
     # Waiting for their step: Freezone, verification, blockout.
     "freezone/recipe_runtime.py": "pending: recipes step",
-    "director_world/blockout/generation_agent.py": "pending: DirectorWorld step",
 }
 
 

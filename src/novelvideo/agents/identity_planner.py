@@ -12,7 +12,14 @@
 import re
 from typing import Optional, Callable, TYPE_CHECKING
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from pydantic_ai import Agent
 from novelvideo.brainclaw_contract import BrainClawProfile
@@ -22,7 +29,11 @@ from novelvideo.config import (
 )
 from novelvideo.model_gateway_runtime import model_gateway_output_retries
 from novelvideo.models import CharacterIdentity
-from novelvideo.utils.language_guard import attach_language_guard, label_language_rule
+from novelvideo.utils.language_guard import (
+    attach_language_guard,
+    label_language_rule,
+    language_scope,
+)
 from novelvideo.shared.env_guard import preserve_st_env
 from novelvideo.cognee.ladybug_access import ladybug_graph_access
 from novelvideo.knowledge_pipeline import is_structured_pipeline
@@ -171,31 +182,54 @@ _APPEARANCE_REASONING_RE = re.compile(
 )
 
 
-def _appearance_corruption_reason(value: object, field_name: str) -> str | None:
+_CORRUPTION_REASONS = {
+    "zh": {
+        "replacement": "包含 Unicode replacement character",
+        "schema": "包含结构化输出字段名",
+        "sentinel": "包含模型空值哨兵",
+        "tool": "包含工具调用框架",
+        "multiline": "短描述包含多行内容",
+        "reasoning": "包含模型推理文本",
+    },
+    "en": {
+        "replacement": "contains a Unicode replacement character",
+        "schema": "contains structured-output field names",
+        "sentinel": "contains a model empty-value sentinel",
+        "tool": "contains tool-call scaffolding",
+        "multiline": "a short description contains several lines",
+        "reasoning": "contains the model's reasoning text",
+    },
+}
+
+
+def _appearance_corruption_reason(
+    value: object, field_name: str, language: str = "zh"
+) -> str | None:
     """Return a high-confidence reason when an appearance string is polluted."""
     text = str(value or "").strip()
     if not text:
         return None
+    reasons = _CORRUPTION_REASONS["en" if language == "en" else "zh"]
     lowered = text.casefold()
     if "\ufffd" in text:
-        return "包含 Unicode replacement character"
+        return reasons["replacement"]
     if any(token in lowered for token in _APPEARANCE_SCHEMA_TOKENS):
-        return "包含结构化输出字段名"
+        return reasons["schema"]
     if lowered == "/* empty */":
-        return "包含模型空值哨兵"
+        return reasons["sentinel"]
     if (
         "```" in text
         or "<tool" in lowered
         or "</tool" in lowered
         or "@returns" in lowered
     ):
-        return "包含工具调用框架"
+        return reasons["tool"]
     if field_name in {"face_description", "body_type"} and (
         "\n" in text or "\r" in text
     ):
-        return "短描述包含多行内容"
+        return reasons["multiline"]
     if _APPEARANCE_REASONING_RE.search(text):
-        return "包含模型推理文本"
+        return reasons["reasoning"]
     return None
 
 
@@ -263,16 +297,21 @@ class AppearanceDescription(BaseModel):
     @classmethod
     def validate_description(cls, value: str, info) -> str:
         field_name = info.field_name
-        if reason := _appearance_corruption_reason(value, field_name):
-            raise ValueError(f"{field_name} {reason}")
         context = info.context if isinstance(info.context, dict) else {}
+        language = context.get("language")
+        if reason := _appearance_corruption_reason(value, field_name, language or "zh"):
+            raise ValueError(f"{field_name} {reason}")
         limits = _APPEARANCE_LENGTH_LIMITS.get(
-            context.get("language"), _APPEARANCE_LENGTH_LIMITS["zh"]
+            language, _APPEARANCE_LENGTH_LIMITS["zh"]
         )
         minimum, maximum = limits[field_name]
         # The two optional fields may be blank; the appearance may not.
         required = field_name == "appearance_details"
         if (value or required) and not minimum <= len(value) <= maximum:
+            if language == "en":
+                raise ValueError(
+                    f"{field_name} must be {minimum}-{maximum} characters long"
+                )
             raise ValueError(f"{field_name} 长度必须为 {minimum}–{maximum} 字符")
         return value
 
@@ -283,18 +322,23 @@ class AppearanceDescription(BaseModel):
 
     @model_validator(mode="after")
     def validate_age_variant_fields(self, info: ValidationInfo):
+        context = info.context if isinstance(info.context, dict) else {}
+        english = context.get("language") == "en"
         variant_fields = (self.face_description, self.age_group, self.body_type)
         if any(variant_fields) and not all(variant_fields):
             raise ValueError(
-                "face_description、age_group、body_type 必须同时为空或同时填写"
+                "face_description, age_group and body_type must all be empty or all filled in"
+                if english
+                else "face_description、age_group、body_type 必须同时为空或同时填写"
             )
-        context = info.context if isinstance(info.context, dict) else {}
         planned_age_group = _normalize_age_group_value(
             context.get("planned_age_group", "")
         )
         if planned_age_group and self.age_group != planned_age_group:
             raise ValueError(
-                f"已规划 age_group={planned_age_group}，外观输出必须填写匹配的年龄变体字段"
+                f"age_group={planned_age_group} was planned; the appearance output must fill in the matching age-variant fields"
+                if english
+                else f"已规划 age_group={planned_age_group}，外观输出必须填写匹配的年龄变体字段"
             )
         return self
 
@@ -305,6 +349,158 @@ class EpisodeCastList(BaseModel):
     character_names: list[str] = Field(
         description="本集中实际出场的角色名列表（使用主名称）"
     )
+
+
+class IdentityRequirementEN(IdentityRequirement):
+    character_name: str = Field(description="Character name (use the main name)")
+    visual_state: str = Field(
+        description="Name of a story period or outfit branch, such as 'Warrior years', 'Empress court dress', 'Empress casual wear', 'Legitimate-daughter years'"
+    )
+    age_group: str = Field(
+        default="",
+        description="The age band of this identity: child/youth/middle/elder. Required for an age variant; leave an empty string for an ordinary outfit change within the same age band",
+    )
+    reason: str = Field(description="One sentence of reasoning")
+
+
+class DefaultIdentityRequirementEN(DefaultIdentityRequirement):
+    character_name: str = Field(description="Character name (use the main name)")
+    visual_state: str = Field(
+        description="Name of the default visual form in this episode's main timeline"
+    )
+    age_group: str = Field(
+        default="",
+        description="The age band of this default identity: child/youth/middle/elder. Required when the identity itself is a clear age stage; otherwise an empty string",
+    )
+    reason: str = Field(description="One sentence of reasoning")
+
+
+class EpisodeDefaultIdentitiesEN(EpisodeDefaultIdentities):
+    model_config = ConfigDict(title="EpisodeDefaultIdentities")
+
+    defaults: list[DefaultIdentityRequirementEN] = Field(
+        default_factory=list,
+        description="The main-timeline default identity of every character who appears (one each)",
+    )
+
+
+class EpisodeIdentityRequirementsEN(EpisodeIdentityRequirements):
+    model_config = ConfigDict(title="EpisodeIdentityRequirements")
+
+    requirements: list[IdentityRequirementEN] = Field(
+        default_factory=list,
+        description="The other, non-default identities this episode needs (default identities excluded)",
+    )
+
+
+class AppearanceDescriptionEN(AppearanceDescription):
+    model_config = ConfigDict(title="AppearanceDescription")
+
+    appearance_details: str = Field(
+        description="Appearance (clothing, accessories, hairstyle, overall styling), 30-60 words, with no actions or expressions"
+    )
+    face_description: str = Field(
+        default="",
+        description="Face description, only when the identity involves an age change: age features, face shape, proportions of the features, with no clothing",
+    )
+    age_group: str = Field(
+        default="",
+        description="Only when the identity involves an age change: the age band of this identity (child/youth/middle/elder); an empty string for an ordinary outfit change",
+    )
+    body_type: str = Field(
+        default="",
+        description="Only when the identity involves an age change: the build (such as 'a small, round child's build' or 'a hunched, gaunt elderly build'); leave empty for an ordinary outfit change",
+    )
+
+
+class EpisodeCastListEN(EpisodeCastList):
+    model_config = ConfigDict(title="EpisodeCastList")
+
+    character_names: list[str] = Field(
+        description="Names of the characters who actually appear in this episode (use main names)"
+    )
+
+
+APPEARANCE_GENERATION_PROMPT_EN = """# You are a professional costume designer for film and television
+
+## Task
+Design costume and styling for a character in a fictional film or TV work.
+
+## Requirements
+- appearance_details: describe garment style, fabric and material, accessories and hairstyle, 30-60 words, and **do not** include the person's facial appearance, actions or expressions
+- face_description: fill in **only when the identity involves an age change** (childhood, youth, old age and so on); at most 300 characters
+  - Include: age features, face shape, proportions of the features
+  - Exclude: clothing, accessories, actions, expressions
+  - Leave it empty for an ordinary change of outfit within the same age band
+- body_type: fill in **only when the identity involves an age change**; at most 160 characters
+  - Include: height, build, posture
+  - Leave it empty for an ordinary change of outfit within the same age band
+- Be concrete and visual, suitable as a reference for the art department
+
+## Examples
+- appearance_details: "A moon-white linen monk's robe, a coarse hemp rope at the waist, a wooden prayer-bead necklace, straw sandals, a shaved head"
+- appearance_details: "A red-and-gold embroidered wedding gown with a phoenix crown and shawl, gold hairpins with hanging beads, a floral mark painted between the brows, hair in a high coil"
+- face_description (childhood): "A child of six or seven, a small round face, large bright almond eyes, a small nose, baby-fat cheeks"
+- face_description (old age): "A man in his seventies, gaunt cheeks with deep wrinkles, sunken eye sockets, prominent cheekbones, thin graying temples"
+- body_type (childhood): "A small, round child's build, the height of an adult's waist"
+- body_type (old age): "A hunched, gaunt elderly build, slightly short, a rounded back"
+"""
+
+
+DEFAULT_IDENTITY_PROMPT_EN = """# You are a film character main-timeline analyst
+
+## Task
+Decide one **default identity in the main timeline** for every character who appears in this episode.
+
+## What a "default identity" is
+- The stable visual form in which the character most often appears in this episode's **non-memory, non-flashback, non-dream** scenes
+- A character has exactly one default identity
+- If the character has only one form in this episode, that form is the default identity
+
+## Rules
+- Reuse an existing identity name where possible; do not create near-synonyms
+- Prefer names of a life stage, social stage or age band (for example "Corporate years", "Middle-aged", "Student years", "Childhood")
+- Use an outfit-branch name (for example "Workwear", "Homewear") only when two outfits recur steadily **within the same period**
+- Do not use a clothing category as a top-level default identity name; if it really stands for a life stage, name it after that stage
+- Do not use plot-meaning words (not "Return period", "Awakening period")
+- Do not use short-term situation words (not "Down-and-out", "In captivity")
+- Do not include the character's name (use "Middle-aged", not "Du Chen_Middle-aged")
+- Also output age_group
+  - If visual_state clearly names an age stage ("Childhood", "Youth", "Middle-aged", "Elderly"), age_group is required
+  - An ordinary outfit branch within the same age band may leave it empty
+"""
+
+
+OTHER_IDENTITY_PROMPT_EN = """# You are a film visual-identity analyst
+
+## Task
+Using the full text of this episode, find the other identities each character needs **besides** the default identity.
+
+## What an "other identity" is
+- Any form that differs from the default identity and needs its own stable visual base
+- This includes, but is not limited to:
+  - A different age form in a memory or flashback (childhood, youth, old age)
+  - A second stable look that recurs over a long stretch within the same period (court dress vs. casual wear, workwear vs. homewear)
+  - A historical image on a television screen or in a photograph
+  - Another stage of the character that is clearly separate for a long stretch of the same episode
+
+## What is not an "other identity"
+- A one-off state (dirty, injured, soaked)
+- A short-term plot situation (about to be married off, down-and-out, in captivity)
+- A single action or a camera-language choice
+- A mere change of emotion, position or composition
+
+## Hard constraints
+- **An age variant must be its own identity**: face shape, features and height are entirely different, even if it appears in only one or two scenes
+- Do not read this step as "only add age identities"
+- Whenever something is not the same stable visual base as the default identity, list it
+- Prefer period or stage names; use an outfit name ("outfit", "casual wear", "formal wear") only to tell apart several long-lived looks within one period
+- The default identities are already handled; do not output them again
+- Prefer reusing existing identity names
+- Also output age_group
+  - An age variant (child/youth/middle-aged/elderly) must fill in the matching age_group
+  - An ordinary outfit branch within the same age band may leave it empty
+"""
 
 
 APPEARANCE_GENERATION_PROMPT = """# 你是专业的影视服装造型师
@@ -460,8 +656,10 @@ class IdentityPlanner:
             return "child"
         if "middle-aged" in lowered or "middle aged" in lowered:
             return "middle"
-        if "elderly" in lowered:
+        if "elderly" in lowered or "old age" in lowered:
             return "elder"
+        if "teen" in lowered or "youth" in lowered or "student years" in lowered:
+            return "youth"
         return ""
 
     def _seed_identity_structured_fields(
@@ -759,7 +957,9 @@ class IdentityPlanner:
         """
         await self.store.patch_episode(episode_number, **fields)
 
-    def _alias_context_from_sqlite(self, all_names: list[str]) -> str:
+    def _alias_context_from_sqlite(
+        self, all_names: list[str], language: str = "zh"
+    ) -> str:
         """Build alias context from the character table instead of the graph.
 
         Structured builds record every alias they could prove from the source
@@ -771,7 +971,14 @@ class IdentityPlanner:
             character = self.store.get_character(self.store.resolve_name(name))
             if character is None:
                 continue
-            if character.aliases:
+            if language == "en":
+                if character.aliases:
+                    lines.append(
+                        f"{character.name}: aliases/appellations {', '.join(character.aliases)}"
+                    )
+                else:
+                    lines.append(f"{character.name}: no known aliases")
+            elif character.aliases:
                 lines.append(
                     f"{character.name}：别名/称谓 {'、'.join(character.aliases)}"
                 )
@@ -840,18 +1047,29 @@ class IdentityPlanner:
             (filtered_names, graph_context) — 筛选后的角色名列表 + 图谱上下文文本
         """
         graph_context = ""
+        language = store_asset_language(self.cognee_store)
+        english = language == "en"
         try:
             if self._structured:
                 # structured_v1 has no graph. Alias resolution comes from the
                 # SQLite alias index and the evidence recorded when characters
                 # were built, both of which are derived from the source text
                 # rather than from a vector search over it.
-                graph_context = self._alias_context_from_sqlite(all_names)
+                graph_context = self._alias_context_from_sqlite(all_names, language)
             else:
                 graph_context = await self._graph_alias_context(episode, on_log)
 
             graph_section = ""
-            if graph_context:
+            if graph_context and english:
+                graph_section = f"""
+
+Known character relationships and aliases (including how titles resolve, such as "Your Majesty" -> a character name):
+---
+{graph_context[:4000]}
+---
+Use the information above to resolve titles and aliases in the source text to main names.
+"""
+            elif graph_context:
                 graph_section = f"""
 
 以下是已知的人物关系与别名信息（包含称谓解析，如"陛下"→某角色名）：
@@ -863,10 +1081,26 @@ class IdentityPlanner:
 
             cast_agent = Agent(
                 self._identity_model("IDENTITY_PLANNER_CAST_MODEL"),
+                system_prompt=(
+                    "Answer in English. Keep every supplied character name verbatim."
+                    if english
+                    else ()
+                ),
                 model_settings=self._identity_model_settings(),
-                output_type=EpisodeCastList,
+                output_type=EpisodeCastListEN if english else EpisodeCastList,
             )
-            cast_result = await cast_agent.run(f"""以下是全部已知角色：
+            if english:
+                cast_task = f"""Here are all the known characters:
+{chr(10).join(all_names)}
+{graph_section}
+Using the source text of episode {episode.number}, list the characters **mentioned** in this episode.
+A character counts as appearing whenever the name, or one of its aliases or appellations, shows up in the text (on screen, in a memory, in a flashback, or mentioned by a narrator).
+Note: return main names, not aliases.
+
+Source text:
+{content_text}"""
+            else:
+                cast_task = f"""以下是全部已知角色：
 {chr(10).join(all_names)}
 {graph_section}
 请根据第{episode.number}集原文，列出本集中**被提及**的角色。
@@ -874,7 +1108,11 @@ class IdentityPlanner:
 注意：返回角色主名，不要返回别名。
 
 原文：
-{content_text}""")
+{content_text}"""
+            with language_scope(
+                language, supplied=[content_text, graph_context, episode.title, *all_names]
+            ):
+                cast_result = await cast_agent.run(cast_task)
             cast = cast_result.output
             filtered = self._normalize_cast_names(cast.character_names)
             if on_log:
@@ -887,8 +1125,9 @@ class IdentityPlanner:
                 on_log(f"[EP{episode.number:03d}] AI 筛选出场角色失败: {e}")
             raise RuntimeError(f"Pass 0 出场角色筛选失败: {e}") from e
 
-    def _build_character_info(self, characters: list[str]) -> str:
+    def _build_character_info(self, characters: list[str], language: str = "zh") -> str:
         """构建角色基础信息 + 已有身份信息文本。"""
+        english = language == "en"
         lines = []
         for char_name in characters:
             resolved = self.cognee_store.resolve_name(char_name)
@@ -897,28 +1136,40 @@ class IdentityPlanner:
                 lines.append(f"### {char.name}")
                 base_attrs = []
                 if char.gender:
-                    base_attrs.append(f"性别: {char.gender}")
+                    base_attrs.append(f"{'Gender' if english else '性别'}: {char.gender}")
                 if char.age_group:
-                    base_attrs.append(f"默认年龄段: {char.age_group}")
+                    base_attrs.append(
+                        f"{'Default age band' if english else '默认年龄段'}: {char.age_group}"
+                    )
                 if char.face_prompt:
-                    base_attrs.append(f"默认面部: {char.face_prompt}")
+                    base_attrs.append(
+                        f"{'Default face' if english else '默认面部'}: {char.face_prompt}"
+                    )
                 if char.body_type:
-                    base_attrs.append(f"体型: {char.body_type}")
+                    base_attrs.append(f"{'Build' if english else '体型'}: {char.body_type}")
                 if base_attrs:
-                    lines.append(f"基础信息: {', '.join(base_attrs)}")
+                    lines.append(
+                        f"{'Basic info' if english else '基础信息'}: {', '.join(base_attrs)}"
+                    )
                 if char.identities:
                     for ident in char.identities:
-                        desc = ident.appearance_details or "无描述"
+                        desc = ident.appearance_details or (
+                            "(no description)" if english else "无描述"
+                        )
                         extra = ""
                         if ident.face_prompt:
-                            extra = f" [身份级面容: {ident.face_prompt[:30]}, 年龄段={ident.age_group}]"
+                            extra = (
+                                f" [identity-level face: {ident.face_prompt[:30]}, age band={ident.age_group}]"
+                                if english
+                                else f" [身份级面容: {ident.face_prompt[:30]}, 年龄段={ident.age_group}]"
+                            )
                         lines.append(f"- `{ident.identity_id}`: {desc}{extra}")
                 else:
-                    lines.append("- （无已有身份）")
+                    lines.append("- (no existing identities)" if english else "- （无已有身份）")
                 lines.append("")
             else:
                 lines.append(f"### {resolved or char_name}")
-                lines.append("- （无已有身份）")
+                lines.append("- (no existing identities)" if english else "- （无已有身份）")
                 lines.append("")
         return "\n".join(lines)
 
@@ -1075,12 +1326,37 @@ class IdentityPlanner:
         if cast_names is None:
             cast_names = [c.name for c in self.cognee_store.get_all_characters()]
 
-        identity_info = self._build_character_info(cast_names)
+        content_language = store_asset_language(self.cognee_store)
+        english = content_language == "en"
+        identity_info = self._build_character_info(cast_names, content_language)
         graph_section = ""
         if graph_context and graph_context.strip():
-            graph_section = f"\n## 图谱上下文\n{graph_context[:3000]}\n"
+            graph_section = (
+                f"\n## Graph context\n{graph_context[:3000]}\n"
+                if english
+                else f"\n## 图谱上下文\n{graph_context[:3000]}\n"
+            )
 
-        task = f"""分析第 {episode.number} 集《{episode.title}》中每个角色的**现实主线默认身份**。
+        task = f"""Analyze the **default identity in the main timeline** of every character in episode {episode.number}, "{episode.title}".
+
+## Characters appearing
+{", ".join(cast_names)}
+
+## Existing identities (reuse first)
+{identity_info}
+{graph_section}
+## Episode source text
+{content_text}
+
+---
+Decide one default identity for each character who appears (the stable form that appears most often in the main timeline).
+- Where an existing identity covers it, reuse the same visual_state name
+- Use the character's main name for character_name
+- Output only one default identity per character
+- Also output age_group
+  - If visual_state clearly names an age stage, fill in the matching age_group
+  - If it is only an outfit branch within the same age band, leave it empty
+""" if english else f"""分析第 {episode.number} 集《{episode.title}》中每个角色的**现实主线默认身份**。
 
 ## 出场角色
 {", ".join(cast_names)}
@@ -1101,7 +1377,6 @@ class IdentityPlanner:
   - 如果只是同龄造型分支，可留空
 """
         try:
-            content_language = store_asset_language(self.cognee_store)
             language_instruction = asset_language_instruction(
                 content_language
             ) + _visual_state_language_rule(content_language)
@@ -1110,9 +1385,13 @@ class IdentityPlanner:
                     "IDENTITY_PLANNER_ANALYSIS_MODEL",
                     brainclaw_profile=BrainClawProfile.IDENTITY_DEFAULT_ANALYSIS,
                 ),
-                system_prompt=f"{DEFAULT_IDENTITY_PROMPT}\n{language_instruction}",
+                system_prompt=(
+                    f"{DEFAULT_IDENTITY_PROMPT_EN}\n{asset_language_instruction('en')}"
+                    if english
+                    else f"{DEFAULT_IDENTITY_PROMPT}\n{language_instruction}"
+                ),
                 model_settings=self._identity_model_settings(),
-                output_type=EpisodeDefaultIdentities,
+                output_type=EpisodeDefaultIdentitiesEN if english else EpisodeDefaultIdentities,
                 retries={"output": model_gateway_output_retries(2)},
             )
             attach_language_guard(
@@ -1121,7 +1400,11 @@ class IdentityPlanner:
                 lambda output: [item.visual_state for item in output.defaults],
                 fields_hint="visual_state",
             )
-            result = await agent.run(task)
+            with language_scope(
+                content_language,
+                supplied=[content_text, graph_context or "", identity_info, episode.title, *cast_names],
+            ):
+                result = await agent.run(task)
             result.output.defaults = self._validate_default_requirements(
                 result.output.defaults,
                 cast_names,
@@ -1157,22 +1440,53 @@ class IdentityPlanner:
         if cast_names is None:
             cast_names = [c.name for c in self.cognee_store.get_all_characters()]
 
+        content_language = store_asset_language(self.cognee_store)
+        english = content_language == "en"
         canonical_cast_names = self._normalize_cast_names(cast_names)
-        identity_info = self._build_character_info(canonical_cast_names)
+        identity_info = self._build_character_info(canonical_cast_names, content_language)
         graph_section = ""
         if graph_context and graph_context.strip():
-            graph_section = f"\n## 图谱上下文\n{graph_context[:3000]}\n"
+            graph_section = (
+                f"\n## Graph context\n{graph_context[:3000]}\n"
+                if english
+                else f"\n## 图谱上下文\n{graph_context[:3000]}\n"
+            )
 
         resolved_default_ids = list(dict.fromkeys(already_resolved or []))
         already_section = ""
         if resolved_default_ids:
             already_section = (
-                "\n## 已确定的默认身份（不要重复）\n"
+                (
+                    "\n## Default identities already decided (do not repeat)\n"
+                    if english
+                    else "\n## 已确定的默认身份（不要重复）\n"
+                )
                 + "\n".join(f"- `{iid}`" for iid in resolved_default_ids)
                 + "\n"
             )
 
-        task = f"""分析第 {episode.number} 集《{episode.title}》中各角色在默认身份之外还需要的**其他身份**。
+        task = f"""Analyze the **other identities** each character in episode {episode.number}, "{episode.title}", needs besides the default identity.
+
+## Characters appearing
+{", ".join(canonical_cast_names)}
+
+## Existing identities (reuse first)
+{identity_info}
+{already_section}{graph_section}
+## Episode source text
+{content_text}
+
+---
+List the other, non-default identities that have strong textual evidence in this episode.
+- Do not output the default identities again
+- An age variant (childhood/youth/old age) must be its own identity, even if it appears in only one or two scenes of a memory or flashback
+- Another long-lived look or stage should also be listed on its own
+- Where an existing identity covers it, reuse the same visual_state name
+- Also output age_group
+  - An age variant must fill in the matching age_group
+  - An ordinary outfit branch within the same age band may leave it empty
+- If no other identity is needed, return an empty list
+""" if english else f"""分析第 {episode.number} 集《{episode.title}》中各角色在默认身份之外还需要的**其他身份**。
 
 ## 出场角色
 {", ".join(canonical_cast_names)}
@@ -1195,7 +1509,6 @@ class IdentityPlanner:
 - 如果没有其他身份需求，返回空列表
 """
         try:
-            content_language = store_asset_language(self.cognee_store)
             language_instruction = asset_language_instruction(
                 content_language
             ) + _visual_state_language_rule(content_language)
@@ -1204,9 +1517,13 @@ class IdentityPlanner:
                     "IDENTITY_PLANNER_ANALYSIS_MODEL",
                     brainclaw_profile=BrainClawProfile.IDENTITY_SPECIAL_ANALYSIS,
                 ),
-                system_prompt=f"{OTHER_IDENTITY_PROMPT}\n{language_instruction}",
+                system_prompt=(
+                    f"{OTHER_IDENTITY_PROMPT_EN}\n{asset_language_instruction('en')}"
+                    if english
+                    else f"{OTHER_IDENTITY_PROMPT}\n{language_instruction}"
+                ),
                 model_settings=self._identity_model_settings(),
-                output_type=EpisodeIdentityRequirements,
+                output_type=EpisodeIdentityRequirementsEN if english else EpisodeIdentityRequirements,
                 retries={"output": model_gateway_output_retries(2)},
             )
             attach_language_guard(
@@ -1215,7 +1532,11 @@ class IdentityPlanner:
                 lambda output: [item.visual_state for item in output.requirements],
                 fields_hint="visual_state",
             )
-            result = await agent.run(task)
+            with language_scope(
+                content_language,
+                supplied=[content_text, graph_context or "", identity_info, episode.title, *canonical_cast_names],
+            ):
+                result = await agent.run(task)
             result.output.requirements = self._normalize_other_requirements(
                 result.output.requirements,
                 canonical_cast_names,
@@ -1626,6 +1947,8 @@ class IdentityPlanner:
         output_language: AssetLanguage | None = None,
     ) -> AppearanceDescription:
         """用 AI 生成身份的服装造型描述（含可选面部描述）。"""
+        language = output_language or store_asset_language(self.cognee_store)
+        english = language == "en"
         # 获取角色已有造型作为参考（不发送 face_prompt 避免触发安全过滤）
         char = self.cognee_store.get_character(character_name)
         base_info = ""
@@ -1634,13 +1957,19 @@ class IdentityPlanner:
             # 角色默认面部、年龄段、体型——AI 需要对比判断是否需要覆盖
             default_parts = []
             if char.face_prompt:
-                default_parts.append(f"默认面部特征: {char.face_prompt}")
+                default_parts.append(
+                    f"{'Default facial features' if english else '默认面部特征'}: {char.face_prompt}"
+                )
             if char.age_group:
-                default_parts.append(f"默认年龄段: {char.age_group}")
+                default_parts.append(
+                    f"{'Default age band' if english else '默认年龄段'}: {char.age_group}"
+                )
             if char.body_type:
-                default_parts.append(f"默认体型: {char.body_type}")
+                default_parts.append(
+                    f"{'Default build' if english else '默认体型'}: {char.body_type}"
+                )
             if char.gender:
-                default_parts.append(f"性别: {char.gender}")
+                default_parts.append(f"{'Gender' if english else '性别'}: {char.gender}")
             if default_parts:
                 default_info = "\n".join(default_parts) + "\n"
             if char.identities:
@@ -1650,15 +1979,34 @@ class IdentityPlanner:
                     if i.appearance_details
                 )
                 if existing_desc:
-                    base_info = f"已有造型参考:\n{existing_desc}\n"
+                    base_info = (
+                        f"Existing looks for reference:\n{existing_desc}\n"
+                        if english
+                        else f"已有造型参考:\n{existing_desc}\n"
+                    )
 
         planned_age_info = ""
         if planned_age_group:
             planned_age_info = (
-                f"该身份在前一规划阶段已确定年龄段: {planned_age_group}\n"
+                f"The age band already decided for this identity in the earlier planning step: {planned_age_group}\n"
+                if english
+                else f"该身份在前一规划阶段已确定年龄段: {planned_age_group}\n"
             )
 
-        task = f"""为虚构影视角色「{character_name}」的「{visual_state}」造型设计服装方案。
+        task = f"""Design a costume and styling plan for the fictional film character "{character_name}" in the "{visual_state}" identity.
+
+{default_info}{base_info}{planned_age_info}
+Story background: {reason}
+
+Design a 30-60 word costume and styling plan (garment style, fabric, accessories, hairstyle; no facial appearance or expression).
+
+⚠️ Rules for face_description, age_group and body_type:
+- If an "age band already decided" is given above, the output must match that age band
+- Fill them in only when this identity's age is **clearly different** from the character's default age band (for example a childhood memory or an elderly form)
+- If this identity's age matches or is close to the default above, face_description, age_group and body_type must be left empty
+- face_description format: a face description (age features, face shape, proportions of the features; no clothing), at most 300 characters
+- body_type format: a short description of the build (for example "a small, round child's build" or "a hunched, gaunt elderly build")
+""" if english else f"""为虚构影视角色「{character_name}」的「{visual_state}」造型设计服装方案。
 
 {default_info}{base_info}{planned_age_info}
 剧情背景: {reason}
@@ -1674,17 +2022,20 @@ class IdentityPlanner:
 """
 
         try:
-            language = output_language or store_asset_language(self.cognee_store)
             language_instruction = asset_language_instruction(language)
             appearance_agent = Agent(
                 self._identity_model("IDENTITY_PLANNER_APPEARANCE_MODEL"),
                 system_prompt=(
-                    f"{APPEARANCE_GENERATION_PROMPT}\n{language_instruction}"
-                    f"{_appearance_length_rule(language)}"
-                    f"\n{_appearance_label_rule(language)}"
+                    f"{APPEARANCE_GENERATION_PROMPT_EN}\n{language_instruction}"
+                    if english
+                    else (
+                        f"{APPEARANCE_GENERATION_PROMPT}\n{language_instruction}"
+                        f"{_appearance_length_rule(language)}"
+                        f"\n{_appearance_label_rule(language)}"
+                    )
                 ),
                 model_settings=self._identity_model_settings(),
-                output_type=AppearanceDescription,
+                output_type=AppearanceDescriptionEN if english else AppearanceDescription,
                 retries={"output": 2},
                 validation_context={
                     "planned_age_group": planned_age_group,
@@ -1701,7 +2052,11 @@ class IdentityPlanner:
                 ],
                 fields_hint="appearance_details, face_description and body_type",
             )
-            ai_result = await appearance_agent.run(task)
+            with language_scope(
+                language,
+                supplied=[character_name, visual_state, reason, default_info, base_info],
+            ):
+                ai_result = await appearance_agent.run(task)
             return ai_result.output
         except Exception as e:
             if on_log:

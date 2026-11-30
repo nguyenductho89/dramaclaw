@@ -1,6 +1,10 @@
 from types import SimpleNamespace
 
+import json
+
 import pytest
+
+from novelvideo.utils.language_guard import foreign_han_runs
 
 import novelvideo.agents.identity_planner as identity_planner_module
 from novelvideo.agents.identity_planner import (
@@ -61,7 +65,7 @@ async def test_english_identity_analysis_explicitly_requires_english(
 
         async def run(self, task):
             captured.append((task, None))
-            if self.output_type is EpisodeDefaultIdentities:
+            if issubclass(self.output_type, EpisodeDefaultIdentities):
                 output = EpisodeDefaultIdentities(
                     defaults=[
                         DefaultIdentityRequirement(
@@ -106,7 +110,17 @@ async def test_english_identity_analysis_explicitly_requires_english(
 
     prompt_text = "\n".join(value for value, _ in captured if isinstance(value, str))
     assert "Write every user-visible prose field in English" in prompt_text
-    assert "identity label and must also be written in English" in prompt_text
+    # The whole request is English: no Chinese prompt with an English rule on top.
+    assert not foreign_han_runs(prompt_text, source)
+    assert "Do not include the character's name" in prompt_text or "other identity" in prompt_text
+    assert all(
+        not output_type.__doc__ for _, output_type in captured if output_type is not None
+    )
+    output_types = [output_type for _, output_type in captured if output_type is not None]
+    assert output_types and all(
+        not foreign_han_runs(json.dumps(model.model_json_schema(), ensure_ascii=False))
+        for model in output_types
+    )
 
 
 @pytest.mark.usefixtures("_chinese_project")

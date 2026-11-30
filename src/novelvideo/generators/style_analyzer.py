@@ -12,7 +12,7 @@ from novelvideo.brainclaw_contract import BrainClawProfile
 
 
 class StyleAnalysisResult(BaseModel):
-    """结构化风格分析结果。"""
+    """Structured result of a style analysis."""
 
     style_instructions: str = Field(
         description="Positive prompt for reproducing the visual style."

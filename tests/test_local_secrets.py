@@ -34,6 +34,8 @@ class FakeKeychain:
 def keychain(monkeypatch):
     fake = FakeKeychain()
     monkeypatch.setattr(local_secrets, "secret_store_name", lambda: "keychain")
+    # local_gateway imported the name, so it needs its own patch (a Linux sandbox has no store).
+    monkeypatch.setattr(local_gateway, "secret_store_name", lambda: "keychain")
     monkeypatch.setattr(local_secrets, "_run", fake.run)
     for name in ("DEEPSEEK_API_KEY", "FAKE_GATEWAY_API_KEY"):
         monkeypatch.delenv(name, raising=False)

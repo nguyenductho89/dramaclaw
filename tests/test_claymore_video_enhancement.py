@@ -77,7 +77,10 @@ def timestamp_video(tmp_path, request):
             "testsrc2=size=128x96:rate=24:duration=1", "-vf", video_filter,
             "-c:v", "libx264", "-preset", "ultrafast", "-bf", "0",
             "-enc_time_base", "1/24000", "-fps_mode", "vfr",
-            "-video_track_timescale", "24000", "-y", str(source),
+            "-video_track_timescale", "24000",
+            # Newer ffmpeg drops the last frame's duration from a plain MP4, so one second
+            # of 24 frames would probe as 25.04 fps; give every packet its 1/24 s back.
+            "-bsf:v", "setts=duration=1000", "-y", str(source),
         ],
         check=True,
         capture_output=True,

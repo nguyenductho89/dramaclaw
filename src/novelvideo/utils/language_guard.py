@@ -176,7 +176,7 @@ async def retry_on_foreign_han(
 
 GUARD_ENV = "LLM_LANGUAGE_GUARD"
 _MODES = {"off", "warn", "block"}
-_DEFAULT_MODE = "warn"
+_DEFAULT_MODE = "block"
 
 # Words that are protocol tokens a downstream parser needs; they are not templates.
 _PROTOCOL_TOKEN_RE = re.compile(r"图片\s*\d+|音频\s*\d+|未发送|_默认")

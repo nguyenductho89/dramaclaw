@@ -515,3 +515,60 @@ async def test_episode_level_verification_requests_are_english(monkeypatch, tmp_
 
     recorder.assert_english_in_scope()
     assert len(recorder.requests) >= 3
+
+
+def _dummy_model(monkeypatch):
+    from pydantic_ai.models.test import TestModel
+
+    for name in ("get_newapi_text_pydantic_model", "get_pydantic_model"):
+        monkeypatch.setattr(f"novelvideo.config.{name}", lambda *a, **k: TestModel())
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        "novelvideo.seedance2_i2v.prompt:create_seedance2_prompt_composer_agent",
+        "novelvideo.seedance2_i2v.h3_prompt:create_h3_prompt_composer_agent",
+        "novelvideo.agents.keyframe_prompt_builder:create_keyframe_prompt_builder_agent",
+        "novelvideo.agents.global_video_optimizer:create_global_video_optimizer_agent",
+    ],
+)
+async def test_prompt_composer_agents_have_english_templates_for_english_projects(
+    monkeypatch, factory
+):
+    """Template parts only (system prompt, instructions, output schema): the task is carried."""
+    import importlib
+
+    _dummy_model(monkeypatch)
+    module_name, function = factory.split(":")
+    agent = getattr(importlib.import_module(module_name), function)("en")
+    recorder = RequestRecorder()
+    shared = recorder.model({})
+
+    with agent.override(model=shared):
+        try:
+            await agent.run("Write the prompt.")
+        except Exception:  # the empty answer need not satisfy the schema; only the request matters
+            pass
+
+    recorder.assert_english(["Write the prompt."])
+
+
+async def test_style_analyzer_and_identity_detector_templates_are_english(monkeypatch):
+    from novelvideo.agents import global_video_optimizer
+    from novelvideo.generators.style_analyzer import StyleAnalyzer
+
+    _dummy_model(monkeypatch)
+    recorder = RequestRecorder()
+    shared = recorder.model({})
+    for agent in (
+        StyleAnalyzer().agent,
+        global_video_optimizer._create_identity_detector_agent(),
+    ):
+        with agent.override(model=shared):
+            try:
+                await agent.run("Look.")
+            except Exception:
+                pass
+
+    recorder.assert_english(["Look."])

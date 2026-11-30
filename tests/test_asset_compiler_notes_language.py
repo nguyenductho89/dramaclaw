@@ -36,3 +36,24 @@ def test_a_derived_scene_note_follows_the_language_it_is_built_for():
 
     assert english.notes == "Derived by AssetCompiler from scene Platform"
     assert default.notes == english.notes  # the project default is English
+
+
+async def test_an_upper_case_heading_finds_the_scene_stored_in_title_case():
+    """English screenplay headings are upper case; the stored scene name is not."""
+    from novelvideo.agents.asset_compiler import AssetCompiler
+
+    scene = NovelScene(name="Chicago L Platform", aliases=["the platform"], scene_type="interior")
+
+    class _Store:
+        async def get_scene(self, name):
+            return scene if name == scene.name else None
+
+        async def list_scenes(self):
+            return [scene]
+
+    compiler = AssetCompiler(_Store())
+
+    assert await compiler._find_matching_scene("CHICAGO L PLATFORM") is scene
+    assert await compiler._find_matching_scene("THE PLATFORM") is scene
+    assert await compiler._find_existing_base_scene_by_name_or_alias(["CHICAGO L PLATFORM"]) is scene
+    assert await compiler._find_matching_scene("CHICAGO L TRAIN CAR") is None

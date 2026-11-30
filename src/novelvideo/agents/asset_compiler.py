@@ -84,6 +84,16 @@ _PROP_EXAMPLES = (
     "cold white beam; description: the flashlight Maya uses to search the platform."
 )
 
+def _scene_key(name: object) -> str:
+    """A scene name as compared across headings, aliases and stored names.
+
+    English screenplay headings are upper case ("CHICAGO L PLATFORM") while the stored
+    scene is "Chicago L Platform"; comparing case-sensitively found no scene at all.
+    Chinese has no case, so this changes nothing there.
+    """
+    return " ".join(str(name or "").casefold().split())
+
+
 class DerivedSceneRequirement(BaseModel):
     label: str = Field(description="派生场景后缀，如 '雪景'、'战后版'、'蒸汽弥漫'")
     description: str = Field(
@@ -1168,7 +1178,7 @@ class AssetCompiler:
             if scene:
                 return scene
 
-        candidate_set = set(candidates)
+        candidate_set = {_scene_key(name) for name in candidates}
         all_scenes = await self.store.list_scenes()
         for scene in all_scenes:
             if str(getattr(scene, "base_scene_id", "") or "").strip():
@@ -1180,7 +1190,7 @@ class AssetCompiler:
                     for alias in (getattr(scene, "aliases", []) or [])
                 ],
             ]
-            if any(token and token in candidate_set for token in tokens):
+            if any(token and _scene_key(token) in candidate_set for token in tokens):
                 return scene
         return None
 
@@ -2012,11 +2022,17 @@ Analyze the key props in the current scene block.
             if str(getattr(item, "name", "") or "").strip()
             and not str(getattr(item, "base_scene_id", "") or "").strip()
         ]
+        wanted = _scene_key(name)
+        if not wanted:
+            return None
         for item in base_candidates:
-            if name in item.aliases:
+            if wanted == _scene_key(item.name) or wanted in {
+                _scene_key(alias) for alias in item.aliases
+            }:
                 return item
         for item in base_candidates:
-            if name in item.name or item.name in name:
+            key = _scene_key(item.name)
+            if wanted in key or key in wanted:
                 return item
 
         return None

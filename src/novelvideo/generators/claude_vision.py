@@ -56,6 +56,11 @@ async def describe_frame_layout(
     image = base64.standard_b64encode(encode_reference_image_file(image_path)).decode("ascii")
     owns_client = client is None
     api = client or anthropic.AsyncAnthropic(api_key=config.CLAUDE_API_KEY, timeout=timeout_s)
+    from novelvideo.utils.language_guard import enforce_text_request
+
+    enforce_text_request(
+        site="claude_vision", user=[FRAME_LAYOUT_PROMPT.format(action=action_text.strip() or "none")]
+    )
     try:
         response = await api.messages.create(
             model=config.CLAUDE_VISION_MODEL,

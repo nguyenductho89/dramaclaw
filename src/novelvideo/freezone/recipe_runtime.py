@@ -246,6 +246,12 @@ def _carried_catalog_text(items: list[dict[str, Any]], language: str) -> list[st
     ]
 
 
+_ENGLISH_OUTPUT_RULE = (
+    "\n\nOutput language:\nWrite the result in English, including when the node intent, "
+    "goal or upstream text is written in another language. Keep supplied names verbatim."
+)
+
+
 def _cache_key(
     *,
     recipe: dict[str, Any],
@@ -765,6 +771,8 @@ async def _compile_recipe_prompt_result(
             "\n\nMusic fidelity requirement:\nKeep the specific subject and purpose of the "
             "current node intent. The original music brief remains a creative constraint."
         )
+    if language == "en":
+        task += _ENGLISH_OUTPUT_RULE
     cache_key = _cache_key(
         recipe=effective_recipe, task=task, node_kind=node_kind, language=language
     )
@@ -897,6 +905,8 @@ async def generate_recipe_text(**compile_args: Any) -> str:
         skill_version=str(skill.get("version") or "") if skill else "",
     )
     task += "\n\nExecution requirement:\nProduce the final text deliverable now."
+    if language == "en":
+        task += _ENGLISH_OUTPUT_RULE
 
     from novelvideo.config import get_newapi_text_pydantic_model
 

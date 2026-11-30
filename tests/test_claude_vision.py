@@ -146,7 +146,7 @@ def _fake_agent(captured: list[str]):
 @pytest.mark.asyncio
 async def test_composer_task_carries_the_frame_observation(frame, monkeypatch):
     captured: list[str] = []
-    monkeypatch.setattr(h3_prompt, "create_h3_prompt_composer_agent", lambda: _fake_agent(captured))
+    monkeypatch.setattr(h3_prompt, "create_h3_prompt_composer_agent", lambda *_a, **_k: _fake_agent(captured))
 
     async def fake_describe(path, *, action_text):
         assert Path(path) == frame and action_text == "Maya runs down the stairs."
@@ -171,7 +171,7 @@ async def test_composer_task_carries_the_frame_observation(frame, monkeypatch):
 @pytest.mark.asyncio
 async def test_composer_still_runs_when_vision_is_unavailable(frame, monkeypatch):
     captured: list[str] = []
-    monkeypatch.setattr(h3_prompt, "create_h3_prompt_composer_agent", lambda: _fake_agent(captured))
+    monkeypatch.setattr(h3_prompt, "create_h3_prompt_composer_agent", lambda *_a, **_k: _fake_agent(captured))
     monkeypatch.setattr(config, "CLAUDE_API_KEY", "")
 
     await h3_prompt.compose_h3_prompt_with_agent(

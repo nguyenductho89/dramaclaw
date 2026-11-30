@@ -418,6 +418,18 @@ def enforce_request_language(
     )
 
 
+def enforce_text_request(*, site: str, system: str = "", user: Iterable[Any] = ()) -> None:
+    """The same check for transports that bypass the pydantic-ai and litellm hooks.
+
+    A direct SDK or HTTP call builds its own request, so it has to ask. ``system`` is
+    template text, ``user`` is what the request carries.
+    """
+    template = [("system-prompt", system)] if system else []
+    carried = [("user-prompt", str(text)) for text in user if text]
+    violations, exempt = inspect_request(template, carried)
+    enforce_request_language(violations, site=site, exempt=exempt)
+
+
 def audit_logged_request(request: dict[str, Any]) -> list[dict[str, Any]]:
     """Template-part violations of a request as stored in the LLM call log.
 

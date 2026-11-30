@@ -401,3 +401,24 @@ def test_the_audit_script_rechecks_logged_requests(tmp_path, monkeypatch):
     assert result["calls"] == 3
     assert [item["id"] for item in result["flagged"]] == [2, 3]
     assert result["by_task"]["build_characters"] == [2, 1]
+
+
+def test_direct_transports_get_the_same_request_check(monkeypatch):
+    from novelvideo.utils.language_guard import (
+        RequestLanguageError,
+        enforce_text_request,
+        language_scope,
+    )
+
+    monkeypatch.setenv("LLM_LANGUAGE_GUARD", "block")
+    with language_scope("en", supplied=["雪"]):
+        enforce_text_request(site="t", system="Describe the frame.", user=["Look at 雪."])
+        with pytest.raises(RequestLanguageError):
+            enforce_text_request(site="t", system="描述画面。", user=["Look"])
+        with pytest.raises(RequestLanguageError):
+            enforce_text_request(site="t", user=["Look at 火."])
+    with language_scope("zh"):
+        enforce_text_request(site="t", system="描述画面。", user=["看 火"])
+    monkeypatch.setenv("LLM_LANGUAGE_GUARD", "warn")
+    with language_scope("en"):
+        enforce_text_request(site="t", system="描述画面。")

@@ -249,6 +249,9 @@ async def _ask_vlm_google(
     from google import genai
     from google.genai import types
 
+    from novelvideo.utils.language_guard import enforce_text_request
+
+    enforce_text_request(site="sketch_visual_gate", user=[prompt])
     client = genai.Client(api_key=api_key)
     parts = [
         prompt,
@@ -285,6 +288,9 @@ async def _ask_vlm_openrouter(
 ) -> str:
     import httpx
 
+    from novelvideo.utils.language_guard import enforce_text_request
+
+    enforce_text_request(site="sketch_visual_gate", user=[prompt])
     b64 = base64.b64encode(image_bytes).decode("ascii")
     data_url = f"data:image/png;base64,{b64}"
     payload = {

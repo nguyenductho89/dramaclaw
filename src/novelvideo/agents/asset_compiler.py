@@ -7,7 +7,7 @@ from copy import copy
 from hashlib import sha256
 from typing import Any, Callable, Optional
 
-from pydantic import BaseModel, Field, ValidationError, ValidationInfo, model_validator
+from pydantic import ConfigDict, BaseModel, Field, ValidationError, ValidationInfo, model_validator
 from pydantic_ai import Agent
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 
@@ -17,7 +17,11 @@ from novelvideo.config import (
     get_newapi_text_pydantic_model,
 )
 from novelvideo.model_gateway_runtime import model_gateway_output_retries
-from novelvideo.utils.language_guard import attach_language_guard, label_language_rule
+from novelvideo.utils.language_guard import (
+    attach_language_guard,
+    label_language_rule,
+    language_scope,
+)
 from novelvideo.models import (
     NovelProp,
     NovelScene,
@@ -144,6 +148,10 @@ class BlockPropRequirements(BaseModel):
             if not prop_name or prop_name in seen:
                 continue
             if prop_name not in allowed_existing_names and prop_name not in block_text:
+                if (info.context or {}).get("language") == "en":
+                    raise ValueError(
+                        f"The prop name '{prop_name}' does not appear in the current scene block text"
+                    )
                 raise ValueError(f"道具名 '{prop_name}' 未在当前场景块文本中出现")
             seen.add(prop_name)
             normalized.append(req)
@@ -192,6 +200,10 @@ class NarratedSceneRequirement(BaseModel):
         ):
             tokens = [self.scene_name, *self.aliases]
             if not any(token and token in source_text for token in tokens):
+                if (info.context or {}).get("language") == "en":
+                    raise ValueError(
+                        f"The scene name '{self.scene_name}' does not appear in this episode's text"
+                    )
                 raise ValueError(f"场景名 '{self.scene_name}' 未在本集文本中出现")
         return self
 
@@ -244,6 +256,196 @@ class EpisodeBaseSceneReconcileOutput(BaseModel):
         default_factory=list,
         description="本集文本中的基础场景复用/新建/忽略决策",
     )
+
+
+class DerivedSceneRequirementEN(DerivedSceneRequirement):
+    label: str = Field(description="Derived-scene suffix, such as 'Snowy', 'Post-battle', 'Steam-filled'")
+    description: str = Field(
+        default="",
+        description="A short visual note on the derived scene: the stable visual features that set it apart from the base scene",
+    )
+    lighting: str = Field(
+        default="", description="Lighting specific to the derived scene; leave empty if none"
+    )
+    atmosphere: str = Field(
+        default="",
+        description="Atmosphere, weather or air quality specific to the derived scene; leave empty if none",
+    )
+
+
+class PropRequirementEN(PropRequirement):
+    prop_name: str = Field(
+        description="Prop name; must be copied verbatim from the current scene block text or the candidate props, such as 'seven-star sword' or 'jade pendant'; never reword it or swap in a synonym"
+    )
+    prop_type: str = Field(
+        default="",
+        description="Prop type: weapon / accessory / artifact / document / furniture",
+    )
+    owner: str = Field(default="", description="The character who owns it, if any")
+    visual_prompt: str = Field(
+        default="",
+        description="A visual prompt for generating a reference image; it must state the shape, material, color and recognizable details, within 40 words",
+    )
+    description: str = Field(
+        default="",
+        description="One sentence on its purpose or its place in the plot, within 25 words",
+    )
+
+
+class BlockDerivedSceneOutputEN(BlockDerivedSceneOutput):
+    model_config = ConfigDict(title="BlockDerivedSceneOutput")
+
+    derived_scenes: list[DerivedSceneRequirementEN] = Field(
+        default_factory=list,
+        description="Stable visual states of the current scene block that should be promoted to their own scenes",
+    )
+
+
+class BlockPropRequirementsEN(BlockPropRequirements):
+    model_config = ConfigDict(title="BlockPropRequirements")
+
+    requirements: list[PropRequirementEN] = Field(
+        default_factory=list,
+        description="Array of prop objects that matter to the plot in the current scene block; every item must be an object, never a list of strings",
+    )
+
+
+class NarratedSceneRequirementEN(NarratedSceneRequirement):
+    scene_name: str = Field(description="Base scene name; must be a reusable physical location")
+    scene_type: str = Field(default="interior", description="interior / exterior / nature")
+    aliases: list[str] = Field(
+        default_factory=list, description="Natural aliases that appear in the source"
+    )
+    description: str = Field(
+        default="", description="One sentence on the role of this location in this episode"
+    )
+    evidence_lines: list[str] = Field(
+        default_factory=list, description="Source lines that support this scene"
+    )
+
+
+class NarratedScenePlanOutputEN(NarratedScenePlanOutput):
+    model_config = ConfigDict(title="NarratedScenePlanOutput")
+
+    scenes: list[NarratedSceneRequirementEN] = Field(
+        default_factory=list,
+        description="The stable physical scenes of this episode's narration or novel passages that belong in the 2.0 scene asset library",
+    )
+
+
+class BaseSceneReconcileDecisionEN(BaseSceneReconcileDecision):
+    action: str = Field(description="reuse / create / ignore")
+    scene_name: str = Field(default="", description="The base scene name to create or reference")
+    matched_existing_name: str = Field(
+        default="", description="Fill in when reusing an existing base scene"
+    )
+    scene_type: str = Field(default="interior", description="interior / exterior / nature")
+    aliases: list[str] = Field(
+        default_factory=list, description="Natural aliases that appear in the source"
+    )
+    description: str = Field(default="", description="One sentence describing the physical location")
+    evidence_lines: list[str] = Field(
+        default_factory=list, description="Source lines that support this decision"
+    )
+    confidence: float = Field(default=0.0, description="Confidence from 0 to 1")
+
+
+class EpisodeBaseSceneReconcileOutputEN(EpisodeBaseSceneReconcileOutput):
+    model_config = ConfigDict(title="EpisodeBaseSceneReconcileOutput")
+
+    scenes: list[BaseSceneReconcileDecisionEN] = Field(
+        default_factory=list,
+        description="Decisions to reuse, create or ignore base scenes found in this episode's text",
+    )
+
+
+BASE_SCENE_RECONCILE_PROMPT_EN = """# You are a base-scene asset reconciler for a film project
+
+Task: from this episode's text and the table of existing base scenes, decide whether each physical location in the text should reuse an existing base scene, create a new base scene, or be ignored.
+
+Rules:
+- You must reuse existing base scenes and their aliases first; never create a new base scene because of a change in description, time of day, weather or state.
+- A base scene name must be a neutral physical location, such as "Apartment elevator", "City street", "Hospital corridor".
+- Do not put time, weather or state words such as "rainy night / daytime / dusk / leaking / after the explosion / messy / snowy" into a base scene name; the later plate and variant planning handles those.
+- Specific clock times and day parts never belong in a base scene name either, for example `11:47 PM`, `DAY`, `NIGHT`, `daytime`, `evening`.
+- Output create only for a clearly reusable physical location with evidence in the source.
+- Generic words such as "interior", "exterior", "main scene of this episode" and "roadside" are always ignore.
+- evidence_lines must quote short lines from the source.
+- Output the structured result; no explanatory prose.
+"""
+
+
+DERIVED_SCENE_PROMPT_EN = """# You are a derived-scene analyst
+
+Task: from the current scene block's text, decide whether the base scene shows a stable, reusable visual state in this episode that should be promoted to its own scene.
+
+Rules:
+- Output only stable visual states; never turn ordinary time of day, camera, shot size or camera position into a separate scene
+- Ordinary "daytime / night / dusk" belongs to time_of_day alone; do not derive from it mechanically
+- But when a change of lighting, weather, damage or furnishing is a stable plate that needs approval, is reused across shots and serves as a video reference image, you may output a derived scene
+- Correct examples: Steam-filled, Snowy, Post-battle, Messy, Festive decorations
+- Correct examples: Stormy night with neon, Blackout with flashlights, Leaking with cold light
+- Wrong examples: Daytime, Night, High angle, Close-up, Black screen, First person
+- If there is none, output an empty list
+"""
+
+
+BLOCK_PROP_PROMPT_EN = """# You are a key-prop analyst for scene blocks
+
+Task: based only on the current scene block's text, extract the props that must be tracked across several shots as "the same object".
+
+## Core test
+An object is worth listing as a prop if and only if:
+- It is an **independent, movable physical object**
+- It **recurs across several shots or lines of description**, or **a character picks it up, hands it over or operates it**
+- Later shots need to draw "the same thing" to keep visual continuity
+
+## What is not a prop
+- **Fixed scene fittings**: doors, windows, walls, lamps, giant screens, large displays, billboards, signs, door locks, wall clocks, digital displays — these are part of the scene
+- **Furnishings**: tables, chairs, stools, sofas, beds, cabinets, railings — unless a character clearly picks one up or operates it
+- **Content shown on a screen**: film subtitles, logos, pop-ups, prompt text, ad copy — this is picture content, not a physical object
+- **Objects that flash by in a memory, on television or in a vision**: an exam paper, a paintbrush, a broken brush — unless they also appear as physical objects in the real scene
+- **Effects and virtual elements**: a transparent hand, light effects, digital particles — unless a character physically handles them
+- **Food and disposable items**: cans, noodle bowls, chopsticks, napkins — gone once used, no need to track across shots
+
+## Reuse rules
+- Reuse existing prop names and the props already chosen earlier in this episode first
+- A prop name must come from the current scene block's text or from the given candidate list
+
+## Output rules
+- requirements must be an array of objects, each containing prop_name / visual_prompt; never an array of strings
+- Never output `{"requirements":["flashlight"]}`
+- A correct output looks like:
+  `{
+    "requirements": [
+      {
+        "prop_name": "flashlight",
+        "prop_type": "object",
+        "owner": "Lu Chen",
+        "visual_prompt": "a black metal flashlight with a cold white beam and worn scratches on the barrel",
+        "description": "Lu Chen lights the basement with it while searching for a hidden compartment"
+      }
+    ]
+  }`
+- Every prop must have a visual_prompt; do not write only its use, write an appearance that can be drawn
+- description gives the plot use; leave it empty if there is no clear use
+- prop_name must be copied verbatim from the current scene block's text or the candidate props; do not reword, generalise or add synonyms. If the text says "flashlight", do not write "torch"
+"""
+
+
+NARRATED_SCENE_PROMPT_EN = """# You are a scene-asset planner for narrated dramas
+
+Task: from an episode's novel text or its line-by-line narration draft, extract the stable physical scenes that belong in the project's asset library.
+
+Rules:
+- Extract only reusable places and spaces, such as a hospital corridor, a rented living room, a mountain road, a city gate
+- Do not turn emotions, camera work, events or relationships between characters into scenes
+- Do not output generic names such as "main scene of this episode", "interior" or "exterior"
+- Output each physical location once; keep the specific anchor of the source name where you can
+- scene_type may only be interior / exterior / nature
+- evidence_lines hold only short source lines that support the scene
+- The output is the 2.0 NovelScene concept; it does not involve the old scene_registry or anchor.png
+"""
 
 
 BASE_SCENE_RECONCILE_PROMPT = """# 你是影视项目基础场景资产校对员
@@ -832,9 +1034,11 @@ class AssetCompiler:
             for scene in existing_scenes
             if not str(getattr(scene, "base_scene_id", "") or "").strip()
         ]
+        language = store_asset_language(self.store)
+        english = language == "en"
         existing_lines: list[str] = []
         for scene in base_scenes:
-            aliases = "、".join(getattr(scene, "aliases", []) or [])
+            aliases = (", " if english else "、").join(getattr(scene, "aliases", []) or [])
             prompt = str(
                 getattr(scene, "environment_prompt", "")
                 or getattr(scene, "description", "")
@@ -842,13 +1046,13 @@ class AssetCompiler:
             ).strip()
             parts = [str(getattr(scene, "name", "") or "").strip()]
             if aliases:
-                parts.append(f"别名: {aliases}")
+                parts.append(f"{'Aliases' if english else '别名'}: {aliases}")
             scene_type = str(getattr(scene, "scene_type", "") or "").strip()
             if scene_type:
-                parts.append(f"类型: {scene_type}")
+                parts.append(f"{'Type' if english else '类型'}: {scene_type}")
             if prompt:
-                parts.append(f"描述: {prompt[:120]}")
-            existing_lines.append("；".join(part for part in parts if part))
+                parts.append(f"{'Description' if english else '描述'}: {prompt[:120]}")
+            existing_lines.append(("; " if english else "；").join(part for part in parts if part))
 
         agent = Agent(
             get_newapi_text_pydantic_model(
@@ -856,27 +1060,44 @@ class AssetCompiler:
                 brainclaw_profile=BrainClawProfile.EPISODE_SCENE_RECONCILIATION,
                 capability="text.generate.agent",
             ),
-            system_prompt=BASE_SCENE_RECONCILE_PROMPT,
+            system_prompt=(
+                BASE_SCENE_RECONCILE_PROMPT_EN if english else BASE_SCENE_RECONCILE_PROMPT
+            ),
             model_settings=get_newapi_structured_output_model_settings(),
-            output_type=EpisodeBaseSceneReconcileOutput,
+            output_type=(
+                EpisodeBaseSceneReconcileOutputEN
+                if english
+                else EpisodeBaseSceneReconcileOutput
+            ),
             output_retries=model_gateway_output_retries(2),
             name="基础场景资产校对员",
         )
-        language = store_asset_language(self.store)
         attach_language_guard(
             agent,
             language,
             lambda output: [item.description for item in output.scenes],
             fields_hint="description",
         )
-        result = await agent.run(f"""{asset_language_instruction(language)}
+        if english:
+            reconcile_task = f"""{asset_language_instruction(language)}
+
+## Existing base scenes
+{chr(10).join(existing_lines) if existing_lines else "(none)"}
+
+## Episode {episode.number} text
+{source_text}
+"""
+        else:
+            reconcile_task = f"""{asset_language_instruction(language)}
 
 ## 已有基础场景
 {chr(10).join(existing_lines) if existing_lines else "（无）"}
 
 ## 第 {episode.number} 集文本
 {source_text}
-""")
+"""
+        with language_scope(language, supplied=[source_text, *existing_lines]):
+            result = await agent.run(reconcile_task)
         return await self._apply_base_scene_reconcile_output(
             result.output, source_text, episode, log
         )
@@ -1175,7 +1396,21 @@ class AssetCompiler:
             if str(getattr(scene, "name", "") or "").strip()
         }
         excerpt = source_text[:12000]
-        task = f"""{asset_language_instruction(store_asset_language(self.store))}
+        language = store_asset_language(self.store)
+        english = language == "en"
+        task = f"""{asset_language_instruction(language)}
+
+Plan the 2.0 scene assets for the current episode.
+
+## Episode
+Episode {getattr(episode, "number", "")} {getattr(episode, "title", "") or ""}
+
+## Existing scene assets
+{", ".join(sorted(existing_scene_names)) if existing_scene_names else "(none)"}
+
+## Episode text
+{excerpt}
+""" if english else f"""{asset_language_instruction(language)}
 
 请为当前集规划 2.0 场景资产。
 
@@ -1194,24 +1429,29 @@ class AssetCompiler:
                 brainclaw_profile=BrainClawProfile.NARRATED_SCENE_ASSET_PLANNING,
                 capability="text.generate.agent",
             ),
-            system_prompt=NARRATED_SCENE_PROMPT,
+            system_prompt=NARRATED_SCENE_PROMPT_EN if english else NARRATED_SCENE_PROMPT,
             model_settings=get_newapi_structured_output_model_settings(),
-            output_type=NarratedScenePlanOutput,
+            output_type=NarratedScenePlanOutputEN if english else NarratedScenePlanOutput,
             output_retries=model_gateway_output_retries(2),
             validation_context={
                 "source_text": source_text,
                 "existing_scene_names": existing_scene_names,
+                "language": language,
             },
             name="解说剧场景资产规划师",
         )
         attach_language_guard(
             agent,
-            store_asset_language(self.store),
+            language,
             lambda output: [item.description for item in output.scenes],
             fields_hint="description",
         )
         try:
-            result = await agent.run(task)
+            with language_scope(
+                language,
+                supplied=[source_text, getattr(episode, "title", ""), *existing_scene_names],
+            ):
+                result = await agent.run(task)
             return list(result.output.scenes or [])
         except Exception as exc:
             log(f"  解说场景分析失败，改用文本规则兜底: {exc}")
@@ -1271,7 +1511,17 @@ class AssetCompiler:
         if not block_text:
             return []
         language = store_asset_language(self.store)
+        english = language == "en"
         task = f"""{asset_language_instruction(language)}
+
+Analyze the visual states of the scene `{scene_name}` in the current scene block.
+
+## Scene heading
+{block.header_line or "none"}
+
+## Current scene block text
+{block_text}
+""" if english else f"""{asset_language_instruction(language)}
 
 分析场景 `{scene_name}` 在当前场景块里的视觉状态。
 
@@ -1287,9 +1537,13 @@ class AssetCompiler:
                 brainclaw_profile=BrainClawProfile.EPISODE_SCENE_PLANNING,
                 capability="text.generate.agent",
             ),
-            system_prompt=f"{DERIVED_SCENE_PROMPT}\n{label_language_rule(language, _DERIVED_SCENE_FIELDS, _DERIVED_SCENE_EXAMPLES)}",
+            system_prompt=(
+                DERIVED_SCENE_PROMPT_EN
+                if english
+                else f"{DERIVED_SCENE_PROMPT}\n{label_language_rule(language, _DERIVED_SCENE_FIELDS, _DERIVED_SCENE_EXAMPLES)}"
+            ),
             model_settings=get_newapi_structured_output_model_settings(),
-            output_type=BlockDerivedSceneOutput,
+            output_type=BlockDerivedSceneOutputEN if english else BlockDerivedSceneOutput,
             output_retries=model_gateway_output_retries(2),
             name="派生场景分析师",
         )
@@ -1303,7 +1557,8 @@ class AssetCompiler:
             ],
             fields_hint="label, description, lighting and atmosphere",
         )
-        result = await agent.run(task)
+        with language_scope(language, supplied=[block_text, block.header_line, scene_name]):
+            result = await agent.run(task)
         return result.output.derived_scenes
 
     async def _compile_props(
@@ -1459,16 +1714,35 @@ class AssetCompiler:
                 if alias_text:
                     allowed_existing_names.add(alias_text)
         if prior_selected_prop_ids:
-            candidate_lines.append("## 本集前面已选道具")
+            candidate_lines.append(
+                "## Props already chosen earlier in this episode"
+                if store_asset_language(self.store) == "en"
+                else "## 本集前面已选道具"
+            )
             for prop_id in prior_selected_prop_ids:
                 candidate_lines.append(f"- {prop_id}")
                 allowed_existing_names.add(str(prop_id or "").strip())
 
-        candidate_section = (
-            "\n".join(candidate_lines) if candidate_lines else "（无预筛候选）"
-        )
         language = store_asset_language(self.store)
+        english = language == "en"
+        candidate_section = (
+            "\n".join(candidate_lines)
+            if candidate_lines
+            else ("(no pre-screened candidates)" if english else "（无预筛候选）")
+        )
         task = f"""{asset_language_instruction(language)}
+
+Analyze the key props in the current scene block.
+
+## Scene heading
+{block.header_line or "none"}
+
+## Current scene block text
+{block_text}
+
+## Existing props matched by the pre-screen
+{candidate_section}
+""" if english else f"""{asset_language_instruction(language)}
 
 分析当前场景块中的关键道具。
 
@@ -1487,13 +1761,18 @@ class AssetCompiler:
                 brainclaw_profile=BrainClawProfile.EPISODE_PROP_PLANNING,
                 capability="text.generate.agent",
             ),
-            system_prompt=f"{BLOCK_PROP_PROMPT}\n{label_language_rule(language, ('visual_prompt', 'description'), _PROP_EXAMPLES)}",
+            system_prompt=(
+                BLOCK_PROP_PROMPT_EN
+                if english
+                else f"{BLOCK_PROP_PROMPT}\n{label_language_rule(language, ('visual_prompt', 'description'), _PROP_EXAMPLES)}"
+            ),
             model_settings=get_newapi_structured_output_model_settings(),
-            output_type=BlockPropRequirements,
+            output_type=BlockPropRequirementsEN if english else BlockPropRequirements,
             output_retries=model_gateway_output_retries(2),
             validation_context={
                 "block_text": block_text,
                 "allowed_existing_names": allowed_existing_names,
+                "language": language,
             },
             name="场景块道具分析师",
         )
@@ -1509,7 +1788,11 @@ class AssetCompiler:
             fields_hint="visual_prompt and description",
         )
         try:
-            result = await agent.run(task)
+            with language_scope(
+                language,
+                supplied=[block_text, block.header_line, candidate_section, *allowed_existing_names],
+            ):
+                result = await agent.run(task)
         except (UnexpectedModelBehavior, ValidationError) as exc:
             raise ValueError(f"{PROP_OUTPUT_SCHEMA_HINT}；原始错误: {exc}") from exc
         return result.output.requirements

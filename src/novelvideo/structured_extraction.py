@@ -36,7 +36,11 @@ from novelvideo.utils.bounded_concurrency import (
     default_llm_concurrency,
     map_bounded,
 )
-from novelvideo.utils.language_guard import attach_language_guard, label_language_rule
+from novelvideo.utils.language_guard import (
+    attach_language_guard,
+    label_language_rule,
+    language_scope,
+)
 from novelvideo.utils.source_language import (
     DEFAULT_ASSET_LANGUAGE,
     AssetLanguage,
@@ -454,15 +458,16 @@ async def extract_characters_from_chunks(
     runner = _create_character_extraction_agent(agent, language)
 
     async def analyse(chunk: SourceChunk) -> tuple[SourceChunk, ChunkCharacterOutput]:
-        output = await _run_structured(
-            runner,
-            f"{asset_language_instruction(language)}\n\n"
-            + (
-                f"[Excerpt {localize_section_label(chunk.section_label, language)}]\n{chunk.text}"
-                if language == "en"
-                else f"【片段 {chunk.section_label}】\n{chunk.text}"
-            ),
-        )
+        with language_scope(language, supplied=[chunk.text, chunk.section_label]):
+            output = await _run_structured(
+                runner,
+                f"{asset_language_instruction(language)}\n\n"
+                + (
+                    f"[Excerpt {localize_section_label(chunk.section_label, language)}]\n{chunk.text}"
+                    if language == "en"
+                    else f"【片段 {chunk.section_label}】\n{chunk.text}"
+                ),
+            )
         if on_chunk_done:
             await _maybe_await(on_chunk_done(chunk, output))
         return chunk, output
@@ -1085,9 +1090,18 @@ async def adjudicate_characters(
 
     by_name = {item.name: item for item in merged}
     try:
-        result = (await _create_adjudication_agent(agent, language).run(
-            _adjudication_prompt(merged, source_text, language)
-        )).output
+        with language_scope(
+            language,
+            supplied=[
+                source_text,
+                *(e.get("evidence_text", "") for m in merged for e in m.evidence),
+                *(m.name for m in merged),
+                *(m.description for m in merged),
+            ],
+        ):
+            result = (await _create_adjudication_agent(agent, language).run(
+                _adjudication_prompt(merged, source_text, language)
+            )).output
     except Exception as exc:  # noqa: BLE001 - degrade to the rule-only result
         log(f"⚠️ 归一裁决失败，保留规则归一结果: {exc}")
         return merged
@@ -1722,7 +1736,17 @@ async def enrich_character_appearances(
         )
         produced: dict[str, CharacterAppearance] = {}
         try:
-            result = (await llm.run(prompt)).output
+            with language_scope(
+                language,
+                supplied=[
+                    synopsis,
+                    *(item.name for item in batch),
+                    *(item.description for item in batch),
+                    *(alias for item in batch for alias in item.aliases),
+                    *(quote for item in batch for quote in _appearance_quotes(item)),
+                ],
+            ):
+                result = (await llm.run(prompt)).output
             by_name = {
                 normalize_character_name(entry.name): entry
                 for entry in (result.characters or [])

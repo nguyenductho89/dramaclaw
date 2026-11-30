@@ -139,117 +139,89 @@ async def test_retry_on_foreign_han_does_not_re_ask_chinese_projects():
     assert calls == 1
 
 
-# ── every LLM call site decides how it handles the language ─────────────────
+# ── every module that calls a model scopes its language ────────────────────
 
-_GUARD_MARKERS = ("attach_language_guard", "retry_on_foreign_han")
+_SCOPE_MARKERS = ("language_scope", "attach_language_guard", "retry_on_foreign_han")
+_CALL_NAMES = {"Agent", "acompletion", "call_freezone_vision_model"}
 
-# Sites that need no guard, or are waiting for their own change. Each entry says
-# why; a stale entry fails the test so the list cannot rot.
-UNGUARDED = {
-    # Names, ids or code only — nothing user-visible is written in a language.
-    "agents/identity_planner.py::_filter_cast": "cast names only",
-    "structured_extraction.py::_create_adjudication_agent": "character names only",
-    "structured_extraction.py::_create_scene_adjudication_agent": "scene names only",
-    "cognee/screenplay_normalizer.py::_create_batch_normalizer_agent": "location names and Chinese protocol tokens",
-    "cognee/screenplay_normalizer.py::_create_screenplay_normalizer_agent": "location names and Chinese protocol tokens",
-    "generators/scene_voxel/codegen_agent.py::generate_build_script": "writes code",
-    "director_world/scene_analysis_gateway.py::analyze_scene_references": "internal analysis JSON, English prompts",
-    "freezone/vision_gateway.py::call_freezone_vision_model": "transport; callers build the prompt",
-    "piko/translation.py::translate_message": "translates both ways by design",
-    "freezone/text_node.py::create_freezone_translation_agent": "translates both ways by design",
-    # One prose prompt whose language arrives with the task.
-    "agents/keyframe_prompt_builder.py::create_keyframe_prompt_builder_agent": "single prose prompt, language in the task",
-    "agents/qwen_image_prompt_builder.py::create_qwen_render_prompt_agent": "single prose prompt, language in the task",
-    "agents/video_prompt_builder.py::create_video_prompt_builder_agent": "single prose prompt, language in the task",
-    "seedance2_i2v/prompt.py::create_seedance2_prompt_composer_agent": "single prose prompt, language in the task",
-    "workflows/literal_script_writing.py::agent": "only visual_description is prose; fallbacks follow the language",
-    "cognee/pipeline.py::_create_scene_build_agent": "factory; _create_scene_enrichment_agent attaches the guard",
-    # QA reports and reviewers, not asset text.
-    "verification/consistency_verifier.py::_get_agent": "QA report",
-    "verification/continuity_verifier.py::_get_agent": "QA report",
-    "verification/episode_reviewer.py::_get_agent": "QA report",
-    "verification/frame_verifier.py::_get_agent": "QA report",
-    "verification/image_verifier.py::_get_agent": "QA report",
-    "verification/sketch_comparer.py::_get_agent": "QA report",
-    "verification/sketch_scorer.py::_get_agent": "QA report",
-    # Legacy cognee-graph and reviewer agents with no live caller for English projects.
-    "agents/character_fixer.py::create_character_fixer_agent": "unused",
-    "agents/character_reviewer.py::create_character_reviewer_agent": "unused",
-    "agents/episode_fixer.py::create_episode_fixer_agent": "unused",
-    "agents/episode_fixer.py::create_patch_fixer_agent": "unused",
-    "agents/episode_reviewer.py::create_episode_reviewer_agent": "unused",
-    "agents/global_video_optimizer.py::create_global_video_reviewer_agent": "unused",
-    "agents/global_video_optimizer.py::create_global_video_optimizer_agent": "unused",
-    "agents/global_video_optimizer.py::_create_identity_detector_agent": "identity ids only",
-    "agents/episode_planner.py::create_episode_planner_agent": "legacy planning_mode=ai",
-    "cognee/event_extractor.py::extract_events": "legacy ai_events",
-    "cognee/store.py::_assign_events_to_episodes": "event ids only",
-    # Freezone: the agents are shared singletons, so the language reaches the model as
-    # a closing directive on the task (build_*_task(language=...), tested below).
-    "freezone/text_node.py::create_freezone_story_script_agent": "language directive on the task",
-    "freezone/text_node.py::create_freezone_video_story_script_agent": "language directive on the task",
-    "freezone/text_node.py::create_freezone_text_writer_agent": "free text in the language the user asks for",
-    # Recipes belong to the account (cache under _account/), not to a project.
-    "freezone/recipe_runtime.py::_run_recipe_compiler": "account-level recipe; follows the user's own prompt",
-    "freezone/recipe_runtime.py::generate_recipe_text": "account-level recipe; follows the user's own prompt",
-    "generators/style_analyzer.py::__init__": "English name plus a Chinese display label by design",
-    "director_world/staging_prop_ai.py::create_staging_prop_agent": "English prompt; the name follows the user's hint",
-    "seedance2_i2v/h3_prompt.py::create_h3_prompt_composer_agent": "English prompt; dialogue tag follows the language",
+# Modules that call a model without declaring the project language. A new module cannot
+# be added without a reason, and an entry whose module now scopes its language (or no
+# longer calls a model) fails the second test, so the list only shrinks.
+UNSCOPED_MODULES = {
+    # Dead code (no caller): removed in the dead-code step.
+    "agents/character_fixer.py": "dead code",
+    "agents/character_reviewer.py": "dead code",
+    "agents/episode_fixer.py": "dead code",
+    "agents/episode_reviewer.py": "dead code",
+    "agents/video_prompt_builder.py": "dead code",
+    "agents/episode_planner.py": "legacy planning_mode=ai only",
+    "agents/global_video_optimizer.py": "reviewer is dead code; the detector sends identity ids only",
+    # Legacy cognee-graph paths: older projects default to English, so they are not judged.
+    "cognee/event_extractor.py": "legacy ai_events only",
+    "cognee/store.py": "event ids only, legacy",
+    # English prompts with the language in the task, or output that is not language.
+    "agents/keyframe_prompt_builder.py": "English prompt; language passed in the task",
+    "seedance2_i2v/h3_prompt.py": "English prompt; dialogue tag follows the language",
+    "seedance2_i2v/prompt.py": "English prompt; language passed in the task",
+    "director_world/scene_analysis_gateway.py": "internal analysis JSON, English prompts",
+    "director_world/staging_prop_ai.py": "English prompt; the name follows the user's hint",
+    "generators/scene_voxel/codegen_agent.py": "writes code",
+    "generators/style_analyzer.py": "English name plus a Chinese display label by design",
+    "piko/translation.py": "translates both ways by design",
+    "freezone/vision_gateway.py": "transport; callers build the prompt",
+    # Waiting for their step: Freezone, verification, blockout.
+    "freezone/image_node.py": "pending: Freezone step",
+    "freezone/jobs.py": "pending: Freezone step",
+    "freezone/mark_node.py": "pending: Freezone step",
+    "freezone/recipe_runtime.py": "pending: recipes step",
+    "freezone/text_node.py": "pending: Freezone step",
+    "verification/consistency_verifier.py": "pending: verification step",
+    "verification/continuity_verifier.py": "pending: verification step",
+    "verification/episode_reviewer.py": "pending: verification step",
+    "verification/frame_verifier.py": "pending: verification step",
+    "verification/image_verifier.py": "pending: verification step",
+    "verification/sketch_comparer.py": "pending: verification step",
+    "verification/sketch_scorer.py": "pending: verification step",
+    "director_world/blockout/generation_agent.py": "pending: DirectorWorld step",
 }
 
 
-def _llm_call_sites() -> dict[str, bool]:
-    """``file::outermost function`` of every Agent(...) / acompletion(...) call -> guarded?"""
-    sites: dict[str, bool] = {}
+def _module_status() -> dict[str, bool]:
+    """module -> does it scope its language, for every module that calls a model."""
+    status: dict[str, bool] = {}
     for path in sorted(SRC.rglob("*.py")):
         text = path.read_text(encoding="utf-8")
-        if "Agent(" not in text and "acompletion(" not in text:
+        if not any(name in text for name in ("Agent(", "acompletion(", "call_freezone_vision_model(")):
             continue
-        tree = ast.parse(text)
-        parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-            if name not in {"Agent", "acompletion"}:
-                continue
-            outer = None
-            cursor = node
-            while cursor in parents:
-                cursor = parents[cursor]
-                if isinstance(cursor, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    outer = cursor
-            if outer is None:
-                continue
-            guarded = any(
-                marker in (ast.get_source_segment(text, outer) or "")
-                for marker in _GUARD_MARKERS
-            )
-            key = f"{path.relative_to(SRC).as_posix()}::{outer.name}"
-            sites[key] = sites.get(key, False) or guarded
-    return sites
+        calls = 0
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Call):
+                func = node.func
+                name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+                calls += name in _CALL_NAMES
+        if calls:
+            status[path.relative_to(SRC).as_posix()] = any(m in text for m in _SCOPE_MARKERS)
+    return status
 
 
-def test_every_llm_call_site_is_guarded_or_explained():
-    sites = _llm_call_sites()
+def test_every_module_that_calls_a_model_scopes_its_language_or_says_why():
+    status = _module_status()
 
-    unexplained = sorted(key for key, guarded in sites.items() if not guarded and key not in UNGUARDED)
+    unexplained = sorted(m for m, scoped in status.items() if not scoped and m not in UNSCOPED_MODULES)
     assert not unexplained, (
-        "These LLM calls neither use attach_language_guard / retry_on_foreign_han nor "
-        "appear in UNGUARDED with a reason. Decide how they follow the project's "
-        f"asset language: {unexplained}"
+        "These modules call a model without language_scope / attach_language_guard / "
+        "retry_on_foreign_han and are not in UNSCOPED_MODULES with a reason. An English "
+        f"project must send English requests: {unexplained}"
     )
 
 
-def test_unguarded_list_has_no_stale_entries():
-    sites = _llm_call_sites()
+def test_unscoped_list_has_no_stale_entries():
+    status = _module_status()
 
-    gone = sorted(key for key in UNGUARDED if key not in sites)
-    now_guarded = sorted(key for key in UNGUARDED if sites.get(key))
-    assert not gone, f"UNGUARDED lists call sites that no longer exist: {gone}"
-    assert not now_guarded, f"These are guarded now; remove them from UNGUARDED: {now_guarded}"
-
+    gone = sorted(m for m in UNSCOPED_MODULES if m not in status)
+    scoped_now = sorted(m for m in UNSCOPED_MODULES if status.get(m))
+    assert not gone, f"UNSCOPED_MODULES lists modules that no longer call a model: {gone}"
+    assert not scoped_now, f"These scope their language now; remove them: {scoped_now}"
 
 # ── the mainline fixes ──────────────────────────────────────────────────────
 

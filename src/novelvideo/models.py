@@ -939,16 +939,20 @@ class VisualBeat(BaseModel):
         self.scene_ref = build_scene_ref(value)
 
 
-def format_beat_narration(audio_type: str, speaker: str, narration: str) -> str:
+def format_beat_narration(
+    audio_type: str, speaker: str, narration: str, language: str = "zh"
+) -> str:
     """统一格式化 beat 的 narration 显示文本。
 
-    dialogue beat → 【台词·{speaker}】{narration}
+    dialogue beat → 【台词·{speaker}】{narration}（英文项目：[Dialogue · {speaker}] …）
     narration beat → {narration}
     silence/action beat → ""
     """
     if audio_type in {"silence", "action"}:
         return ""
     if audio_type == "dialogue" and narration:
+        if language == "en":
+            return f"[Dialogue · {speaker}] {narration}" if speaker else f"[Dialogue] {narration}"
         if speaker:
             return f"【台词·{speaker}】{narration}"
         return f"【台词】{narration}"

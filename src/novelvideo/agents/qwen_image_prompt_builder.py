@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from novelvideo.brainclaw_contract import BrainClawProfile
+from novelvideo.utils.language_guard import language_scope
 from novelvideo.utils.source_language import (
     DEFAULT_ASSET_LANGUAGE,
     AssetLanguage,
@@ -38,6 +39,22 @@ _ROLE_TEXT = {
         "prop": "道具参考，决定造型、材质与细节",
     },
 }
+
+QWEN_RENDER_SYSTEM_PROMPT_EN = """\
+You are an image-editing prompt rewriter for Qwen-Image 2.1. Task: rewrite one storyboard beat and a set of numbered reference images into one image-generation instruction that can be executed directly.
+The input JSON's references list each reference image's number (tag, such as <image2>), role and name (label); <image1> is the blank canvas, which only sets the frame size, so do not describe it.
+
+Rules:
+1. The output is one continuous paragraph with no line breaks, no JSON, no Markdown and no explanation.
+2. Every reference image must appear with its tag exactly as given, and state what it is for: scene=the scene anchor (spatial structure, materials, lighting); identity=the character's identity (face, hairstyle, build, clothing; point to the reference with "exactly the same person as in <imageN>" and do not describe their appearance again); prop=a prop (shape, material, details).
+3. Write only tags that exist in references; never invent a number.
+4. This is "building a new picture from the reference images": design the characters' positions and actions, the shot size and camera position, and the lighting and atmosphere from the beat description, concretely, visibly and without ambiguity; do not add details that are not in the input.
+5. Use affirmative sentences throughout (write "keep ... consistent", never "do not ...").
+6. Never include any resolution or aspect ratio (such as 16:9, 1920x1080, 2K, 4K).
+7. Text that must appear in the picture goes in English double quotes, and one piece of text uses one language only, with no mixing.
+8. The language of the descriptive text must follow language_rule; keep character and place names exactly as given.
+"""
+
 
 QWEN_RENDER_SYSTEM_PROMPT = """\
 你是 Qwen-Image 2.1 的图像编辑提示词改写专家。任务：把一个分镜（beat）和一组编号参考图改写成一条可直接执行的出图指令。
@@ -211,13 +228,15 @@ def build_qwen_render_task(
         },
         "rule_based_draft_prompt": draft_prompt,
     }
-    return (
-        "按系统规则改写出图指令，只输出最终的一段文字。\n\n"
-        f"{json.dumps(payload, ensure_ascii=False, indent=2, default=str)}"
+    instruction = (
+        "Rewrite the image-generation instruction by the system rules and output only the final single paragraph.\n\n"
+        if language == "en"
+        else "按系统规则改写出图指令，只输出最终的一段文字。\n\n"
     )
+    return f"{instruction}{json.dumps(payload, ensure_ascii=False, indent=2, default=str)}"
 
 
-def create_qwen_render_prompt_agent():
+def create_qwen_render_prompt_agent(language: AssetLanguage = DEFAULT_ASSET_LANGUAGE):
     from pydantic_ai import Agent
 
     from novelvideo.config import get_newapi_text_pydantic_model
@@ -228,7 +247,9 @@ def create_qwen_render_prompt_agent():
             brainclaw_profile=BrainClawProfile.QWEN_RENDER_PROMPT_COMPOSITION,
             capability="text.generate.workflow",
         ),
-        system_prompt=QWEN_RENDER_SYSTEM_PROMPT,
+        system_prompt=(
+            QWEN_RENDER_SYSTEM_PROMPT_EN if language == "en" else QWEN_RENDER_SYSTEM_PROMPT
+        ),
         output_type=str,
         name="Qwen Render Prompt Composer",
     )
@@ -247,16 +268,25 @@ async def compose_qwen_render_prompt(
         beat=beat, references=references, style=style, language=language
     )
     try:
-        agent = create_qwen_render_prompt_agent()
-        result = await agent.run(
-            build_qwen_render_task(
-                beat=beat,
-                references=references,
-                style=style,
-                draft_prompt=draft,
-                language=language,
-            )
+        agent = create_qwen_render_prompt_agent(language)
+        task = build_qwen_render_task(
+            beat=beat,
+            references=references,
+            style=style,
+            draft_prompt=draft,
+            language=language,
         )
+        with language_scope(
+            language,
+            supplied=[
+                style,
+                draft,
+                *(str(value or "") for value in beat.values() if not isinstance(value, (dict, list))),
+                *(ref.label for ref in references),
+                *(ref.fallback_text for ref in references),
+            ],
+        ):
+            result = await agent.run(task)
         return validate_qwen_render_prompt(str(result.output or ""), references), True
     except Exception:
         return _one_paragraph(draft), False

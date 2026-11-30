@@ -117,7 +117,7 @@ async def test_compose_falls_back_to_draft_when_agent_output_is_invalid(monkeypa
         async def run(self, task):
             return SimpleNamespace(output="no tags here")
 
-    monkeypatch.setattr(qwen_prompt, "create_qwen_render_prompt_agent", lambda: _Agent())
+    monkeypatch.setattr(qwen_prompt, "create_qwen_render_prompt_agent", lambda *_a, **_k: _Agent())
 
     prompt, used_ai = await compose_qwen_render_prompt(
         beat={"visual_description": "安娜站在大厅"}, references=refs
@@ -136,7 +136,7 @@ async def test_compose_keeps_valid_agent_output(monkeypatch, tmp_path):
             assert "<image3>" in task
             return SimpleNamespace(output="<image2> 场景。<image3> 人物。<image4> 道具。")
 
-    monkeypatch.setattr(qwen_prompt, "create_qwen_render_prompt_agent", lambda: _Agent())
+    monkeypatch.setattr(qwen_prompt, "create_qwen_render_prompt_agent", lambda *_a, **_k: _Agent())
 
     prompt, used_ai = await compose_qwen_render_prompt(beat={"visual_description": "x"}, references=refs)
 

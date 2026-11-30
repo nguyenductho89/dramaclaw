@@ -25,11 +25,12 @@ class ReviewResult(BaseModel):
 
 
 class BeatIdentity(BaseModel):
-    """单个 Beat 的角色识别结果。"""
-
-    beat_number: int = Field(description="Beat 编号")
+    # Internal result: panel numbers and identity ids only, so one English schema serves
+    # every project and the detector's request stays in a single language.
+    beat_number: int = Field(description="The beat number")
     identities: list[str] = Field(
-        default_factory=list, description="识别到的 identity_id 列表，无角色则为空"
+        default_factory=list,
+        description="The identity_ids found in the panel; empty when there is no marker",
     )
 
 

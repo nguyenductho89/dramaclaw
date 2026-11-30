@@ -206,7 +206,7 @@ async def _generate_single_beat_keyframe_prompt(
     narration = str(beat.get("narration_segment") or "")
     next_narration = str(next_beat.get("narration_segment") or "")
     speaker = str(beat.get("speaker") or "")
-    narration_text = format_beat_narration(audio_type, speaker, narration)
+    narration_text = format_beat_narration(audio_type, speaker, narration, language)
 
     return await get_keyframe_prompt_builder().build(
         first_frame_path=first_frame_path,

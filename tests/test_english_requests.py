@@ -312,3 +312,54 @@ async def test_literal_script_system_prompt_and_schema_are_english(monkeypatch):
     await workflow.agent.run("Current line: Maya stands alone on the platform.")
 
     recorder.assert_english(["Maya stands alone on the platform."])
+
+
+async def test_qwen_render_request_is_english(monkeypatch):
+    from novelvideo import config
+    from novelvideo.agents import qwen_image_prompt_builder as qwen
+
+    recorder = RequestRecorder()
+    monkeypatch.setattr(config, "get_newapi_text_pydantic_model", lambda *a, **k: recorder.model("Keep <image2> consistent."))
+    references = [qwen.QwenReference(number=2, role="scene", label="Chicago L Platform", path="platform.png", fallback_text="")]
+
+    await qwen.compose_qwen_render_prompt(
+        beat={"visual_description": "Maya waits on the platform.", "shot_type": "medium"},
+        references=references, style="noir", language="en",
+    )
+
+    recorder.assert_english(["Maya waits on the platform.", "Chicago L Platform", "noir"])
+
+
+def test_dialogue_narration_label_follows_the_project_language():
+    from novelvideo.models import format_beat_narration
+
+    assert format_beat_narration("dialogue", "Maya", "Wait.", "en") == "[Dialogue · Maya] Wait."
+    assert format_beat_narration("dialogue", "", "Wait.", "en") == "[Dialogue] Wait."
+    assert format_beat_narration("dialogue", "林默", "等等。") == "【台词·林默】等等。"
+    assert format_beat_narration("silence", "", "x", "en") == ""
+
+
+async def test_the_keyframe_builder_accepts_allow_fallback_and_does_not_hide_a_failure(tmp_path):
+    """The route passes allow_fallback=False; the builder used to reject the argument outright."""
+    from PIL import Image
+
+    from novelvideo.agents.keyframe_prompt_builder import KeyframePromptBuilder
+
+    first = tmp_path / "first.png"
+    last = tmp_path / "last.png"
+    for path in (first, last):
+        Image.new("RGB", (8, 8), "white").save(path)
+
+    class _FailingAgent:
+        async def run(self, _inputs):
+            raise RuntimeError("model unavailable")
+
+    builder = KeyframePromptBuilder()
+    builder._get_agent = lambda _language: _FailingAgent()
+    kwargs = dict(first_frame_path=str(first), last_frame_path=str(last), narration="", language="en")
+
+    # With the fallback allowed a failed model call still yields a prompt...
+    assert await builder.build(**kwargs, allow_fallback=True)
+    # ...and with allow_fallback=False the failure is raised instead of hidden.
+    with pytest.raises(RuntimeError, match="model unavailable"):
+        await builder.build(**kwargs, allow_fallback=False)

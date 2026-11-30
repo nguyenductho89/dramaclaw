@@ -135,6 +135,7 @@ class KeyframePromptBuilder:
         next_visual_description: str = "",
         audio_type: str = "narration",
         dialogue_line: str = "",
+        allow_fallback: bool = True,
     ) -> str:
         """生成首尾帧过渡提示词。
 
@@ -277,6 +278,9 @@ Output the transition prompt in {output_label} directly."""
 
         except Exception as e:
             log_agent_end("首尾帧过渡提示词生成师", success=False, result=str(e))
+            if not allow_fallback:
+                # The route asked for no stand-in prompt: report the failure instead.
+                raise
             # 失败时回退到默认提示词
             return self._fallback_build(language)
 

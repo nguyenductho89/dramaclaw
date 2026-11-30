@@ -832,6 +832,10 @@ def _patch_cognee_llm_gateway() -> None:
     global _cognee_llm_gateway_patch_installed
     if _cognee_llm_gateway_patch_installed:
         return
+    from novelvideo.llm_call_log import install_litellm_call_log
+
+    # Logging sits under the routing patch, so it sees the final request.
+    install_litellm_call_log()
     try:
         litellm = importlib.import_module("litellm")
     except ImportError:

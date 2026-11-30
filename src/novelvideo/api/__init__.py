@@ -46,6 +46,7 @@ except Exception:
     pass
 
 from novelvideo.api.routes import (  # noqa: E402
+    llm_logs,
     assets,
     auth,
     characters,
@@ -117,6 +118,7 @@ if not runtime_env.is_ce_effective():
 api_router.include_router(config.router, tags=["config"])
 api_router.include_router(openfilm.router)
 api_router.include_router(diagnostics.router, tags=["diagnostics"])
+api_router.include_router(llm_logs.router, tags=["llm-logs"])
 api_router.include_router(product_surfaces.router, tags=["product-surfaces"])
 api_router.include_router(chat.router, tags=["chat"])
 api_router.include_router(piko.router, tags=["piko"])

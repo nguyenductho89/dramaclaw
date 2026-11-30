@@ -3,7 +3,9 @@
 独立的配置系统，不依赖 SuperScript。
 """
 
+import asyncio
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -372,6 +374,47 @@ def _newapi_text_openai_provider(
     return _LifecycleManagedOpenAIProvider()
 
 
+async def _log_pydantic_ai_call(
+    model_name: str,
+    messages: Any,
+    settings: Any,
+    parameters: Any,
+    started: float,
+    *,
+    response: Any = None,
+    error: BaseException | None = None,
+) -> None:
+    """Record one text model request on the LLM Logs screen; never raises."""
+    # A cancelled task must unwind without awaiting more work.
+    if isinstance(error, (asyncio.CancelledError, GeneratorExit)):
+        return
+    try:
+        from novelvideo import llm_call_log
+
+        if not llm_call_log.enabled():
+            return
+        dumped = None
+        input_tokens = output_tokens = None
+        if response is not None:
+            dumped, input_tokens, output_tokens = (
+                llm_call_log.pydantic_ai_response_payload(response)
+            )
+        await llm_call_log.record_call_async(
+            source="pydantic_ai",
+            model=model_name,
+            request=llm_call_log.pydantic_ai_request_payload(
+                messages, settings, parameters
+            ),
+            response=dumped,
+            error=error,
+            duration_ms=int((time.monotonic() - started) * 1000),
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        )
+    except Exception:
+        pass
+
+
 def _newapi_text_openai_model(
     model_name: str,
     *,
@@ -429,6 +472,8 @@ def _newapi_text_openai_model(
             )
 
             token = begin_request_outcomes()
+            started = time.monotonic()
+            checked = model_settings
             try:
                 async with self:
                     checked = await self._checked_settings(
@@ -438,9 +483,17 @@ def _newapi_text_openai_model(
                         messages, checked, model_request_parameters
                     )
                 report_request_outcomes(passed=True)
+                await _log_pydantic_ai_call(
+                    self.model_name, messages, checked, model_request_parameters,
+                    started, response=result,
+                )
                 return result
-            except BaseException:
+            except BaseException as exc:
                 report_request_outcomes(passed=False)
+                await _log_pydantic_ai_call(
+                    self.model_name, messages, checked, model_request_parameters,
+                    started, error=exc,
+                )
                 raise
             finally:
                 reset_request_outcomes(token)
@@ -461,6 +514,8 @@ def _newapi_text_openai_model(
             )
 
             token = begin_request_outcomes()
+            started = time.monotonic()
+            checked = model_settings
             try:
                 async with self:
                     checked = await self._checked_settings(
@@ -471,8 +526,16 @@ def _newapi_text_openai_model(
                     ) as response:
                         yield response
                 report_request_outcomes(passed=True)
-            except BaseException:
+                await _log_pydantic_ai_call(
+                    self.model_name, messages, checked, model_request_parameters,
+                    started, response=response.get(),
+                )
+            except BaseException as exc:
                 report_request_outcomes(passed=False)
+                await _log_pydantic_ai_call(
+                    self.model_name, messages, checked, model_request_parameters,
+                    started, error=exc,
+                )
                 raise
             finally:
                 reset_request_outcomes(token)

@@ -6,6 +6,13 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def no_llm_call_log_by_default(monkeypatch):
+    # Model calls made by tests must not land in the real runtime/llm_logs.
+    # tests/test_llm_call_log.py turns it back on against a temporary directory.
+    monkeypatch.setenv("LLM_CALL_LOG_ENABLED", "false")
+
+
+@pytest.fixture(autouse=True)
 def restore_ports_registry_globals():
     from novelvideo.ports import registry
     from novelvideo.ports.product_surface_access import LocalProductSurfaceAccess

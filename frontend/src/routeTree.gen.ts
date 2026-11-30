@@ -19,6 +19,7 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as WatchWorkRouteImport } from './routes/watch.$work'
 import { Route as AppPaymentReturnRouteImport } from './routes/_app/payment-return'
+import { Route as AppLlmLogsRouteImport } from './routes/_app/llm-logs'
 import { Route as AppCreditsRouteImport } from './routes/_app/credits'
 import { Route as AppAccessUnavailableRouteImport } from './routes/_app/access-unavailable'
 import { Route as TermsSubscriptionAgreementIdVersionRouteImport } from './routes/terms.subscription.$agreementId.$version'
@@ -111,6 +112,11 @@ const WatchWorkRoute = WatchWorkRouteImport.update({
 const AppPaymentReturnRoute = AppPaymentReturnRouteImport.update({
   id: '/payment-return',
   path: '/payment-return',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppLlmLogsRoute = AppLlmLogsRouteImport.update({
+  id: '/llm-logs',
+  path: '/llm-logs',
   getParentRoute: () => AppRoute,
 } as any)
 const AppCreditsRoute = AppCreditsRouteImport.update({
@@ -278,6 +284,7 @@ export interface FileRoutesByFullPath {
   '/download': typeof DownloadLazyRoute
   '/access-unavailable': typeof AppAccessUnavailableRoute
   '/credits': typeof AppCreditsRoute
+  '/llm-logs': typeof AppLlmLogsRoute
   '/payment-return': typeof AppPaymentReturnRoute
   '/watch/$work': typeof WatchWorkRoute
   '/play/$publicId': typeof PlayPublicIdLazyRoute
@@ -307,6 +314,7 @@ export interface FileRoutesByTo {
   '/download': typeof DownloadLazyRoute
   '/access-unavailable': typeof AppAccessUnavailableRoute
   '/credits': typeof AppCreditsRoute
+  '/llm-logs': typeof AppLlmLogsRoute
   '/payment-return': typeof AppPaymentReturnRoute
   '/watch/$work': typeof WatchWorkRoute
   '/play/$publicId': typeof PlayPublicIdLazyRoute
@@ -339,6 +347,7 @@ export interface FileRoutesById {
   '/download': typeof DownloadLazyRoute
   '/_app/access-unavailable': typeof AppAccessUnavailableRoute
   '/_app/credits': typeof AppCreditsRoute
+  '/_app/llm-logs': typeof AppLlmLogsRoute
   '/_app/payment-return': typeof AppPaymentReturnRoute
   '/watch/$work': typeof WatchWorkRoute
   '/play/$publicId': typeof PlayPublicIdLazyRoute
@@ -372,6 +381,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/access-unavailable'
     | '/credits'
+    | '/llm-logs'
     | '/payment-return'
     | '/watch/$work'
     | '/play/$publicId'
@@ -401,6 +411,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/access-unavailable'
     | '/credits'
+    | '/llm-logs'
     | '/payment-return'
     | '/watch/$work'
     | '/play/$publicId'
@@ -432,6 +443,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/_app/access-unavailable'
     | '/_app/credits'
+    | '/_app/llm-logs'
     | '/_app/payment-return'
     | '/watch/$work'
     | '/play/$publicId'
@@ -537,6 +549,13 @@ declare module '@tanstack/react-router' {
       path: '/payment-return'
       fullPath: '/payment-return'
       preLoaderRoute: typeof AppPaymentReturnRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/llm-logs': {
+      id: '/_app/llm-logs'
+      path: '/llm-logs'
+      fullPath: '/llm-logs'
+      preLoaderRoute: typeof AppLlmLogsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/credits': {
@@ -717,6 +736,7 @@ const AppProjectsProjectEpisodesRouteWithChildren =
 interface AppRouteChildren {
   AppAccessUnavailableRoute: typeof AppAccessUnavailableRoute
   AppCreditsRoute: typeof AppCreditsRoute
+  AppLlmLogsRoute: typeof AppLlmLogsRoute
   AppPaymentReturnRoute: typeof AppPaymentReturnRoute
   AppIndexRoute: typeof AppIndexRoute
   AppProjectsProjectAssistantRoute: typeof AppProjectsProjectAssistantRoute
@@ -731,6 +751,7 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppAccessUnavailableRoute: AppAccessUnavailableRoute,
   AppCreditsRoute: AppCreditsRoute,
+  AppLlmLogsRoute: AppLlmLogsRoute,
   AppPaymentReturnRoute: AppPaymentReturnRoute,
   AppIndexRoute: AppIndexRoute,
   AppProjectsProjectAssistantRoute: AppProjectsProjectAssistantRoute,

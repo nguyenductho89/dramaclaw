@@ -15,6 +15,7 @@ import {
   Users,
   LogOut,
   KeyRound,
+  ScrollText,
   X,
 } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -465,6 +466,10 @@ export function Header({ ambientBackground = false }: { ambientBackground?: bool
                 setPhoneBindingOpen(true);
               } : undefined}
               onNotifications={openNotifications}
+              onLlmLogs={ceRuntime ? () => {
+                closeAccountPanelNow();
+                void navigate({ to: "/llm-logs" });
+              } : undefined}
               onClose={scheduleCloseAccountPanel}
               onEnter={openAccountPanel}
               onLogout={showLogout ? () => void handleLogout() : undefined}
@@ -593,6 +598,7 @@ function AccountPanel({
   onSettings,
   onBindPhone,
   onNotifications,
+  onLlmLogs,
   onClose,
   onEnter,
   onLogout,
@@ -609,6 +615,7 @@ function AccountPanel({
   onSettings: () => void;
   onBindPhone?: () => void;
   onNotifications: () => void;
+  onLlmLogs?: () => void;
   onClose: () => void;
   onEnter: () => void;
   onLogout?: () => void;
@@ -659,6 +666,13 @@ function AccountPanel({
             unread={hasUnreadNotification}
             onClick={onNotifications}
           />
+          {onLlmLogs ? (
+            <HeaderMenuRow
+              icon={<ScrollText className="size-3.5" />}
+              label={t("header.llmLogs")}
+              onClick={onLlmLogs}
+            />
+          ) : null}
           {onLogout ? (
             <HeaderMenuRow
               icon={<LogOut className="size-3.5" />}

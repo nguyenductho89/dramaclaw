@@ -525,7 +525,8 @@
       "play": "Piko một chút",
       "companion": "Bạn đồng hành",
       "world": "Thị trấn Piko"
-    }
+    },
+    "llmLogs": "Log LLM"
   },
   "organization": {
     "unavailable": "Phiên bản này không hỗ trợ kiểm tra quyền truy cập theo tổ chức.",
@@ -11388,5 +11389,61 @@
     "locateIssue": "Tìm vị trí có vấn đề",
     "issueTargetMissing": "Lựa chọn hoặc phân đoạn gốc đã bị xóa. Hãy kiểm tra lại.",
     "choiceAreaOutside": "Vùng lựa chọn vượt quá khung hình. Hãy đưa vào trong khung hoặc thu nhỏ."
+  },
+  "llmLogs": {
+    "title": "Log LLM",
+    "stats": "{{count}} lần gọi · {{size}} / {{max}}",
+    "disabled": "đang tắt ghi log (LLM_CALL_LOG_ENABLED=false)",
+    "refresh": "Làm mới",
+    "searchPlaceholder": "Tìm trong prompt, output, model, lỗi…",
+    "loadMore": "Tải thêm",
+    "empty": "Chưa có lần gọi LLM nào. Chạy một task văn bản rồi làm mới.",
+    "selectHint": "Chọn một lần gọi để xem đầy đủ input và output.",
+    "notFound": "Log này không còn tồn tại.",
+    "noTask": "(không có task)",
+    "copyFailed": "Không sao chép được vào clipboard",
+    "filters": {
+      "allTasks": "Tất cả task",
+      "allProjects": "Tất cả project",
+      "allStatuses": "Mọi trạng thái"
+    },
+    "status": {
+      "ok": "Thành công",
+      "error": "Lỗi"
+    },
+    "tabs": {
+      "input": "Input",
+      "output": "Output",
+      "meta": "Chi tiết"
+    },
+    "meta": {
+      "time": "Thời gian",
+      "model": "Model",
+      "source": "Nguồn",
+      "duration": "Thời lượng",
+      "inputTokens": "Token input",
+      "outputTokens": "Token output",
+      "taskType": "Loại task",
+      "taskId": "Task ID",
+      "project": "Project",
+      "size": "Dung lượng lưu",
+      "error": "Lỗi"
+    },
+    "json": {
+      "expandAll": "Mở tất cả",
+      "collapseAll": "Đóng tất cả",
+      "copy": "Sao chép JSON",
+      "showMore": "Hiện hết ({{count}} ký tự)",
+      "showLess": "Thu gọn",
+      "parsedString": "Chuỗi JSON",
+      "empty": "(trống)"
+    },
+    "clear": {
+      "button": "Xóa log",
+      "title": "Xóa toàn bộ log LLM?",
+      "description": "Xóa mọi lần gọi LLM đã ghi và giải phóng dung lượng ổ đĩa. Project, task và tài nguyên đã tạo không bị ảnh hưởng.",
+      "confirm": "Xóa",
+      "done": "Đã xóa {{count}} log"
+    }
   }
 }

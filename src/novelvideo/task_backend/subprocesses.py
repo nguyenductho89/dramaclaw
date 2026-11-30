@@ -237,6 +237,11 @@ def _restricted_launch_values(
     return policy.cwd, dict(policy.env)
 
 
+def current_task_process_scope() -> dict[str, Any] | None:
+    """Return the task identity (project_id, task_type, task_id, ...) of the running task."""
+    return _TASK_PROCESS_SCOPE.get()
+
+
 @contextlib.contextmanager
 def project_task_subprocess_context(
     *,

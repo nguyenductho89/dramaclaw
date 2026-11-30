@@ -546,7 +546,8 @@
       "play": "Piko 一下",
       "companion": "我的搭子",
       "world": "Piko 小镇"
-    }
+    },
+    "llmLogs": "LLM 日志"
   },
   "organization": {
     "unavailable": "当前版本不提供组织访问检查。",
@@ -11388,5 +11389,61 @@
     "locateIssue": "定位到问题",
     "issueTargetMissing": "原选项或片段已删除，请重新检查。",
     "choiceAreaOutside": "选项区域超出画面，请移回画面内或缩小区域。"
+  },
+  "llmLogs": {
+    "title": "LLM 日志",
+    "stats": "{{count}} 次调用 · {{size}} / {{max}}",
+    "disabled": "记录已关闭（LLM_CALL_LOG_ENABLED=false）",
+    "refresh": "刷新",
+    "searchPlaceholder": "搜索提示词、输出、模型、错误…",
+    "loadMore": "加载更多",
+    "empty": "还没有 LLM 调用记录。运行一个文本任务后刷新。",
+    "selectHint": "选择一条调用查看完整输入和输出。",
+    "notFound": "该日志已不存在。",
+    "noTask": "（无任务）",
+    "copyFailed": "复制到剪贴板失败",
+    "filters": {
+      "allTasks": "全部任务",
+      "allProjects": "全部项目",
+      "allStatuses": "全部状态"
+    },
+    "status": {
+      "ok": "成功",
+      "error": "失败"
+    },
+    "tabs": {
+      "input": "输入",
+      "output": "输出",
+      "meta": "详情"
+    },
+    "meta": {
+      "time": "时间",
+      "model": "模型",
+      "source": "来源",
+      "duration": "耗时",
+      "inputTokens": "输入 token",
+      "outputTokens": "输出 token",
+      "taskType": "任务类型",
+      "taskId": "任务 ID",
+      "project": "项目",
+      "size": "占用空间",
+      "error": "错误"
+    },
+    "json": {
+      "expandAll": "全部展开",
+      "collapseAll": "全部折叠",
+      "copy": "复制 JSON",
+      "showMore": "显示全部（{{count}} 字符）",
+      "showLess": "收起",
+      "parsedString": "JSON 字符串",
+      "empty": "（空）"
+    },
+    "clear": {
+      "button": "清空日志",
+      "title": "清空全部 LLM 日志？",
+      "description": "删除所有 LLM 调用记录并释放磁盘空间。项目、任务和已生成的素材不受影响。",
+      "confirm": "清空",
+      "done": "已清空 {{count}} 条日志"
+    }
   }
 }

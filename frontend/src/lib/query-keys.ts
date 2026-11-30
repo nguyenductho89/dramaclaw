@@ -10,6 +10,10 @@ export const queryKeys = {
   accountSecurity: () => ["account", "security"] as const,
   productSurfaces: () => ["product-surfaces", "me"] as const,
   creditSummary: () => ["credits", "summary"] as const,
+  llmLogsRoot: () => ["llm-logs"] as const,
+  llmLogs: (filters: Record<string, string>) => ["llm-logs", "list", filters] as const,
+  llmLog: (id: number) => ["llm-logs", "detail", id] as const,
+  llmLogStats: () => ["llm-logs", "stats"] as const,
   creditPromotions: () => ["credits", "promotions"] as const,
   creditFilterOptions: () => ["credits", "filter-options"] as const,
   creditTransactions: (filters: {

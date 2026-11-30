@@ -546,7 +546,8 @@
       "play": "Piko Play",
       "companion": "Companions",
       "world": "Piko Town"
-    }
+    },
+    "llmLogs": "Registos LLM"
   },
   "organization": {
     "unavailable": "As verificações de acesso à organização não estão disponíveis nesta edição.",
@@ -11390,5 +11391,61 @@
     "locateIssue": "Locate issue",
     "issueTargetMissing": "The original choice or segment was removed. Check again.",
     "choiceAreaOutside": "The choice area extends beyond the frame. Move it inside or reduce its size."
+  },
+  "llmLogs": {
+    "title": "Registos LLM",
+    "stats": "{{count}} chamadas · {{size}} / {{max}}",
+    "disabled": "registo desativado (LLM_CALL_LOG_ENABLED=false)",
+    "refresh": "Atualizar",
+    "searchPlaceholder": "Pesquisar prompt, resposta, modelo, erro…",
+    "loadMore": "Carregar mais",
+    "empty": "Ainda não há chamadas LLM registadas. Execute uma tarefa de texto e atualize.",
+    "selectHint": "Selecione uma chamada para ver a entrada e a saída completas.",
+    "notFound": "Este registo já não existe.",
+    "noTask": "(sem tarefa)",
+    "copyFailed": "Não foi possível copiar para a área de transferência",
+    "filters": {
+      "allTasks": "Todas as tarefas",
+      "allProjects": "Todos os projetos",
+      "allStatuses": "Todos os estados"
+    },
+    "status": {
+      "ok": "OK",
+      "error": "Erro"
+    },
+    "tabs": {
+      "input": "Entrada",
+      "output": "Saída",
+      "meta": "Detalhes"
+    },
+    "meta": {
+      "time": "Hora",
+      "model": "Modelo",
+      "source": "Origem",
+      "duration": "Duração",
+      "inputTokens": "Tokens de entrada",
+      "outputTokens": "Tokens de saída",
+      "taskType": "Tipo de tarefa",
+      "taskId": "ID da tarefa",
+      "project": "Projeto",
+      "size": "Tamanho guardado",
+      "error": "Erro"
+    },
+    "json": {
+      "expandAll": "Expandir tudo",
+      "collapseAll": "Recolher tudo",
+      "copy": "Copiar JSON",
+      "showMore": "Mostrar tudo ({{count}} caracteres)",
+      "showLess": "Mostrar menos",
+      "parsedString": "Texto JSON",
+      "empty": "(vazio)"
+    },
+    "clear": {
+      "button": "Limpar registos",
+      "title": "Limpar todos os registos LLM?",
+      "description": "Apaga todas as chamadas LLM registadas e liberta o espaço em disco. Projetos, tarefas e recursos gerados não são afetados.",
+      "confirm": "Limpar",
+      "done": "{{count}} registos apagados"
+    }
   }
 }

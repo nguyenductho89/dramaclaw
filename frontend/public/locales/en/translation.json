@@ -546,7 +546,8 @@
       "play": "Piko Play",
       "companion": "Companions",
       "world": "Piko Town"
-    }
+    },
+    "llmLogs": "LLM logs"
   },
   "organization": {
     "unavailable": "Organization access checks are unavailable in this edition.",
@@ -11388,5 +11389,61 @@
     "locateIssue": "Locate issue",
     "issueTargetMissing": "The original choice or segment was removed. Check again.",
     "choiceAreaOutside": "The choice area extends beyond the frame. Move it inside or reduce its size."
+  },
+  "llmLogs": {
+    "title": "LLM logs",
+    "stats": "{{count}} calls · {{size}} / {{max}}",
+    "disabled": "recording is off (LLM_CALL_LOG_ENABLED=false)",
+    "refresh": "Refresh",
+    "searchPlaceholder": "Search prompt, output, model, error…",
+    "loadMore": "Load more",
+    "empty": "No LLM calls logged yet. Run a text task, then refresh.",
+    "selectHint": "Select a call to see its full input and output.",
+    "notFound": "This log entry no longer exists.",
+    "noTask": "(no task)",
+    "copyFailed": "Could not copy to the clipboard",
+    "filters": {
+      "allTasks": "All tasks",
+      "allProjects": "All projects",
+      "allStatuses": "All statuses"
+    },
+    "status": {
+      "ok": "OK",
+      "error": "Error"
+    },
+    "tabs": {
+      "input": "Input",
+      "output": "Output",
+      "meta": "Details"
+    },
+    "meta": {
+      "time": "Time",
+      "model": "Model",
+      "source": "Source",
+      "duration": "Duration",
+      "inputTokens": "Input tokens",
+      "outputTokens": "Output tokens",
+      "taskType": "Task type",
+      "taskId": "Task ID",
+      "project": "Project",
+      "size": "Stored size",
+      "error": "Error"
+    },
+    "json": {
+      "expandAll": "Expand all",
+      "collapseAll": "Collapse all",
+      "copy": "Copy JSON",
+      "showMore": "Show all ({{count}} chars)",
+      "showLess": "Show less",
+      "parsedString": "JSON string",
+      "empty": "(empty)"
+    },
+    "clear": {
+      "button": "Clear logs",
+      "title": "Clear all LLM logs?",
+      "description": "Deletes every logged LLM call and frees its disk space. Projects, tasks and generated assets are not affected.",
+      "confirm": "Clear",
+      "done": "Cleared {{count}} log entries"
+    }
   }
 }

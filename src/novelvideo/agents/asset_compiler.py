@@ -17,6 +17,7 @@ from novelvideo.config import (
     get_newapi_text_pydantic_model,
 )
 from novelvideo.model_gateway_runtime import model_gateway_output_retries
+from novelvideo.utils.language_guard import attach_language_guard, label_language_rule
 from novelvideo.models import (
     NovelProp,
     NovelScene,
@@ -43,6 +44,16 @@ from novelvideo.workflows.literal_script_writing import (
     split_literal_source_text,
 )
 
+
+_DERIVED_SCENE_FIELDS = ("label", "description", "lighting", "atmosphere")
+_DERIVED_SCENE_EXAMPLES = (
+    "label: Snowy, Post-battle, Steam-filled, Blackout with flashlights; "
+    "lighting: cold white flashlight beam; atmosphere: dust hanging in the air."
+)
+_PROP_EXAMPLES = (
+    "visual_prompt: a black metal tactical flashlight, matte finish, knurled grip, "
+    "cold white beam; description: the flashlight Maya uses to search the platform."
+)
 
 class DerivedSceneRequirement(BaseModel):
     label: str = Field(description="派生场景后缀，如 '雪景'、'战后版'、'蒸汽弥漫'")
@@ -826,7 +837,14 @@ class AssetCompiler:
             output_retries=model_gateway_output_retries(2),
             name="基础场景资产校对员",
         )
-        result = await agent.run(f"""{asset_language_instruction(store_asset_language(self.store))}
+        language = store_asset_language(self.store)
+        attach_language_guard(
+            agent,
+            language,
+            lambda output: [item.description for item in output.scenes],
+            fields_hint="description",
+        )
+        result = await agent.run(f"""{asset_language_instruction(language)}
 
 ## 已有基础场景
 {chr(10).join(existing_lines) if existing_lines else "（无）"}
@@ -1155,6 +1173,12 @@ class AssetCompiler:
             },
             name="解说剧场景资产规划师",
         )
+        attach_language_guard(
+            agent,
+            store_asset_language(self.store),
+            lambda output: [item.description for item in output.scenes],
+            fields_hint="description",
+        )
         try:
             result = await agent.run(task)
             return list(result.output.scenes or [])
@@ -1215,7 +1239,8 @@ class AssetCompiler:
         block_text = "\n".join(content_lines)
         if not block_text:
             return []
-        task = f"""{asset_language_instruction(store_asset_language(self.store))}
+        language = store_asset_language(self.store)
+        task = f"""{asset_language_instruction(language)}
 
 分析场景 `{scene_name}` 在当前场景块里的视觉状态。
 
@@ -1231,11 +1256,21 @@ class AssetCompiler:
                 brainclaw_profile=BrainClawProfile.EPISODE_SCENE_PLANNING,
                 capability="text.generate.agent",
             ),
-            system_prompt=DERIVED_SCENE_PROMPT,
+            system_prompt=f"{DERIVED_SCENE_PROMPT}\n{label_language_rule(language, _DERIVED_SCENE_FIELDS, _DERIVED_SCENE_EXAMPLES)}",
             model_settings=get_newapi_structured_output_model_settings(),
             output_type=BlockDerivedSceneOutput,
             output_retries=model_gateway_output_retries(2),
             name="派生场景分析师",
+        )
+        attach_language_guard(
+            agent,
+            language,
+            lambda output: [
+                text
+                for item in output.derived_scenes
+                for text in (item.label, item.description, item.lighting, item.atmosphere)
+            ],
+            fields_hint="label, description, lighting and atmosphere",
         )
         result = await agent.run(task)
         return result.output.derived_scenes
@@ -1401,7 +1436,8 @@ class AssetCompiler:
         candidate_section = (
             "\n".join(candidate_lines) if candidate_lines else "（无预筛候选）"
         )
-        task = f"""{asset_language_instruction(store_asset_language(self.store))}
+        language = store_asset_language(self.store)
+        task = f"""{asset_language_instruction(language)}
 
 分析当前场景块中的关键道具。
 
@@ -1420,7 +1456,7 @@ class AssetCompiler:
                 brainclaw_profile=BrainClawProfile.EPISODE_PROP_PLANNING,
                 capability="text.generate.agent",
             ),
-            system_prompt=BLOCK_PROP_PROMPT,
+            system_prompt=f"{BLOCK_PROP_PROMPT}\n{label_language_rule(language, ('visual_prompt', 'description'), _PROP_EXAMPLES)}",
             model_settings=get_newapi_structured_output_model_settings(),
             output_type=BlockPropRequirements,
             output_retries=model_gateway_output_retries(2),
@@ -1429,6 +1465,17 @@ class AssetCompiler:
                 "allowed_existing_names": allowed_existing_names,
             },
             name="场景块道具分析师",
+        )
+        # prop_name is copied verbatim from the source and is not checked.
+        attach_language_guard(
+            agent,
+            language,
+            lambda output: [
+                text
+                for item in output.requirements
+                for text in (item.visual_prompt, item.description)
+            ],
+            fields_hint="visual_prompt and description",
         )
         try:
             result = await agent.run(task)
@@ -1774,16 +1821,24 @@ class AssetCompiler:
             "平视",
             "过肩",
         }
-        forbidden_contains = ("内景", "外景", "第一人称", "POV")
+        forbidden_exact_en = {
+            "day", "night", "morning", "evening", "dawn", "dusk", "noon",
+            "afternoon", "daytime", "nighttime", "interior", "exterior",
+            "int", "ext", "pov", "black screen", "empty shot", "close-up",
+            "close up", "closeup", "medium shot", "long shot", "wide shot",
+            "full shot", "high angle", "low angle", "eye level",
+            "over the shoulder",
+        }
+        forbidden_contains = ("内景", "外景", "第一人称", "POV", "first person", "first-person")
         normalized: list[DerivedSceneRequirement] = []
         seen: set[str] = set()
         for raw in derived_scenes or []:
             label = str(getattr(raw, "label", "") or "").strip()
             if not label:
                 continue
-            if label in forbidden_exact:
+            if label in forbidden_exact or label.lower() in forbidden_exact_en:
                 continue
-            if any(token in label for token in forbidden_contains):
+            if any(token in label.lower() for token in (t.lower() for t in forbidden_contains)):
                 continue
             if label in seen:
                 continue

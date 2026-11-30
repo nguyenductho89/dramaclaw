@@ -21,7 +21,12 @@ import aiosqlite
 from rich.console import Console
 
 from novelvideo.scene_headings import localize_scene_headings
-from novelvideo.utils.source_language import project_asset_language
+from novelvideo.utils.language_guard import retry_on_foreign_han
+from novelvideo.utils.source_language import (
+    AssetLanguage,
+    asset_language_instruction,
+    project_asset_language,
+)
 from novelvideo.freezone.workflow_drafts import WORKFLOW_DRAFT_SCHEMA_SQL
 from novelvideo.freezone.workflow_runs import WORKFLOW_RUN_SCHEMA_SQL
 from novelvideo.i18n_message import MessageLike, lmsg
@@ -451,6 +456,48 @@ def _auto_lease_public_async_methods(cls):
         if inspect.iscoroutinefunction(attr):
             setattr(cls, name, _leased(attr))
     return cls
+
+
+def default_episode_title(number: int, language: AssetLanguage) -> str:
+    return f"Episode {number}" if language == "en" else f"第{number}集"
+
+
+def _episode_metadata_prompt(content: str, language: AssetLanguage) -> str:
+    if language == "en":
+        return f"""{asset_language_instruction(language)}
+
+Analyse the chapter below and extract its key information.
+
+Chapter text:
+{content}
+
+Return JSON with exactly these keys:
+{{
+    "title": "A compelling title (at most 8 words)",
+    "summary": "A summary of the chapter (40-80 words)",
+    "conflict": "The main conflict",
+    "cliffhanger": "The ending hook, if any",
+    "key_events": ["key event 1", "key event 2"],
+    "characters": ["character 1", "character 2"]
+}}
+
+Write title, summary, conflict, cliffhanger and key_events in English. Keep character names exactly as they appear in the text. Return JSON only."""
+    return f"""请分析以下章节内容，提取关键信息。
+
+章节内容：
+{content}
+
+请用 JSON 格式返回以下信息：
+{{
+    "title": "一个吸引人的标题（10字以内）",
+    "summary": "内容摘要（50-100字）",
+    "conflict": "主要冲突或矛盾",
+    "cliffhanger": "结尾悬念（如果有）",
+    "key_events": ["关键事件1", "关键事件2"],
+    "characters": ["出场角色1", "出场角色2"]
+}}
+
+只返回 JSON，不要有其他内容。"""
 
 
 @_auto_lease_public_async_methods
@@ -1926,7 +1973,7 @@ class SQLiteStore:
                 if len(chapter.content) > 200:
                     summary += "..."
                 metadata = {
-                    "title": f"第{chapter.number}集",
+                    "title": default_episode_title(chapter.number, self._asset_language()),
                     "summary": summary,
                     "conflict": "",
                     "cliffhanger": "",
@@ -1936,7 +1983,9 @@ class SQLiteStore:
 
             episode = NovelEpisode(
                 number=chapter.number,
-                title=metadata.get("title", f"第{chapter.number}集"),
+                title=metadata.get(
+                    "title", default_episode_title(chapter.number, self._asset_language())
+                ),
                 chapter_start=chapter.number,
                 chapter_end=chapter.number,
                 content_summary=metadata.get("summary", ""),
@@ -1993,8 +2042,12 @@ class SQLiteStore:
 
         return episodes
 
+    def _asset_language(self) -> AssetLanguage:
+        return project_asset_language(self.state_dir)
+
     async def _generate_episode_metadata(self, episode_num: int, content: str) -> dict:
         """使用 LLM 生成剧集元数据。"""
+        language = self._asset_language()
         try:
             import litellm
 
@@ -2007,55 +2060,57 @@ class SQLiteStore:
 
             truncated = content[:8000] if len(content) > 8000 else content
 
-            prompt = f"""请分析以下章节内容，提取关键信息。
+            prompt = _episode_metadata_prompt(truncated, language)
 
-章节内容：
-{truncated}
+            async def ask(extra: str) -> dict:
+                messages = [
+                    {"role": "user", "content": f"{prompt}\n\n{extra}" if extra else prompt}
+                ]
+                if claude_wrapper_enabled():
+                    # The wrapper has no response_format; the prompt asks for JSON only.
+                    api_key, base_url = get_claude_wrapper_credentials()
+                    response = await litellm.acompletion(
+                        model=f"openai/{get_claude_wrapper_model_name('LLM_MODEL')}",
+                        api_base=base_url,
+                        api_key=api_key,
+                        messages=messages,
+                        temperature=0.3,
+                    )
+                else:
+                    response = await litellm.acompletion(
+                        model=os.environ.get("LLM_MODEL", "").strip()
+                        or DEFAULT_COGNEE_LLM_MODEL,
+                        messages=messages,
+                        temperature=0.3,
+                        response_format={"type": "json_object"},
+                        **get_newapi_structured_output_litellm_kwargs(),
+                    )
 
-请用 JSON 格式返回以下信息：
-{{
-    "title": "一个吸引人的标题（10字以内）",
-    "summary": "内容摘要（50-100字）",
-    "conflict": "主要冲突或矛盾",
-    "cliffhanger": "结尾悬念（如果有）",
-    "key_events": ["关键事件1", "关键事件2"],
-    "characters": ["出场角色1", "出场角色2"]
-}}
+                import json
+                import re
 
-只返回 JSON，不要有其他内容。"""
+                text = response.choices[0].message.content.strip()
+                fenced = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, re.DOTALL)
+                return json.loads(fenced.group(1) if fenced else text)
 
-            if claude_wrapper_enabled():
-                # The wrapper has no response_format; the prompt asks for JSON only.
-                api_key, base_url = get_claude_wrapper_credentials()
-                response = await litellm.acompletion(
-                    model=f"openai/{get_claude_wrapper_model_name('LLM_MODEL')}",
-                    api_base=base_url,
-                    api_key=api_key,
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=0.3,
-                )
-            else:
-                response = await litellm.acompletion(
-                    model=os.environ.get("LLM_MODEL", "").strip()
-                    or DEFAULT_COGNEE_LLM_MODEL,
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=0.3,
-                    response_format={"type": "json_object"},
-                    **get_newapi_structured_output_litellm_kwargs(),
-                )
-
-            import json
-            import re
-
-            text = response.choices[0].message.content.strip()
-            fenced = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, re.DOTALL)
-            result = json.loads(fenced.group(1) if fenced else text)
-            return result
+            return await retry_on_foreign_han(
+                ask,
+                lambda meta: [
+                    meta.get("title"),
+                    meta.get("summary"),
+                    meta.get("conflict"),
+                    meta.get("cliffhanger"),
+                    *(meta.get("key_events") or []),
+                ],
+                language,
+                supplied_text=truncated,
+                fields_hint="title, summary, conflict, cliffhanger and key_events",
+            )
 
         except Exception as e:
             console.print(f"[yellow]元数据生成失败: {e}，使用默认值[/yellow]")
             return {
-                "title": f"第{episode_num}集",
+                "title": default_episode_title(episode_num, language),
                 "summary": content[:200] + "..." if len(content) > 200 else content,
                 "conflict": "",
                 "cliffhanger": "",

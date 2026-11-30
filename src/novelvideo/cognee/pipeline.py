@@ -23,6 +23,7 @@ from novelvideo.i18n_message import MessageLike, lmsg
 from novelvideo.shared.env_guard import preserve_st_env
 from novelvideo.config import get_newapi_structured_output_litellm_kwargs
 from novelvideo.time_of_day import time_of_day_label
+from novelvideo.utils.language_guard import attach_language_guard, foreign_han_runs  # noqa: F401
 from novelvideo.utils.bounded_concurrency import (
     default_llm_concurrency,
     map_bounded,
@@ -721,17 +722,6 @@ SCENE_FALLBACK_FINGERPRINTS = (
 )
 
 
-_HAN_RUN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
-
-
-def foreign_han_runs(text: str, supplied_text: str) -> list[str]:
-    """Chinese in an English answer that is neither a contract marker nor copied input.
-
-    ``supplied_text`` is what the model was given: names must come back verbatim.
-    """
-    body = SCENE_HEADING_MARKER_RE.sub(" ", str(text or ""))
-    return [run for run in _HAN_RUN_RE.findall(body) if run not in supplied_text]
-
 
 def parse_scene_environment_sections(prompt: str) -> list[tuple[str, str]]:
     """Split a 360 contract into (heading, body) pairs, wherever they sit.
@@ -913,25 +903,12 @@ def _create_scene_build_agent(
     )
 
 
-def _require_english_scene_enrichment(ctx: Any, output: SceneEnrichmentList):
-    from pydantic_ai import ModelRetry
-
-    supplied = str(ctx.prompt or "")
-    leaked = sorted(
-        {
-            run
-            for scene in output.scenes
-            for text in (scene.environment_prompt, scene.description)
-            for run in foreign_han_runs(text, supplied)
-        }
-    )
-    if leaked:
-        raise ModelRetry(
-            "environment_prompt and description must be written in English. Keep only "
-            "the seven section markers in Chinese and rewrite this text in English: "
-            + ", ".join(leaked[:20])
-        )
-    return output
+def _scene_enrichment_texts(output: SceneEnrichmentList) -> list[str]:
+    return [
+        text
+        for scene in output.scenes
+        for text in (scene.environment_prompt, scene.description)
+    ]
 
 
 def _create_scene_enrichment_agent(language: AssetLanguage):
@@ -949,8 +926,15 @@ def _create_scene_enrichment_agent(language: AssetLanguage):
         "Scene Build Enricher",
         output_retries=model_gateway_output_retries(2),
     )
-    agent.output_validator(_require_english_scene_enrichment)
-    return agent
+    return attach_language_guard(
+        agent,
+        "en",
+        _scene_enrichment_texts,
+        fields_hint=(
+            "environment_prompt and description (keep only the seven section "
+            "markers in Chinese; the body text)"
+        ),
+    )
 
 
 async def enrich_scene_environment_from_context(
@@ -1094,7 +1078,10 @@ _ENRICHMENT_BATCH_SIZE = 5
 # Bump whenever the enrichment prompt, the contract validator, or the way a
 # model answer is turned into a NovelScene changes.  It is part of every cache
 # key, so a bump retires every stored result rather than mixing contracts.
-SCENE_ENRICHMENT_CACHE_VERSION = 3
+#
+# 4: structured scene builds used the Chinese agent for English projects; their
+#    stored results were written without the English prompt and its check.
+SCENE_ENRICHMENT_CACHE_VERSION = 4
 
 SCENE_ENRICHMENT_CACHE_TYPE = "scene_environment"
 
@@ -1584,11 +1571,7 @@ async def extract_scenes_from_graph(
         return []
 
     report(0.5, "生成场景环境描述...")
-    enrichment_agent = _create_scene_build_agent(
-        SCENE_ENRICHMENT_SYSTEM_PROMPT,
-        SceneEnrichmentList,
-        "Scene Build Enricher",
-    )
+    enrichment_agent = _create_scene_enrichment_agent(output_language)
     scenes: list[NovelScene] = []
     total = len(candidates)
     for index, candidate in enumerate(candidates, start=1):
@@ -1899,11 +1882,7 @@ async def extract_scenes_from_script(
     )
     enrichment_agent = None
     if enrichment_is_default:
-        enrichment_agent = _create_scene_build_agent(
-            SCENE_ENRICHMENT_SYSTEM_PROMPT,
-            SceneEnrichmentList,
-            "Scene Build Enricher",
-        )
+        enrichment_agent = _create_scene_enrichment_agent(output_language)
 
     # Each candidate's enrichment is an independent round trip. A feature-length
     # screenplay carries well over a hundred scenes, so running them one at a

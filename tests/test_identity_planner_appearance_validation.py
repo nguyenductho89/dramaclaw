@@ -215,7 +215,9 @@ async def test_generate_appearance_retries_non_string_tool_output(monkeypatch):
     monkeypatch.setattr(IdentityPlanner, "_identity_model", staticmethod(lambda _env: model))
     planner = IdentityPlanner(EmptyIdentityStore())
 
-    result = await planner._generate_appearance("林知微", "战斗装", "", "动作场景")
+    result = await planner._generate_appearance(
+        "林知微", "战斗装", "", "动作场景", output_language="zh"
+    )
 
     assert result.appearance_details == VALID_APPEARANCE
     assert len(captured_messages) == 2
@@ -534,6 +536,7 @@ async def _appearance_updates(character_age, visual_state, planned_age):
         IdentityPlanner._infer_age_group_from_visual_state(visual_state),
         "",
         "本集默认造型",
+        output_language="zh",  # the fixtures below are Chinese text
     )
 
 

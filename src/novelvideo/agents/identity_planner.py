@@ -20,7 +20,9 @@ from novelvideo.config import (
     get_newapi_structured_output_model_settings,
     get_newapi_text_pydantic_model,
 )
+from novelvideo.model_gateway_runtime import model_gateway_output_retries
 from novelvideo.models import CharacterIdentity
+from novelvideo.utils.language_guard import attach_language_guard, label_language_rule
 from novelvideo.shared.env_guard import preserve_st_env
 from novelvideo.cognee.ladybug_access import ladybug_graph_access
 from novelvideo.knowledge_pipeline import is_structured_pipeline
@@ -64,6 +66,24 @@ def _normalize_age_group_value(v: str) -> str:
         "old": "elder",
     }
     return mapping.get(v, "")
+
+
+_APPEARANCE_LABEL_EXAMPLES = (
+    "body_type: a small, round child's build; a hunched, gaunt elder's build; "
+    "face_description: a child of six or seven with a round face and wide eyes; "
+    "an old man in his seventies with deep wrinkles and sunken cheeks; "
+    "appearance_details: a moon-white linen robe, a wooden prayer-bead bracelet, "
+    "hair tied in a topknot."
+)
+
+
+def _appearance_label_rule(language: str) -> str:
+    """The Chinese examples in the appearance schema are examples only; pin the language."""
+    return label_language_rule(
+        "en" if language == "en" else "zh",
+        ("appearance_details", "face_description", "body_type"),
+        _APPEARANCE_LABEL_EXAMPLES,
+    )
 
 
 def _visual_state_language_rule(language: str) -> str:
@@ -1093,6 +1113,13 @@ class IdentityPlanner:
                 system_prompt=f"{DEFAULT_IDENTITY_PROMPT}\n{language_instruction}",
                 model_settings=self._identity_model_settings(),
                 output_type=EpisodeDefaultIdentities,
+                retries={"output": model_gateway_output_retries(2)},
+            )
+            attach_language_guard(
+                agent,
+                content_language,
+                lambda output: [item.visual_state for item in output.defaults],
+                fields_hint="visual_state",
             )
             result = await agent.run(task)
             result.output.defaults = self._validate_default_requirements(
@@ -1180,6 +1207,13 @@ class IdentityPlanner:
                 system_prompt=f"{OTHER_IDENTITY_PROMPT}\n{language_instruction}",
                 model_settings=self._identity_model_settings(),
                 output_type=EpisodeIdentityRequirements,
+                retries={"output": model_gateway_output_retries(2)},
+            )
+            attach_language_guard(
+                agent,
+                content_language,
+                lambda output: [item.visual_state for item in output.requirements],
+                fields_hint="visual_state",
             )
             result = await agent.run(task)
             result.output.requirements = self._normalize_other_requirements(
@@ -1647,6 +1681,7 @@ class IdentityPlanner:
                 system_prompt=(
                     f"{APPEARANCE_GENERATION_PROMPT}\n{language_instruction}"
                     f"{_appearance_length_rule(language)}"
+                    f"\n{_appearance_label_rule(language)}"
                 ),
                 model_settings=self._identity_model_settings(),
                 output_type=AppearanceDescription,
@@ -1655,6 +1690,16 @@ class IdentityPlanner:
                     "planned_age_group": planned_age_group,
                     "language": language,
                 },
+            )
+            attach_language_guard(
+                appearance_agent,
+                language,
+                lambda output: [
+                    output.appearance_details,
+                    output.face_description,
+                    output.body_type,
+                ],
+                fields_hint="appearance_details, face_description and body_type",
             )
             ai_result = await appearance_agent.run(task)
             return ai_result.output

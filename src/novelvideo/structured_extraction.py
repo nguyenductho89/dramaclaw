@@ -36,6 +36,7 @@ from novelvideo.utils.bounded_concurrency import (
     default_llm_concurrency,
     map_bounded,
 )
+from novelvideo.utils.language_guard import attach_language_guard, label_language_rule
 from novelvideo.utils.source_language import (
     DEFAULT_ASSET_LANGUAGE,
     AssetLanguage,
@@ -172,7 +173,9 @@ class StructuredOutputFailure(RuntimeError):
     """A structured run failed; ``str()`` carries the diagnosis."""
 
 
-def _create_character_extraction_agent(agent: Any = None):
+def _create_character_extraction_agent(
+    agent: Any = None, language: AssetLanguage = DEFAULT_ASSET_LANGUAGE
+):
     if agent is not None:
         return agent
 
@@ -184,17 +187,24 @@ def _create_character_extraction_agent(agent: Any = None):
     )
     from novelvideo.model_gateway_runtime import model_gateway_output_retries
 
-    return Agent(
-        get_newapi_text_pydantic_model(
-            "CHARACTER_BUILD_MODEL",
-            "gemini-3-flash-preview",
-            capability="text.generate.agent",
+    return attach_language_guard(
+        Agent(
+            get_newapi_text_pydantic_model(
+                "CHARACTER_BUILD_MODEL",
+                "gemini-3-flash-preview",
+                capability="text.generate.agent",
+            ),
+            system_prompt=CHARACTER_EXTRACTION_SYSTEM_PROMPT,
+            model_settings=get_newapi_structured_output_model_settings(),
+            output_type=ChunkCharacterOutput,
+            retries={"output": model_gateway_output_retries(2)},
+            name="Structured Character Extractor",
         ),
-        system_prompt=CHARACTER_EXTRACTION_SYSTEM_PROMPT,
-        model_settings=get_newapi_structured_output_model_settings(),
-        output_type=ChunkCharacterOutput,
-        retries={"output": model_gateway_output_retries(2)},
-        name="Structured Character Extractor",
+        language,
+        # Names, aliases and quotes stay in the source's own words; only the
+        # description is written for the project.
+        lambda output: [item.description for item in output.characters],
+        fields_hint="description",
     )
 
 
@@ -391,7 +401,7 @@ async def extract_characters_from_chunks(
             )
         return merged, []
 
-    runner = _create_character_extraction_agent(agent)
+    runner = _create_character_extraction_agent(agent, language)
 
     async def analyse(chunk: SourceChunk) -> tuple[SourceChunk, ChunkCharacterOutput]:
         output = await _run_structured(
@@ -1096,7 +1106,29 @@ role、body_type、face_prompt 必须使用用户消息指定的输出语言。
 不要新增角色，不要删除角色，不要合并角色。输入给几个就返回几个。"""
 
 
-def _create_character_appearance_agent(agent: Any = None):
+_APPEARANCE_LABEL_EXAMPLES = (
+    "role: protagonist, best friend, ex-boyfriend, queen; "
+    "body_type: slim and tall, sturdy and broad-shouldered; "
+    "face_prompt: female, in her twenties, long black hair in a ponytail, "
+    "black almond eyes, wheat-toned skin, oval face."
+)
+
+
+def appearance_label_rule(language: AssetLanguage) -> str:
+    """The language rule for the short fields the shared instruction leaves out.
+
+    ``asset_language_instruction`` speaks of prose, and a model reads a role or a
+    face prompt as a label. The output schema's field descriptions are Chinese,
+    so without this rule an English project got Chinese labels.
+    """
+    return label_language_rule(
+        language, ("role", "body_type", "face_prompt"), _APPEARANCE_LABEL_EXAMPLES
+    )
+
+
+def _create_character_appearance_agent(
+    agent: Any = None, language: AssetLanguage = DEFAULT_ASSET_LANGUAGE
+):
     if agent is not None:
         return agent
 
@@ -1107,16 +1139,28 @@ def _create_character_appearance_agent(agent: Any = None):
         get_newapi_text_pydantic_model,
     )
 
-    return Agent(
-        get_newapi_text_pydantic_model(
-            "CHARACTER_BUILD_MODEL",
-            "gemini-3-flash-preview",
-            capability="text.generate.agent",
+    from novelvideo.model_gateway_runtime import model_gateway_output_retries
+
+    return attach_language_guard(
+        Agent(
+            get_newapi_text_pydantic_model(
+                "CHARACTER_BUILD_MODEL",
+                "gemini-3-flash-preview",
+                capability="text.generate.agent",
+            ),
+            system_prompt=CHARACTER_APPEARANCE_SYSTEM_PROMPT,
+            model_settings=get_newapi_structured_output_model_settings(),
+            output_type=CharacterAppearanceList,
+            retries={"output": model_gateway_output_retries(2)},
+            name="Structured Character Appearance",
         ),
-        system_prompt=CHARACTER_APPEARANCE_SYSTEM_PROMPT,
-        model_settings=get_newapi_structured_output_model_settings(),
-        output_type=CharacterAppearanceList,
-        name="Structured Character Appearance",
+        language,
+        lambda output: [
+            text
+            for entry in output.characters
+            for text in (entry.role, entry.body_type, entry.face_prompt)
+        ],
+        fields_hint="role, body_type and face_prompt",
     )
 
 
@@ -1126,7 +1170,9 @@ def _create_character_appearance_agent(agent: Any = None):
 #
 # 2: ``is_main`` left the payload for the cast-level key below.
 # 4: pass verified extraction evidence_text into appearance prompts.
-CHARACTER_APPEARANCE_CACHE_VERSION = 4
+# 5: role / body_type / face_prompt follow the project language; older English
+#    projects stored Chinese labels that must not be replayed.
+CHARACTER_APPEARANCE_CACHE_VERSION = 5
 
 CHARACTER_APPEARANCE_CACHE_TYPE = "character_appearance"
 
@@ -1461,7 +1507,7 @@ async def enrich_character_appearances(
         await _settle_narrator_nomination(results, order, cache, narrator_key, keys)
         return results
 
-    llm = _create_character_appearance_agent(agent)
+    llm = _create_character_appearance_agent(agent, language)
     # A screenplay's pre-scene block is its character bible — it names hair,
     # build and bearing outright. Extraction already chunks it, but only as one
     # span among many; handing it to this stage whole is what legacy did, and
@@ -1482,6 +1528,8 @@ async def enrich_character_appearances(
     async def run_batch(batch: list["MergedCharacter"]) -> dict[str, CharacterAppearance]:
         prompt = (
             asset_language_instruction(language)
+            + "\n"
+            + appearance_label_rule(language)
             + "\n\n请为下面每一个角色补全形象设定，"
             "name 必须与给出的角色名完全一致，不要合并或遗漏：\n\n"
             + "\n\n".join(describe(item) for item in batch)

@@ -1,0 +1,324 @@
+"""Model output follows the project's asset language, and new LLM calls cannot skip the question.
+
+``asset_language_instruction`` only asks for prose in the project language; short
+labels written against Chinese schema descriptions came back in Chinese for an
+English project. These tests pin the shared guard and make every LLM call site
+either use it or say why it does not need to.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+from novelvideo.utils.language_guard import (
+    attach_language_guard,
+    foreign_han_runs,
+    label_language_rule,
+    leaked_han_runs,
+    retry_on_foreign_han,
+)
+
+SRC = Path(__file__).resolve().parents[1] / "src" / "novelvideo"
+
+
+# ── the shared helpers ──────────────────────────────────────────────────────
+
+
+def test_label_rule_names_the_fields_and_forbids_chinese_for_english():
+    rule = label_language_rule("en", ("role", "face_prompt"), "role: queen")
+
+    assert "role, face_prompt" in rule
+    assert "never output Chinese characters" in rule
+    assert "role: queen" in rule
+
+
+def test_label_rule_asks_chinese_projects_for_chinese():
+    rule = label_language_rule("zh", ("role", "face_prompt"), "role: queen")
+
+    assert "同样必须使用中文" in rule
+    assert "queen" not in rule
+
+
+def test_foreign_han_runs_ignores_markers_and_supplied_names():
+    assert foreign_han_runs("正面：steel counter", "") == []
+    assert foreign_han_runs("Maya 林默 waits", "Characters: 林默") == []
+    assert foreign_han_runs("A 不锈钢 counter", "") == ["不锈钢"]
+    assert leaked_han_runs(["fine", "一个词", None, "又一个"]) == ["一个词", "又一个"]
+
+
+async def test_the_guard_asks_an_english_agent_to_rewrite_chinese_output():
+    from pydantic import BaseModel
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    class Out(BaseModel):
+        label: str
+
+    answers = iter(["主角", "protagonist"])
+    seen: list[int] = []
+
+    def respond(messages, info):
+        seen.append(len(messages))
+        return ModelResponse(
+            parts=[ToolCallPart(info.output_tools[0].name, {"label": next(answers)})]
+        )
+
+    agent = attach_language_guard(
+        Agent(FunctionModel(respond), output_type=Out, retries={"output": 2}),
+        "en",
+        lambda output: [output.label],
+        fields_hint="label",
+    )
+    result = await agent.run("name the role")
+
+    assert result.output.label == "protagonist"
+    assert len(seen) == 2
+
+
+async def test_the_guard_keeps_the_answer_once_retries_are_spent():
+    from pydantic import BaseModel
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    class Out(BaseModel):
+        label: str
+
+    def respond(messages, info):
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"label": "主角"})])
+
+    agent = attach_language_guard(
+        Agent(FunctionModel(respond), output_type=Out, retries={"output": 1}),
+        "en",
+        lambda output: [output.label],
+    )
+
+    # A guard that fails the run would make a language slip a hard error.
+    assert (await agent.run("x")).output.label == "主角"
+
+
+async def test_the_guard_leaves_chinese_projects_alone():
+    class Agent_:
+        def output_validator(self, func):  # pragma: no cover - must not be called
+            raise AssertionError("zh projects need no validator")
+
+    agent = Agent_()
+    assert attach_language_guard(agent, "zh", lambda output: []) is agent
+
+
+async def test_retry_on_foreign_han_re_asks_with_the_leaked_text():
+    prompts: list[str] = []
+    answers = iter([{"title": "第一集"}, {"title": "Episode one"}])
+
+    async def call(extra: str):
+        prompts.append(extra)
+        return next(answers)
+
+    result = await retry_on_foreign_han(
+        call, lambda data: [data["title"]], "en", fields_hint="title"
+    )
+
+    assert result == {"title": "Episode one"}
+    assert prompts[0] == "" and "第一集" in prompts[1]
+
+
+async def test_retry_on_foreign_han_does_not_re_ask_chinese_projects():
+    calls = 0
+
+    async def call(extra: str):
+        nonlocal calls
+        calls += 1
+        return {"title": "第一集"}
+
+    await retry_on_foreign_han(call, lambda data: [data["title"]], "zh")
+
+    assert calls == 1
+
+
+# ── every LLM call site decides how it handles the language ─────────────────
+
+_GUARD_MARKERS = ("attach_language_guard", "retry_on_foreign_han")
+
+# Sites that need no guard, or are waiting for their own change. Each entry says
+# why; a stale entry fails the test so the list cannot rot.
+UNGUARDED = {
+    # Names, ids or code only — nothing user-visible is written in a language.
+    "agents/identity_planner.py::_filter_cast": "cast names only",
+    "structured_extraction.py::_create_adjudication_agent": "character names only",
+    "structured_extraction.py::_create_scene_adjudication_agent": "scene names only",
+    "cognee/screenplay_normalizer.py::_create_batch_normalizer_agent": "location names and Chinese protocol tokens",
+    "cognee/screenplay_normalizer.py::_create_screenplay_normalizer_agent": "location names and Chinese protocol tokens",
+    "generators/scene_voxel/codegen_agent.py::generate_build_script": "writes code",
+    "director_world/scene_analysis_gateway.py::analyze_scene_references": "internal analysis JSON, English prompts",
+    "freezone/vision_gateway.py::call_freezone_vision_model": "transport; callers build the prompt",
+    "piko/translation.py::translate_message": "translates both ways by design",
+    "agents/content_rewriter.py::rewrite_episode_content": "rewrites source text and follows its language",
+    "freezone/text_node.py::create_freezone_translation_agent": "translates both ways by design",
+    # One prose prompt whose language arrives with the task.
+    "agents/keyframe_prompt_builder.py::create_keyframe_prompt_builder_agent": "single prose prompt, language in the task",
+    "agents/qwen_image_prompt_builder.py::create_qwen_render_prompt_agent": "single prose prompt, language in the task",
+    "agents/video_prompt_builder.py::create_video_prompt_builder_agent": "single prose prompt, language in the task",
+    "seedance2_i2v/prompt.py::create_seedance2_prompt_composer_agent": "single prose prompt, language in the task",
+    "workflows/literal_script_writing.py::agent": "only visual_description is prose; fallbacks follow the language",
+    "cognee/pipeline.py::_create_scene_build_agent": "factory; _create_scene_enrichment_agent attaches the guard",
+    # QA reports and reviewers, not asset text.
+    "verification/consistency_verifier.py::_get_agent": "QA report",
+    "verification/continuity_verifier.py::_get_agent": "QA report",
+    "verification/episode_reviewer.py::_get_agent": "QA report",
+    "verification/frame_verifier.py::_get_agent": "QA report",
+    "verification/image_verifier.py::_get_agent": "QA report",
+    "verification/sketch_comparer.py::_get_agent": "QA report",
+    "verification/sketch_scorer.py::_get_agent": "QA report",
+    # Legacy cognee-graph and reviewer agents with no live caller for English projects.
+    "agents/character_fixer.py::create_character_fixer_agent": "unused",
+    "agents/character_reviewer.py::create_character_reviewer_agent": "unused",
+    "agents/episode_fixer.py::create_episode_fixer_agent": "unused",
+    "agents/episode_fixer.py::create_patch_fixer_agent": "unused",
+    "agents/episode_reviewer.py::create_episode_reviewer_agent": "unused",
+    "agents/global_video_optimizer.py::create_global_video_reviewer_agent": "unused",
+    "agents/global_video_optimizer.py::create_global_video_optimizer_agent": "unused",
+    "agents/global_video_optimizer.py::_create_identity_detector_agent": "identity ids only",
+    "agents/episode_planner.py::create_episode_planner_agent": "legacy planning_mode=ai",
+    "cognee/event_extractor.py::extract_events": "legacy ai_events",
+    "cognee/store.py::_assign_events_to_episodes": "event ids only",
+    # Waiting for the Freezone / DirectorWorld / H3 changes.
+    "director_world/staging_prop_ai.py::create_staging_prop_agent": "pending",
+    "freezone/recipe_runtime.py::_run_recipe_compiler": "pending",
+    "freezone/recipe_runtime.py::generate_recipe_text": "pending",
+    "freezone/text_node.py::create_freezone_text_writer_agent": "pending",
+    "freezone/text_node.py::create_freezone_story_script_agent": "pending",
+    "freezone/text_node.py::create_freezone_video_story_script_agent": "pending",
+    "generators/style_analyzer.py::__init__": "pending",
+    "seedance2_i2v/h3_prompt.py::create_h3_prompt_composer_agent": "pending",
+}
+
+
+def _llm_call_sites() -> dict[str, bool]:
+    """``file::outermost function`` of every Agent(...) / acompletion(...) call -> guarded?"""
+    sites: dict[str, bool] = {}
+    for path in sorted(SRC.rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        if "Agent(" not in text and "acompletion(" not in text:
+            continue
+        tree = ast.parse(text)
+        parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+            if name not in {"Agent", "acompletion"}:
+                continue
+            outer = None
+            cursor = node
+            while cursor in parents:
+                cursor = parents[cursor]
+                if isinstance(cursor, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    outer = cursor
+            if outer is None:
+                continue
+            guarded = any(
+                marker in (ast.get_source_segment(text, outer) or "")
+                for marker in _GUARD_MARKERS
+            )
+            key = f"{path.relative_to(SRC).as_posix()}::{outer.name}"
+            sites[key] = sites.get(key, False) or guarded
+    return sites
+
+
+def test_every_llm_call_site_is_guarded_or_explained():
+    sites = _llm_call_sites()
+
+    unexplained = sorted(key for key, guarded in sites.items() if not guarded and key not in UNGUARDED)
+    assert not unexplained, (
+        "These LLM calls neither use attach_language_guard / retry_on_foreign_han nor "
+        "appear in UNGUARDED with a reason. Decide how they follow the project's "
+        f"asset language: {unexplained}"
+    )
+
+
+def test_unguarded_list_has_no_stale_entries():
+    sites = _llm_call_sites()
+
+    gone = sorted(key for key in UNGUARDED if key not in sites)
+    now_guarded = sorted(key for key in UNGUARDED if sites.get(key))
+    assert not gone, f"UNGUARDED lists call sites that no longer exist: {gone}"
+    assert not now_guarded, f"These are guarded now; remove them from UNGUARDED: {now_guarded}"
+
+
+# ── the mainline fixes ──────────────────────────────────────────────────────
+
+
+def test_a_structured_scene_build_never_builds_the_chinese_agent_directly():
+    """It once always did, so English projects lost the English prompt and its check."""
+    source = (SRC / "cognee" / "pipeline.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AsyncFunctionDef) and node.name in {
+            "extract_scenes_from_script",
+            "extract_scenes_from_graph",
+        }:
+            called = {
+                call.func.id
+                for call in ast.walk(node)
+                if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+            }
+            assert "_create_scene_build_agent" not in called, node.name
+            assert "_create_scene_enrichment_agent" in called, node.name
+
+
+def test_the_english_scene_agent_carries_the_language_guard():
+    from novelvideo.cognee import pipeline
+
+    agent = pipeline._create_scene_enrichment_agent("en")
+
+    assert agent._output_validators  # the Chinese-leak check is attached
+    assert not pipeline._create_scene_enrichment_agent("zh")._output_validators
+
+
+def test_episode_metadata_is_requested_in_the_project_language():
+    from novelvideo.sqlite_store import _episode_metadata_prompt, default_episode_title
+
+    english = _episode_metadata_prompt("Maya runs for the train.", "en")
+    chinese = _episode_metadata_prompt("林默跑向列车。", "zh")
+
+    assert "Write every user-visible prose field in English" in english
+    assert not foreign_han_runs(english)
+    assert "只返回 JSON" in chinese
+    assert default_episode_title(3, "en") == "Episode 3"
+    assert default_episode_title(3, "zh") == "第3集"
+
+
+@pytest.mark.parametrize(
+    ("answer", "stored"),
+    [("INT.", "内"), ("ext", "外"), ("Interior", "内"), ("内", "内"), ("外", "外"), ("night", "无")],
+)
+def test_english_interior_exterior_answers_become_the_chinese_protocol_token(answer, stored):
+    from novelvideo.cognee.screenplay_normalizer import NormalizedSceneHeader
+
+    assert NormalizedSceneHeader.normalize_interior_exterior(answer) == stored
+
+
+def test_english_time_and_camera_words_are_not_derived_scene_labels():
+    from novelvideo.agents.asset_compiler import AssetCompiler, DerivedSceneRequirement
+
+    labels = ["Night", "Close-up", "POV", "Interior", "first-person view", "Snowy", "Post-battle"]
+    kept = AssetCompiler._normalize_derived_scenes(
+        [DerivedSceneRequirement(label=label) for label in labels]
+    )
+
+    assert [item.label for item in kept] == ["Snowy", "Post-battle"]
+
+
+def test_identity_appearance_labels_get_an_explicit_english_rule():
+    from novelvideo.agents.identity_planner import _appearance_label_rule
+
+    rule = _appearance_label_rule("en")
+
+    assert "appearance_details, face_description, body_type" in rule
+    assert "never output Chinese characters" in rule
+    assert "同样必须使用中文" in _appearance_label_rule("zh")

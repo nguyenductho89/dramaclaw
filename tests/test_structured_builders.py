@@ -516,7 +516,7 @@ async def structured_store(tmp_path, monkeypatch):
     monkeypatch.setattr(
         structured_extraction,
         "_create_character_appearance_agent",
-        lambda agent=None: agent if agent is not None else EmptyAppearanceAgent(),
+        lambda agent=None, language=None: agent if agent is not None else EmptyAppearanceAgent(),
     )
 
     state_dir = tmp_path / "user" / "structured"
@@ -2039,6 +2039,22 @@ async def test_english_appearance_requests_english_prose_and_keeps_the_source_na
     assert result["Maya"].name == "Maya"
     assert result["Maya"].role == "librarian"
     assert "Write every user-visible prose field in English" in agent.prompts[0]
+    # role / body_type / face_prompt are labels, not prose: they need their own rule.
+    for field in ("role", "body_type", "face_prompt"):
+        assert field in agent.prompts[0]
+    assert "never output Chinese characters" in agent.prompts[0]
+
+
+async def test_chinese_appearance_keeps_its_labels_in_chinese():
+    from novelvideo.structured_extraction import enrich_character_appearances
+
+    agent = FakeAppearanceAgent({"郑家悦": _appearance("郑家悦")})
+    await enrich_character_appearances(
+        [_cast_member("郑家悦")], agent=agent, output_language="zh"
+    )
+
+    assert "同样必须使用中文" in agent.prompts[0]
+    assert "never output Chinese characters" not in agent.prompts[0]
 
 
 async def test_pre_language_contract_appearance_cache_keys_are_retired(monkeypatch):
@@ -2134,7 +2150,7 @@ async def test_a_failed_appearance_call_still_leaves_the_cast_published(
     store, _ = structured_store
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent({}, fail=True),
+        lambda agent=None, language=None: FakeAppearanceAgent({}, fail=True),
     )
     added = await structured_builders._publish_characters(
         store, [_cast_member("郑家悦")], "", lambda *_: None, lambda *_: None
@@ -2157,7 +2173,7 @@ async def test_a_new_character_is_published_with_its_face_and_voice(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", role="主角", body_type="纤细高挑")}
         ),
     )
@@ -2193,7 +2209,7 @@ async def test_a_rebuild_fills_a_face_an_existing_character_never_had(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", role="主角", age_group="elder")}
         ),
     )
@@ -2230,7 +2246,7 @@ async def test_a_rebuild_leaves_an_age_band_a_bound_voice_depends_on(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", age_group="elder")}
         ),
     )
@@ -2261,7 +2277,7 @@ async def test_a_rebuild_never_overwrites_a_face_the_user_wrote(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", role="主角")}
         ),
     )
@@ -2304,7 +2320,7 @@ async def test_a_rebuild_keeps_a_settled_age_band_without_a_voice(
     monkeypatch.setattr("novelvideo.config.FISH_VOICE_PRESETS", {})
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", age_group="middle")}
         ),
     )
@@ -2335,7 +2351,7 @@ async def test_a_voice_filled_later_follows_the_stored_age_band(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", age_group="middle")}
         ),
     )
@@ -2379,7 +2395,7 @@ async def test_a_second_rebuild_without_voice_presets_writes_nothing(
     monkeypatch.setattr("novelvideo.config.FISH_VOICE_PRESETS", {})
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", age_group="elder")}
         ),
     )
@@ -2438,7 +2454,7 @@ async def test_a_drama_build_reads_the_bible_from_the_imported_source(
     agent = FakeAppearanceAgent({"郑家悦": _appearance("郑家悦")})
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda a=None: agent,
+        lambda a=None, language=None: agent,
     )
     await structured_builders._publish_characters(
         store, [_cast_member("郑家悦")], "", lambda *_: None, lambda *_: None
@@ -2460,7 +2476,7 @@ async def test_a_rebuild_marks_the_narrator_an_existing_project_never_had(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", is_main=True)}
         ),
     )
@@ -2488,7 +2504,7 @@ async def test_a_narrator_marked_by_hand_is_not_joined_by_a_second_one(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", is_main=True)}
         ),
     )
@@ -2518,7 +2534,7 @@ async def test_a_face_written_by_hand_does_not_lock_out_the_other_fields(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {
                 "郑家悦": _appearance(
                     "郑家悦", role="主角", body_type="纤细高挑", age_group="elder"
@@ -2568,7 +2584,7 @@ async def test_a_character_with_nothing_missing_is_left_untouched(
     monkeypatch.setattr(store, "update_character", recording)
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", role="主角", body_type="纤细高挑")}
         ),
     )
@@ -2593,7 +2609,7 @@ async def test_a_newly_discovered_character_cannot_become_a_second_narrator(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"林某": _appearance("林某", is_main=True)}
         ),
     )
@@ -2632,7 +2648,7 @@ async def test_the_build_still_seeds_a_narrator_when_the_project_has_none(
     store, _ = structured_store
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", is_main=True)}
         ),
     )

@@ -128,6 +128,20 @@ def clean_scene_name_and_time(location: str, time_of_day: str = "") -> tuple[str
     return name.strip(" ，,。；;：:"), tod
 
 
+_INTERIOR_EXTERIOR_ALIASES = {
+    "int": "内",
+    "interior": "内",
+    "indoor": "内",
+    "indoors": "内",
+    "inside": "内",
+    "ext": "外",
+    "exterior": "外",
+    "outdoor": "外",
+    "outdoors": "外",
+    "outside": "外",
+}
+
+
 class NormalizedSceneHeader(BaseModel):
     episode_number: int = Field(default=0, description="剧集序号")
     scene_no: str = Field(default="", description="场次号")
@@ -151,6 +165,8 @@ class NormalizedSceneHeader(BaseModel):
     @classmethod
     def normalize_interior_exterior(cls, value: str) -> str:
         text = str(value or "").strip()
+        # An English project's model may answer INT/EXT; the stored token is Chinese.
+        text = _INTERIOR_EXTERIOR_ALIASES.get(text.lower().rstrip("."), text)
         return text if text in {"内", "外"} else "无"
 
     @model_validator(mode="after")

@@ -260,3 +260,55 @@ async def test_scene_enrichment_request_is_english(monkeypatch):
 
     recorder.assert_english(["Kitchen", "The chef wipes down the steel counter after closing."])
     assert scene.environment_prompt.startswith("正面：")  # stored as the Chinese key
+
+
+# ── literal script (per-line beat annotator) ────────────────────────────────
+
+LITERAL_SOURCE = (
+    "SCENE 1 - THE EMPTY PLATFORM\nLocation: Seoul Subway Station\n"
+    "Maya stands alone on the empty platform.\n"
+)
+
+
+async def test_literal_script_per_line_task_is_english(monkeypatch):
+    """The whole per-line task the workflow builds, menus and labels included."""
+    from novelvideo.utils.language_guard import check_request_parts
+    from novelvideo.workflows.literal_script_writing import LiteralScriptWritingWorkflow
+    from test_literal_script_writing_audio_type import (
+        _LiteralRunStore,
+        _SequencedLiteralAgent,
+        _valid_literal_output,
+    )
+
+    store = _LiteralRunStore()
+    agent = _SequencedLiteralAgent([_valid_literal_output("Maya stands alone on the empty platform.")])
+    monkeypatch.setattr(LiteralScriptWritingWorkflow, "agent", property(lambda _workflow: agent))
+    workflow = LiteralScriptWritingWorkflow(cognee_store=store, sqlite_store=store)
+
+    await workflow.run(episode_num=1, source_text=LITERAL_SOURCE)
+
+    carried = [("user-prompt", prompt) for prompt in agent.prompts]
+    assert carried, "the workflow built no per-line task"
+    # The fake store's episode title and prop id are the project's own data.
+    assert not check_request_parts(
+        template=[], carried=carried, supplied=[LITERAL_SOURCE, "第一集", "灯笼", "Room"]
+    )
+
+
+async def test_literal_script_system_prompt_and_schema_are_english(monkeypatch):
+    from novelvideo.workflows import literal_script_writing as lsw
+
+    recorder = RequestRecorder()
+    monkeypatch.setattr(
+        lsw, "get_newapi_text_pydantic_model", lambda *a, **k: recorder.model(
+            {"audio_type": "silence", "speaker": "", "speaker_kind": "character",
+             "visual_description": "Maya stands alone on the platform.", "scene_id": ""}
+        )
+    )
+    workflow = lsw.LiteralScriptWritingWorkflow(cognee_store=None)
+    workflow._output_language = "en"
+    workflow._agent = None
+
+    await workflow.agent.run("Current line: Maya stands alone on the platform.")
+
+    recorder.assert_english(["Maya stands alone on the platform."])

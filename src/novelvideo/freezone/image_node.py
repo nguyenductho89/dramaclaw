@@ -12,7 +12,7 @@ from novelvideo.freezone.vision_gateway import (
 )
 from novelvideo.egress_context import TrustedEgressContext
 from novelvideo.official_defaults import DEFAULT_FREEZONE_VISION_MODEL
-from novelvideo.utils.language_guard import output_language_directive
+from novelvideo.utils.language_guard import language_scope
 from novelvideo.utils.source_language import AssetLanguage
 
 DEFAULT_IMAGE_REVERSE_PROMPT_INSTRUCTION = (
@@ -36,6 +36,21 @@ def default_image_reverse_prompt_instruction(language: AssetLanguage) -> str:
 def build_image_reverse_prompt_task(
     instruction: str = "", language: AssetLanguage = "zh"
 ) -> str:
+    if language == "en":
+        lines_en = [
+            "You are an assistant that reverse-engineers prompts for an image node.",
+            "I will give you one image; infer one English prompt from its content that can be used directly for text-to-image or image-to-image.",
+            "Requirements:",
+            "- Output only the final prompt, with no explanation, no markdown and no quotation marks.",
+            "- The prompt should cover the subject, setting, composition / shot size, lighting, color tone, material / detail, mood and style.",
+            "- Use the natural wording of someone writing prompts, not an analysis report.",
+            "- Do not invent key subjects or plot actions that are not in the image.",
+            "- Keep it concise but dense with information, ready to paste into an image model.",
+        ]
+        clean_instruction_en = str(instruction or "").strip()
+        if clean_instruction_en:
+            lines_en.extend(["Extra requirements from the user:", clean_instruction_en])
+        return "\n".join(lines_en)
     lines = [
             "你是一个图片节点提示词反推助手。",
             "我会给你一张图片，请根据图片内容反推出一段直接可用于文生图或图生图的中文提示词。",
@@ -49,7 +64,7 @@ def build_image_reverse_prompt_task(
     clean_instruction = str(instruction or "").strip()
     if clean_instruction:
         lines.extend(["用户补充要求：", clean_instruction])
-    return "\n".join(lines) + output_language_directive(language)
+    return "\n".join(lines)
 
 
 async def reverse_prompt_from_image(
@@ -73,17 +88,18 @@ async def reverse_prompt_from_image(
         images=[image_bytes],
         timeout_seconds=FREEZONE_IMAGE_REVERSE_PROMPT_TIMEOUT_SECONDS,
     )
-    _model, prompt_text = await call_freezone_vision_model(
-        prompt=prompt,
-        images=[
-            VisionInput(
-                data=image_bytes,
-                media_type=image_media_type(image_path.name),
-            )
-        ],
-        timeout_seconds=FREEZONE_IMAGE_REVERSE_PROMPT_TIMEOUT_SECONDS,
-        transport_context=vision_egress.transport_context if vision_egress else None,
-    )
+    with language_scope(language, supplied=[instruction]):
+        _model, prompt_text = await call_freezone_vision_model(
+            prompt=prompt,
+            images=[
+                VisionInput(
+                    data=image_bytes,
+                    media_type=image_media_type(image_path.name),
+                )
+            ],
+            timeout_seconds=FREEZONE_IMAGE_REVERSE_PROMPT_TIMEOUT_SECONDS,
+            transport_context=vision_egress.transport_context if vision_egress else None,
+        )
     prompt_text = prompt_text.strip()
     if prompt_text.startswith("```"):
         prompt_text = "\n".join(

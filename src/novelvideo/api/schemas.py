@@ -2095,6 +2095,12 @@ class FreezoneStoryScriptCharacterRef(BaseModel):
     role: str = Field(default="", description="可选：角色定位或叙事功能，如「女主」")
 
 
+# The default request when the user typed none. It is sent to the model as "user requirements",
+# so an English project gets the English wording (the route swaps it by language).
+DEFAULT_STORY_SCRIPT_PROMPT_ZH = "根据我上传的剧本生成一个完整的故事脚本"
+DEFAULT_STORY_SCRIPT_PROMPT_EN = "Generate a complete story script from the script I uploaded"
+
+
 class FreezoneStoryScriptGenerateRequest(BaseModel):
     """Freezone 文本节点：故事脚本生成请求。
 
@@ -2138,7 +2144,7 @@ class FreezoneStoryScriptGenerateRequest(BaseModel):
         description="视频参考时 ffmpeg 场景切换检测阈值",
     )
     prompt: str = Field(
-        default="根据我上传的剧本生成一个完整的故事脚本",
+        default=DEFAULT_STORY_SCRIPT_PROMPT_ZH,
         description="用户补充要求，会和源剧本内容一起交给模型",
     )
     model: str = Field(
@@ -2184,9 +2190,53 @@ class FreezoneStoryScriptRow(BaseModel):
     video_motion_prompt: str = Field(default="", description="视频运动提示词")
 
 
+class FreezoneStoryScriptRowEN(FreezoneStoryScriptRow):
+    shot_no: int = Field(description="Shot number")
+    duration: int = Field(description="Duration in seconds")
+    visual_description: str = Field(description="Visual description")
+    character_1: str = Field(default="", description="Character 1")
+    character_description_1: str = Field(default="", description="Description of character 1")
+    character_image_1: str = Field(
+        default="",
+        description="Image URL of character 1; the model leaves it empty and the backend fills it by matching the character name against character_refs",
+    )
+    character_2: str = Field(default="", description="Character 2")
+    character_description_2: str = Field(default="", description="Description of character 2")
+    character_image_2: str = Field(
+        default="",
+        description="Image URL of character 2; the model leaves it empty and the backend fills it by matching the character name against character_refs",
+    )
+    reference: str = Field(
+        default="",
+        description="Reference image URL; the model leaves it empty and the backend fills in the matching keyframe by keyframe_index",
+    )
+    keyframe_index: int = Field(
+        default=0,
+        description="In video-reference mode, the 1-based number of the input keyframe this shot corresponds to (0 means none)",
+    )
+    shot: str = Field(default="", description="Shot size")
+    character_action: str = Field(default="", description="Character action")
+    emotion: str = Field(default="", description="Emotion")
+    scene_tags: str = Field(default="", description="Scene tags")
+    lighting_mood: str = Field(default="", description="Lighting and mood")
+    sound: str = Field(default="", description="Sound")
+    dialogue: str = Field(default="", description="Dialogue")
+    shot_prompt: str = Field(default="", description="Storyboard (shot) prompt")
+    video_motion_prompt: str = Field(default="", description="Video motion prompt")
+
+
 class FreezoneStoryScriptGenerateData(BaseModel):
     title: str = Field(default="", description="故事脚本标题")
     rows: list[FreezoneStoryScriptRow] = Field(default_factory=list, description="结构化故事脚本行")
+
+
+class FreezoneStoryScriptGenerateDataEN(FreezoneStoryScriptGenerateData):
+    model_config = ConfigDict(title="FreezoneStoryScriptGenerateData")
+
+    title: str = Field(default="", description="Story script title")
+    rows: list[FreezoneStoryScriptRowEN] = Field(
+        default_factory=list, description="Structured story-script rows"
+    )
 
 
 class FreezoneStoryScriptGenerateResponse(BaseModel):

@@ -77,6 +77,8 @@ from novelvideo.api.deps import (
     sqlite_store_for_context_scope,
 )
 from novelvideo.api.schemas import (
+    DEFAULT_STORY_SCRIPT_PROMPT_EN,
+    DEFAULT_STORY_SCRIPT_PROMPT_ZH,
     FreezoneImageAnimateRequest,
     FreezoneImageVectorizeRequest,
     FreezoneImageAnimateGifRequest,
@@ -9483,7 +9485,12 @@ async def freezone_story_script_generate(
             project_dir=project_dir,
             job_id=job_id,
             source_text=source_text,
-            prompt=body.prompt,
+            prompt=(
+                DEFAULT_STORY_SCRIPT_PROMPT_EN
+                if body.prompt == DEFAULT_STORY_SCRIPT_PROMPT_ZH
+                and project_asset_language(getattr(ctx, "state_dir", None)) == "en"
+                else body.prompt
+            ),
             model=body.model,
             canvas_id=body.canvas_id or None,
             node_id=body.node_id or None,

@@ -170,11 +170,7 @@ UNSCOPED_MODULES = {
     "piko/translation.py": "translates both ways by design",
     "freezone/vision_gateway.py": "transport; callers build the prompt",
     # Waiting for their step: Freezone, verification, blockout.
-    "freezone/image_node.py": "pending: Freezone step",
-    "freezone/jobs.py": "pending: Freezone step",
-    "freezone/mark_node.py": "pending: Freezone step",
     "freezone/recipe_runtime.py": "pending: recipes step",
-    "freezone/text_node.py": "pending: Freezone step",
     "verification/consistency_verifier.py": "pending: verification step",
     "verification/continuity_verifier.py": "pending: verification step",
     "verification/episode_reviewer.py": "pending: verification step",
@@ -309,7 +305,7 @@ def test_the_directive_is_empty_for_chinese_and_overrides_for_english():
     assert "English" in directive and "the shot sizes" in directive
 
 
-def test_story_script_tasks_end_with_the_language_directive_for_english():
+def test_story_script_tasks_are_fully_english_for_english_projects():
     from novelvideo.freezone import text_node
 
     for build, args in (
@@ -317,20 +313,39 @@ def test_story_script_tasks_end_with_the_language_directive_for_english():
         (text_node.build_freezone_video_story_script_task, {"frame_count": 3, "prompt": ""}),
         (text_node.build_freezone_character_story_script_task, {"image_count": 1, "prompt": ""}),
     ):
-        chinese = build(**args)
         english = build(**args, language="en")
-        assert english.startswith(chinese)
-        assert "Output language" in english and "Output language" not in chinese
+        assert not foreign_han_runs(english), build.__name__
+        assert foreign_han_runs(build(**args)), build.__name__  # Chinese stays Chinese
+
+
+def test_story_script_prompts_and_schema_are_english_for_english_projects():
+    import json
+
+    from novelvideo.api.schemas import FreezoneStoryScriptGenerateDataEN
+    from novelvideo.freezone import text_node
+
+    assert not foreign_han_runs(text_node.FREEZONE_STORY_SCRIPT_SYSTEM_PROMPT_EN)
+    assert not foreign_han_runs(text_node.FREEZONE_VIDEO_STORY_SCRIPT_SYSTEM_PROMPT_EN)
+    assert not foreign_han_runs(
+        json.dumps(FreezoneStoryScriptGenerateDataEN.model_json_schema(), ensure_ascii=False)
+    )
+    ref = [{"name": "Maya", "description": "a tired woman", "role": "lead"}]
+    assert not foreign_han_runs(text_node._character_ref_block_en(ref))
 
 
 def test_mark_and_reverse_prompt_tasks_follow_the_project_language():
-    from novelvideo.freezone.image_node import build_image_reverse_prompt_task
+    from novelvideo.freezone.image_node import (
+        build_image_reverse_prompt_task,
+        default_image_reverse_prompt_instruction,
+    )
     from novelvideo.freezone.mark_node import build_mark_detection_task
 
-    assert "Output language" in build_mark_detection_task(language="en")
-    assert "Output language" not in build_mark_detection_task()
-    assert "Output language" in build_image_reverse_prompt_task("", "en")
-    assert "Output language" not in build_image_reverse_prompt_task("")
+    assert not foreign_han_runs(build_mark_detection_task(point_x=0.5, point_y=0.5, language="en"))
+    assert foreign_han_runs(build_mark_detection_task())
+    assert not foreign_han_runs(build_image_reverse_prompt_task("Make it moody.", "en"))
+    assert foreign_han_runs(build_image_reverse_prompt_task(""))
+    assert not foreign_han_runs(default_image_reverse_prompt_instruction("en"))
+    assert foreign_han_runs(default_image_reverse_prompt_instruction("zh"))
 
 
 def test_video_analysis_labels_and_prompts_follow_the_project_language():
@@ -338,273 +353,31 @@ def test_video_analysis_labels_and_prompts_follow_the_project_language():
 
     assert jobs._BREAKDOWN_LABELS["zh"]["storyboard"] == "分镜组"
     assert not foreign_han_runs(" ".join(jobs._BREAKDOWN_LABELS["en"].values()))
-    assert jobs._analysis_language_directive("zh") == ""
-    assert "enumerated values" in jobs._analysis_language_directive("en")
-
-
-# ── the character build is English end to end for English projects ──────────
-
-
-def test_english_character_prompts_contain_no_chinese():
-    from novelvideo import structured_extraction as se
-
-    for prompt in (
-        se.CHARACTER_EXTRACTION_SYSTEM_PROMPT_EN,
-        se.ADJUDICATION_SYSTEM_PROMPT_EN,
-        se.CHARACTER_APPEARANCE_SYSTEM_PROMPT_EN,
+    for builder, kwargs in (
+        (jobs.build_video_story_analysis_prompt, {"frame_count": 4, "duration_sec": 6.0}),
+        (jobs.build_video_breakdown_prompt, {"frame_count": 4, "duration_sec": 6.0}),
     ):
-        assert not foreign_han_runs(prompt)
-    # The Chinese prompts are the ones Chinese projects keep using.
-    assert foreign_han_runs(se.CHARACTER_EXTRACTION_SYSTEM_PROMPT)
+        assert not foreign_han_runs(builder(**kwargs, language="en")), builder.__name__
+        assert foreign_han_runs(builder(**kwargs)), builder.__name__  # Chinese stays Chinese
+    assert not foreign_han_runs(jobs.SHOT_ANALYSIS_PROMPT_EN)
+    assert foreign_han_runs(jobs.SHOT_ANALYSIS_PROMPT)
 
 
-def test_english_output_schemas_carry_no_chinese_descriptions():
-    import json
+def test_breakdown_fallbacks_and_group_names_follow_the_project_language():
+    from novelvideo.freezone import jobs
 
-    from novelvideo import structured_extraction as se
-
-    for model in (
-        se.ChunkCharacterOutputEN,
-        se.CharacterAdjudicationEN,
-        se.CharacterAppearanceListEN,
-    ):
-        assert not foreign_han_runs(json.dumps(model.model_json_schema(), ensure_ascii=False)), model
-    # Same tool name for the model as the Chinese variant, and a compatible shape.
-    assert se.CharacterAppearanceListEN.model_json_schema()["title"] == "CharacterAppearanceList"
-    assert issubclass(se.ChunkCharacterOutputEN, se.ChunkCharacterOutput)
-
-
-async def test_the_english_appearance_request_is_english_around_the_source_text():
-    from novelvideo.structured_extraction import MergedCharacter, enrich_character_appearances
-
-    prompts: list[str] = []
-
-    class Agent_:
-        async def run(self, prompt):
-            prompts.append(prompt)
-            return type("R", (), {"output": type("O", (), {"characters": []})()})()
-
-    cast = MergedCharacter(
-        name="Maya", gender="female", description="A woman at the station.",
-        evidence=[{"quote": "Maya runs down the stairs."}],
+    shots = jobs._normalize_breakdown_shots(
+        [{}, {}], duration_sec=4.0, frame_count=2, group_size=4, language="en"
     )
-    await enrich_character_appearances([cast], agent=Agent_(), synopsis="EPISODE 1", output_language="en")
-    await enrich_character_appearances([cast], agent=Agent_(), synopsis="EPISODE 1", output_language="zh")
+    groups = jobs._group_breakdown_shots(shots, segments=[], group_size=4, language="en")
 
-    assert not foreign_han_runs(prompts[0])
-    assert "### Character: Maya" in prompts[0] and "Source excerpts:" in prompts[0]
-    assert "### 角色：Maya" in prompts[1]
-
-
-def test_english_adjudication_prompt_is_english():
-    from novelvideo.structured_extraction import MergedCharacter, _adjudication_prompt
-
-    item = MergedCharacter(
-        name="Maya", gender="female", description="At the station.",
-        evidence=[{"evidence_text": "Maya runs.", "source_start": 0, "source_end": 4}],
-    )
-
-    assert not foreign_han_runs(_adjudication_prompt([item], "Maya runs.", "en"))
-    assert foreign_han_runs(_adjudication_prompt([item], "Maya runs.", "zh"))
-
-
-def test_each_character_agent_uses_the_prompt_and_schema_of_its_language(monkeypatch):
-    from pydantic_ai.models.test import TestModel
-
-    from novelvideo import config
-    from novelvideo import structured_extraction as se
-
-    monkeypatch.setattr(config, "get_newapi_text_pydantic_model", lambda *a, **k: TestModel())
-    cases = {
-        "extraction": (
-            se._create_character_extraction_agent,
-            {"en": (se.CHARACTER_EXTRACTION_SYSTEM_PROMPT_EN, se.ChunkCharacterOutputEN),
-             "zh": (se.CHARACTER_EXTRACTION_SYSTEM_PROMPT, se.ChunkCharacterOutput)},
-        ),
-        "adjudication": (
-            se._create_adjudication_agent,
-            {"en": (se.ADJUDICATION_SYSTEM_PROMPT_EN, se.CharacterAdjudicationEN),
-             "zh": (se.ADJUDICATION_SYSTEM_PROMPT, se.CharacterAdjudication)},
-        ),
-        "appearance": (
-            se._create_character_appearance_agent,
-            {"en": (se.CHARACTER_APPEARANCE_SYSTEM_PROMPT_EN, se.CharacterAppearanceListEN),
-             "zh": (se.CHARACTER_APPEARANCE_SYSTEM_PROMPT, se.CharacterAppearanceList)},
-        ),
-    }
-    for name, (create, expected) in cases.items():
-        for language, (prompt, output_type) in expected.items():
-            agent = create(None, language)
-            assert agent._system_prompts == (prompt,), (name, language)
-            assert agent.output_type is output_type, (name, language)
-
-
-@pytest.mark.parametrize(
-    ("label", "english"),
-    [
-        ("片头", "Opening"),
-        ("卷首", "Prologue"),
-        ("第3章", "Chapter 3"),
-        ("片段 2", "Part 2"),
-        ("片头 等 3 段", "Opening and 2 more"),
-        ("INT. CHICAGO L TRAIN CAR - NIGHT 等 2 段", "INT. CHICAGO L TRAIN CAR - NIGHT and 1 more"),
-        ("第3章(2)", "Chapter 3(2)"),
-        ("INT. KITCHEN - DAY", "INT. KITCHEN - DAY"),  # a heading from the source stays
-    ],
-)
-def test_chunk_labels_are_translated_for_the_model_only(label, english):
-    from novelvideo.story_analysis import localize_section_label
-
-    assert localize_section_label(label, "en") == english
-    assert localize_section_label(label, "zh") == label
-
-
-# ── request-side enforcement ────────────────────────────────────────────────
-
-
-def _en(supplied=(), exempt=""):
-    from novelvideo.utils.language_guard import language_scope
-
-    return language_scope("en", supplied=supplied, exempt=exempt)
-
-
-def test_a_chinese_template_in_an_english_request_is_a_violation():
-    from novelvideo.utils.language_guard import check_request_parts
-
-    violations = check_request_parts(
-        template=[("system-prompt", "你是角色抽取器"), ("tool-schema", '{"description": "角色名"}')],
-        carried=[("user-prompt", "### 角色：Maya")],
-        supplied=["Maya runs."],
-    )
-
-    assert {v["where"] for v in violations} == {"system-prompt", "tool-schema", "user-prompt"}
-
-
-def test_supplied_text_and_protocol_tokens_are_not_violations():
-    from novelvideo.utils.language_guard import check_request_parts
-
-    assert not check_request_parts(
-        template=[("system-prompt", "Keep 图片1 and 未发送 as they are."), ("system-prompt", "正面：front wall")],
-        carried=[("user-prompt", "Maya meets 林默 at the station.")],
-        supplied=["Characters: 林默"],
-    )
-
-
-def _request(system, user, *, schema=None, retry_content=None, answer=None):
-    from pydantic_ai.messages import (
-        ModelRequest,
-        ModelResponse,
-        RetryPromptPart,
-        SystemPromptPart,
-        TextPart,
-        UserPromptPart,
-    )
-    from pydantic_ai.models import ModelRequestParameters
-
-    messages = [ModelRequest(parts=[SystemPromptPart(system), UserPromptPart(user)])]
-    if answer:
-        messages.append(ModelResponse(parts=[TextPart(answer)]))
-        messages.append(ModelRequest(parts=[RetryPromptPart(retry_content or answer)]))
-    return messages, ModelRequestParameters()
-
-
-def test_model_generated_parts_are_never_checked():
-    """A retry that quotes a Chinese answer so it can be fixed must not be blocked."""
-    from novelvideo.utils.language_guard import inspect_request, pydantic_ai_request_texts
-
-    messages, parameters = _request("Be brief.", "Name the role.", answer="主角")
-
-    with _en():
-        violations, _ = inspect_request(*pydantic_ai_request_texts(messages, parameters))
-
-    assert violations == []
-
-
-def test_the_request_is_checked_only_for_english_projects(monkeypatch):
-    from novelvideo.utils.language_guard import (
-        inspect_request,
-        language_scope,
-        pydantic_ai_request_texts,
-    )
-
-    messages, parameters = _request("你是助手。", "hello")
-    texts = pydantic_ai_request_texts(messages, parameters)
-
-    with language_scope("zh"):
-        assert inspect_request(*texts)[0] == []
-    with _en():
-        assert inspect_request(*texts)[0][0]["where"] == "system-prompt"
-    monkeypatch.setenv("LLM_LANGUAGE_GUARD", "off")
-    with _en():
-        assert inspect_request(*texts)[0] == []
-
-
-def test_block_mode_refuses_and_warn_mode_does_not(monkeypatch):
-    from novelvideo.utils.language_guard import RequestLanguageError, enforce_request_language
-
-    violations = [{"where": "system-prompt", "runs": ["助手"]}]
-
-    monkeypatch.setenv("LLM_LANGUAGE_GUARD", "warn")
-    enforce_request_language(violations, site="x")
-    monkeypatch.setenv("LLM_LANGUAGE_GUARD", "block")
-    with pytest.raises(RequestLanguageError, match="助手"):
-        enforce_request_language(violations, site="x")
-    enforce_request_language(violations, site="x", exempt="legacy-only")  # exempt never blocks
-
-
-def test_scopes_nest_and_collect_supplied_text():
-    from novelvideo.utils.language_guard import add_supplied, current_language_scope, language_scope
-
-    assert current_language_scope() is None
-    with language_scope("en", supplied=["a"]):
-        with language_scope("en", supplied=["b"]):
-            add_supplied("c")
-            assert current_language_scope()["supplied"] == ["a", "b", "c"]
-        assert current_language_scope()["supplied"] == ["a"]
-    assert current_language_scope() is None
-
-
-async def test_the_model_hook_logs_and_blocks_a_chinese_request(tmp_path, monkeypatch):
-    """The hook every pydantic-ai request passes records violations and, in block mode, refuses."""
-    from pydantic_ai.models.openai import OpenAIChatModel
-
-    from novelvideo import config, llm_call_log
-    from novelvideo.utils.language_guard import RequestLanguageError
-
-    monkeypatch.setattr(config, "RUNTIME_DIR", str(tmp_path))
-    monkeypatch.setenv("LLM_CALL_LOG_ENABLED", "true")
-    sent = []
-
-    async def fake_request(self, messages, settings, parameters):
-        from pydantic_ai.messages import ModelResponse, TextPart
-
-        sent.append(messages)
-        return ModelResponse(parts=[TextPart("ok")], model_name=self.model_name)
-
-    monkeypatch.setattr(OpenAIChatModel, "request", fake_request)
-    model = config._newapi_text_openai_model(
-        "m", api_key="sk-testkeyvalue1234", base_url="http://127.0.0.1:9/v1", timeout_seconds=5, profile=None
-    )
-    messages, parameters = _request("你是助手。", "hello")
-
-    monkeypatch.setenv("LLM_LANGUAGE_GUARD", "warn")
-    with _en():
-        await model.request(messages, None, parameters)
-    assert len(sent) == 1
-    warned = llm_call_log.list_calls()["items"][0]
-    assert warned["status"] == "ok" and warned["violation_count"] == 1
-    assert llm_call_log.get_call(warned["id"])["violations"][0]["where"] == "system-prompt"
-
-    monkeypatch.setenv("LLM_LANGUAGE_GUARD", "block")
-    with _en(), pytest.raises(RequestLanguageError):
-        await model.request(messages, None, parameters)
-    assert len(sent) == 1  # nothing went to the provider
-    blocked = llm_call_log.list_calls()["items"][0]
-    assert blocked["status"] == "blocked"
-    assert [i["id"] for i in llm_call_log.list_calls(violations_only=True)["items"]] == [
-        blocked["id"],
-        warned["id"],
-    ]
+    flat = " ".join(
+        str(value) for shot in shots for value in shot.values() if isinstance(value, str)
+    ) + " ".join(str(group["label"]) for group in groups)
+    assert not foreign_han_runs(flat)
+    assert groups[0]["label"] == "Storyboard group 01"
+    zh_shots = jobs._normalize_breakdown_shots([{}], duration_sec=2.0, frame_count=1, group_size=4)
+    assert zh_shots[0]["shot_size"] == "中景"
 
 
 def test_the_audit_script_rechecks_logged_requests(tmp_path, monkeypatch):

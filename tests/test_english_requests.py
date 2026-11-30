@@ -363,3 +363,48 @@ async def test_the_keyframe_builder_accepts_allow_fallback_and_does_not_hide_a_f
     # ...and with allow_fallback=False the failure is raised instead of hidden.
     with pytest.raises(RuntimeError, match="model unavailable"):
         await builder.build(**kwargs, allow_fallback=False)
+
+
+# ── Freezone story script ───────────────────────────────────────────────────
+
+
+async def test_freezone_story_script_request_is_english(monkeypatch):
+    from novelvideo.freezone import text_node
+
+    recorder = RequestRecorder()
+    answer = {"title": "", "rows": []}
+    monkeypatch.setattr(
+        "novelvideo.config.get_newapi_text_pydantic_model", lambda *a, **k: recorder.model(answer)
+    )
+    monkeypatch.setattr(text_node, "_story_script_agent_en", None)
+    source = "Maya waits on the platform. The train is late."
+    refs = [{"name": "Maya", "description": "a tired woman", "role": "lead"}]
+
+    await text_node.generate_freezone_story_script(
+        source_text=source, prompt="Make it tense.", character_refs=refs, language="en"
+    )
+
+    recorder.assert_english([source, "Make it tense.", "Maya", "a tired woman", "lead"])
+    monkeypatch.setattr(text_node, "_story_script_agent_en", None)
+
+
+async def test_freezone_video_story_script_request_is_english(monkeypatch, tmp_path):
+    from PIL import Image
+
+    from novelvideo.freezone import text_node
+
+    recorder = RequestRecorder()
+    monkeypatch.setattr(
+        "novelvideo.config.get_newapi_text_pydantic_model",
+        lambda *a, **k: recorder.model({"title": "", "rows": []}),
+    )
+    monkeypatch.setattr(text_node, "_video_story_script_agent_en", None)
+    frame = tmp_path / "frame.png"
+    Image.new("RGB", (64, 64), "white").save(frame)
+
+    await text_node.generate_freezone_story_script_with_vision(
+        frame_paths=[frame], prompt="Describe the clip.", duration_sec=5.0, language="en"
+    )
+
+    recorder.assert_english(["Describe the clip."])
+    monkeypatch.setattr(text_node, "_video_story_script_agent_en", None)

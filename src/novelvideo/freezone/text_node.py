@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
 from novelvideo.egress_context import TrustedEgressContext
-from novelvideo.utils.language_guard import output_language_directive
+from novelvideo.utils.language_guard import language_scope
 from novelvideo.utils.source_language import AssetLanguage
 from novelvideo.model_gateway_runtime import (
     current_model_gateway_context,
@@ -196,18 +196,105 @@ lists them. There is no reference video.
 """
 )
 
+# The vision-reference section is already English; both languages share it.
+_VISION_REFERENCE_SECTION = FREEZONE_VIDEO_STORY_SCRIPT_SYSTEM_PROMPT[
+    len(FREEZONE_STORY_SCRIPT_SYSTEM_PROMPT) :
+]
+
+FREEZONE_STORY_SCRIPT_SYSTEM_PROMPT_EN = """# Freezone Story Script Generator
+
+You generate a structured story-script table from an uploaded script excerpt.
+
+## Goal
+- Turn the source script into a complete, production-oriented story script.
+- Output rows that are directly usable by downstream image and video nodes.
+- Keep the result cinematic, concrete, and structured.
+
+## Requirements
+1. Break the story into clear numbered shots with sequential `shot_no`, starting from 1.
+2. Each row must include all schema fields. Do not omit fields.
+3. Prefer concrete visual language over vague abstraction. Every shot should feel filmable.
+4. Dialogue should be short and only present when appropriate. If no dialogue is needed, output `none`.
+5. If a field has no meaningful content, prefer `none` instead of vague placeholders.
+6. Write every field in English except technical tokens when naturally needed, and keep character names exactly as supplied.
+7. Output only structured data matching the schema. Do not wrap with markdown.
+
+## Table style target
+- The result should resemble a production storyboard table, not a prose summary.
+- `visual_description` should describe one clear beat of action or state, usually in one concise sentence.
+- `shot` should use concise combinations like `Close-up / Extreme close-up`, `Medium shot / Low angle`, `Wide shot / High-angle long shot`.
+- `emotion` should be compact and specific, often 2-3 short phrases joined by commas.
+- `scene_tags`, `lighting_mood`, `sound` should all be concrete and film-facing.
+- `character_1` should prefer a stable role identifier if inferable, such as `Shen Zhaozhao_modern` or `Shen Zhaozhao_period`.
+- `character_description_1` should prefer bracketed character-card format, e.g. `[Shen Zhaozhao_modern: a 28-year-old woman, pale, visibly tired, wearing a plain modern business outfit...]`.
+
+## Duration guidance
+- Default to short cinematic shots.
+- Most rows should fall in the 2-5 second range unless the source clearly calls for a longer beat.
+- Keep the pacing readable and dramatic rather than mechanically uniform.
+
+## Prompt formatting rules
+`shot_prompt` must be image-generation friendly and must be written as a chained bracket structure using ` + ` separators.
+
+Preferred order for `shot_prompt`:
+1. `[Composition: shot size, camera position, viewpoint, compositional relationships]`
+2. `[Character card / subject description: if character 1 exists, reuse or lightly adapt the character-card format of character_description_1; if there is no character, describe the subject or core object]`
+3. `[Spatial and interaction relationships of subject / characters: who is in the foreground, who is in the midground, who relates to which environment or prop]`
+4. `[Highly specific micro-expressions, subject state or key visual information: concrete visible details such as the eyes, the corners of the mouth, bodily tension, state of clothing, wounds, sweat, blood, line of sight]`
+5. `[Clear scene elements and foreground / background props: an office, a palace, a screen, a throne, computer glow, flying dust, light through a door gap]`
+6. `[Light geometry and atmosphere: key light direction, warm or cool color temperature, rim light, mist, backlight, top light, volumetric light]`
+7. `[Visual style / texture: realistic cinematic, documentary, oppressive and cold, epic grandeur]`
+8. `[Technical parameters: focal length, aperture, depth of field, shutter feel, grain or resolution traits; avoid leaving this segment out]`
+
+Example style for `shot_prompt`:
+- `[Composition: close-up, eye-level camera] + [Character card / subject description: [Shen Zhaozhao_modern: a 28-year-old woman, pale, visibly tired, wearing a plain modern business outfit]] + [Spatial and interaction relationships of subject / characters: she sits alone at her desk, the blue glow of the computer screen lighting her face from the front side] + [Highly specific micro-expressions, subject state or key visual information: dark circles under her eyes, trembling fingers, unfocused gaze, lips slightly parted] + [Clear scene elements and foreground / background props: a late-night office, computer glow, scattered files, a cold coffee cup] + [Light geometry and atmosphere: a cool blue key tone, side light from the screen pressing down the shadows on her face, a light grey haze in the background] + [Visual style / texture: urban suspense, realistic cinematic] + [Technical parameters: 85mm lens, f/1.8, shallow depth of field]`
+
+`video_motion_prompt` must focus on motion and should also use a chained bracket structure.
+
+Preferred order for `video_motion_prompt`:
+1. `[Clear camera trajectory and speed: state push / pull / pan / track / follow / crane up / crane down / handheld, plus speed, force and stability]`
+2. `[Highly specific physical action details or changes of state of the subject: say exactly how the person or subject moves; do not write only "emotional change"]`
+3. `[Physical dynamics of the environment: wind, rain, clothing hems, dust, curtains, screen flicker, firelight, falling snow]`
+4. `[Sound and atmosphere: ambient sound, sounds of objects, breathing, footsteps, thunder]`
+5. `[Dialogue and tone: write the exact line and tone when there is dialogue, otherwise write none]`
+6. `[Duration: 4.0s]`
+
+Example style for `video_motion_prompt`:
+- `[Clear camera trajectory and speed: an extremely slow push-in, the lens pressing toward her face, steady with a slight breathing feel] + [Highly specific physical action details or changes of state of the subject: Shen Zhaozhao's gaze goes out of focus, then her pupils contract slightly, her fingertips twitch on the desk, her throat bobs once in suppressed effort] + [Physical dynamics of the environment: the screen's cold light flickers faintly, the edge of a sheet of paper lifts in the air conditioning, the surface of the coffee trembles] + [Sound and atmosphere: rapid typing, a string of phone alerts, the low hum of the room's current] + [Dialogue and tone: none] + [Duration: 4.0s]`
+
+## Quality bar
+- Avoid generic outputs like `a person standing`, `the camera pushes in`, `complex emotions`.
+- Prefer highly specific physical action, facial detail, scene detail, and camera-language wording.
+- Preserve story logic and character-state progression across rows.
+
+## Asset fields you must NOT invent
+- `character_image_1`, `character_image_2`, `reference` are asset URL slots filled in by the
+  backend after generation. Always output them as an empty string.
+- Never write `none`, a file name, or a made-up URL into those three fields.
+- When two distinct characters appear in one shot, fill `character_2` /
+  `character_description_2` the same way as `character_1` / `character_description_1`.
+  Reuse the exact same character identifier across rows so the same person keeps one name.
+"""
+
+FREEZONE_VIDEO_STORY_SCRIPT_SYSTEM_PROMPT_EN = (
+    FREEZONE_STORY_SCRIPT_SYSTEM_PROMPT_EN + _VISION_REFERENCE_SECTION
+)
+
 FREEZONE_NODE_TYPE_LABELS: dict[str, str] = {
-    "generic": "通用提示词",
-    "image": "图片节点提示词",
-    "video": "视频节点提示词",
-    "audio": "音频节点提示词",
-    "text": "文本节点提示词",
+    "generic": "generic prompt",
+    "image": "image-node prompt",
+    "video": "video-node prompt",
+    "audio": "audio-node prompt",
+    "text": "text-node prompt",
 }
 
 _translation_agent: Optional[Agent] = None
 _text_writer_agent: Optional[Agent] = None
 _story_script_agent: Optional[Agent] = None
 _video_story_script_agent: Optional[Agent] = None
+# English requests use their own prompt and schema, so they get their own cached agents.
+_story_script_agent_en: Optional[Agent] = None
+_video_story_script_agent_en: Optional[Agent] = None
 
 
 class FreezoneTranslationResult(BaseModel):
@@ -303,9 +390,14 @@ def resolve_freezone_story_script_model(model: str | None) -> dict[str, str]:
     raise ValueError(f"unsupported story script model: {model_text}")
 
 
-def create_freezone_story_script_agent(model: str | None = None) -> Agent:
+def create_freezone_story_script_agent(
+    model: str | None = None, language: AssetLanguage = "zh"
+) -> Agent:
     """创建故事脚本生成 Agent。"""
-    from novelvideo.api.schemas import FreezoneStoryScriptGenerateData
+    from novelvideo.api.schemas import (
+        FreezoneStoryScriptGenerateData,
+        FreezoneStoryScriptGenerateDataEN,
+    )
     from novelvideo.config import (
         get_newapi_structured_output_model_settings,
         get_newapi_text_pydantic_model,
@@ -320,9 +412,17 @@ def create_freezone_story_script_agent(model: str | None = None) -> Agent:
     )
     return Agent(
         llm_model,
-        system_prompt=FREEZONE_STORY_SCRIPT_SYSTEM_PROMPT,
+        system_prompt=(
+            FREEZONE_STORY_SCRIPT_SYSTEM_PROMPT_EN
+            if language == "en"
+            else FREEZONE_STORY_SCRIPT_SYSTEM_PROMPT
+        ),
         model_settings=get_newapi_structured_output_model_settings(),
-        output_type=FreezoneStoryScriptGenerateData,
+        output_type=(
+            FreezoneStoryScriptGenerateDataEN
+            if language == "en"
+            else FreezoneStoryScriptGenerateData
+        ),
         # 结构化脚本表字段多、且 shot_no/duration 是严格 int，模型偶尔会把时长写成
         # "2-5"/"3秒" 之类而过不了校验。默认 output_retries=1 只给一次纠正机会不够，
         # 抛 "Exceeded maximum output retries (1)"。对齐本仓其它复杂结构化 agent
@@ -332,13 +432,21 @@ def create_freezone_story_script_agent(model: str | None = None) -> Agent:
     )
 
 
-def get_freezone_story_script_agent(model: str | None = None) -> Agent:
-    """获取故事脚本生成 Agent 单例。"""
-    global _story_script_agent
+def get_freezone_story_script_agent(
+    model: str | None = None, language: AssetLanguage = "zh"
+) -> Agent:
+    """获取故事脚本生成 Agent 单例（按语言各一个）。"""
+    global _story_script_agent, _story_script_agent_en
     resolved = resolve_freezone_story_script_model(model)
     context = current_model_gateway_context()
     if context is not None and context.is_organization:
-        return create_freezone_story_script_agent(resolved["id"])
+        return create_freezone_story_script_agent(resolved["id"], language)
+    if language == "en":
+        if _story_script_agent_en is None:
+            _story_script_agent_en = create_freezone_story_script_agent(
+                resolved["id"], language
+            )
+        return _story_script_agent_en
     if _story_script_agent is None:
         _story_script_agent = create_freezone_story_script_agent(resolved["id"])
     return _story_script_agent
@@ -471,13 +579,70 @@ def _character_ref_block(
     )
 
 
-def _story_script_language(language: AssetLanguage) -> str:
-    # The table's shot sizes (`近景 / 特写`), the `无` placeholder and the bracketed
-    # prompt segments are the format later steps read; only the wording is localised.
-    return output_language_directive(
-        language,
-        keep="the shot-size column values, the `无` placeholder and the field names",
+_STORY_SCRIPT_COMMON_RULES_EN = (
+    "The output fields must cover: shot number, duration, visual description, character 1, "
+    "character 1 description, character 1 image, character 2, character 2 description, "
+    "character 2 image, reference, shot size, character action, emotion, scene tags, "
+    "lighting and mood, sound, dialogue, storyboard prompt, video motion prompt.",
+    "If the user gave extra requirements, follow them too.",
+    "Follow the logic of a film production table strictly; do not output a prose summary.",
+    "Write the storyboard prompt and the video motion prompt both as bracketed segments joined by ` + `.",
+    "When there is no dialogue write `none`.",
+    "Always output character image 1, character image 2 and reference as empty strings: the backend "
+    "fills in the asset URLs. Do not write `none`, and do not invent file names or links.",
+    "The storyboard prompt must read like a high-quality image-generation prompt and the video motion "
+    "prompt like a high-quality video-motion prompt, not a one-line summary.",
+)
+
+_STORY_SCRIPT_STYLE_HINT_EN = (
+    "Style points:\n"
+    "- Shot numbers increase consecutively\n"
+    "- Most durations are 2-5 seconds\n"
+    "- Shot sizes read like `Close-up / Extreme close-up`, `Medium shot / Low angle`\n"
+    "- Write character descriptions in the form `[character ID: ...]` where you can\n"
+    "- The same person must use exactly the same character name in every row, so the character reference image can be filled in\n"
+    "- When two characters appear in one shot, put the second into character 2 / character 2 description\n"
+    "- Write the storyboard prompt strictly in these 8 segments: composition, character card / subject description, spatial relationships, micro-expression / state, environment and props, light geometry, visual style, technical parameters\n"
+    "- If character 1 exists, the second segment of the storyboard prompt should reuse or lightly adapt character description 1, not a vague pronoun\n"
+    "- Keep the technical-parameters segment of the storyboard prompt; do not drop it\n"
+    "- Write the video motion prompt strictly in these 6 segments: camera trajectory, subject action, environment dynamics, sound and atmosphere, dialogue tone, duration\n"
+    "- The subject action in the video motion prompt must be a visible physical action, not just a change of emotion"
+)
+
+
+def _character_ref_block_en(
+    character_refs: Sequence[Mapping[str, Any]] | None,
+) -> str | None:
+    if not character_refs:
+        return None
+    lines: list[str] = []
+    for index, ref in enumerate(character_refs, start=1):
+        name = str(ref.get("name") or "").strip() or f"Character {index}"
+        description = str(ref.get("description") or "").strip()
+        role = str(ref.get("role") or "").strip()
+        detail = ", ".join(part for part in (role, description) if part)
+        lines.append(f"{index}. {name}" + (f" ({detail})" if detail else ""))
+    return (
+        "Character references provided (in the order of the attached character reference images):\n"
+        + "\n".join(lines)
+        + "\nUse exactly the character names above in the character 1 / character 2 fields, "
+        "so the backend can fill in the matching reference image."
     )
+
+
+def _character_ref_texts(
+    character_refs: Sequence[Mapping[str, Any]] | None,
+) -> list[str]:
+    """The user's own character cards: names, roles and descriptions they typed."""
+    texts: list[str] = []
+    for ref in character_refs or []:
+        texts.extend(str(ref.get(key) or "") for key in ("name", "role", "description"))
+    return texts
+
+
+def _story_script_language(language: AssetLanguage) -> str:
+    """Nothing is appended any more: English projects get a fully English request."""
+    return ""
 
 
 def build_freezone_story_script_task(
@@ -488,17 +653,26 @@ def build_freezone_story_script_task(
     language: AssetLanguage = "zh",
 ) -> str:
     """构建故事脚本生成任务。"""
+    english = language == "en"
     parts = [
-        "根据以下上传剧本内容生成一个完整的故事脚本表。",
-        *_STORY_SCRIPT_COMMON_RULES,
+        "Generate a complete story-script table from the uploaded script content below."
+        if english
+        else "根据以下上传剧本内容生成一个完整的故事脚本表。",
+        *(_STORY_SCRIPT_COMMON_RULES_EN if english else _STORY_SCRIPT_COMMON_RULES),
     ]
     if prompt.strip():
-        parts.append(f"用户要求：\n{prompt.strip()}")
-    character_block = _character_ref_block(character_refs)
+        parts.append(
+            f"User requirements:\n{prompt.strip()}" if english else f"用户要求：\n{prompt.strip()}"
+        )
+    character_block = (
+        _character_ref_block_en(character_refs) if english else _character_ref_block(character_refs)
+    )
     if character_block:
         parts.append(character_block)
-    parts.append(_STORY_SCRIPT_STYLE_HINT)
-    parts.append(f"源剧本内容：\n{source_text.strip()}")
+    parts.append(_STORY_SCRIPT_STYLE_HINT_EN if english else _STORY_SCRIPT_STYLE_HINT)
+    parts.append(
+        f"Source script:\n{source_text.strip()}" if english else f"源剧本内容：\n{source_text.strip()}"
+    )
     return "\n\n".join(parts) + _story_script_language(language)
 
 
@@ -515,6 +689,34 @@ def build_freezone_video_story_script_task(
     与文本模式共用同一张输出表，区别是源素材换成了按时间顺序抽取的关键帧，
     并要求模型给出 ``keyframe_index`` 以便后端回填每一镜的参考图。
     """
+    if language == "en":
+        duration_hint_en = (
+            f"The video lasts about {duration_sec:.2f} seconds in total; the durations of all shots should add up close to that."
+            if duration_sec and duration_sec > 0
+            else "The total video duration is unknown; give reasonable durations by how dense the keyframes are."
+        )
+        parts_en = [
+            f"Below are {frame_count} keyframes sampled in time order from a reference video; "
+            "break this video down into one complete story-script table.",
+            "This is a video breakdown task, not an original-writing task: the table must truthfully "
+            "describe the subjects, scenes, actions and style that really appear in these keyframes. "
+            "Never reuse the example characters or example scenes from the system prompt.",
+            "Read all the keyframes first to decide what this really is (a person? an animal? an animation? "
+            "live action?), then decide the character names and descriptions. When the subject is not a "
+            "person, write it as the animal / object / figure it is; do not replace it with a person.",
+            duration_hint_en,
+            "Group consecutive keyframes into a few narrative shots; do not list them frame by frame.",
+            "Every row must give keyframe_index: the number of the input keyframe that best represents the shot "
+            f"(an integer from 1 to {frame_count}). The backend uses it to fill in the shot's reference image.",
+            *_STORY_SCRIPT_COMMON_RULES_EN,
+        ]
+        if prompt.strip():
+            parts_en.append(f"Extra user requirements:\n{prompt.strip()}")
+        character_block_en = _character_ref_block_en(character_refs)
+        if character_block_en:
+            parts_en.append(character_block_en)
+        parts_en.append(_STORY_SCRIPT_STYLE_HINT_EN)
+        return "\n\n".join(parts_en)
     duration_hint = (
         f"该视频总时长约 {duration_sec:.2f} 秒，所有镜头时长加起来应接近这个值。"
         if duration_sec and duration_sec > 0
@@ -555,6 +757,30 @@ def build_freezone_character_story_script_task(
     这一路没有参考视频，只有角色参考图：剧情来自用户提示词（和可选的源剧本），
     图片只负责钉死角色长相，所以 ``keyframe_index`` 一律为 0。
     """
+    if language == "en":
+        parts_en = [
+            f"Below are {image_count} character reference images in order; generate one complete story-script table from them.",
+            "This is character-reference mode and there is no reference video: the appearance, clothing, era and "
+            "temperament of character 1 / character 2 must follow the matching reference image; do not describe "
+            "people the images do not show.",
+            "The story itself comes from the user's requirements (and the optional source script); do not copy "
+            "the example plot from the system prompt.",
+            "Always fill keyframe_index with 0 in every row: this mode has no keyframes to fill in.",
+            *_STORY_SCRIPT_COMMON_RULES_EN,
+        ]
+        if prompt.strip():
+            parts_en.append(f"User requirements:\n{prompt.strip()}")
+        else:
+            parts_en.append(
+                "The user gave no extra requirements; compose a well-structured short drama around these characters."
+            )
+        character_block_en = _character_ref_block_en(character_refs)
+        if character_block_en:
+            parts_en.append(character_block_en)
+        parts_en.append(_STORY_SCRIPT_STYLE_HINT_EN)
+        if source_text.strip():
+            parts_en.append(f"Source script:\n{source_text.strip()}")
+        return "\n\n".join(parts_en)
     parts = [
         f"下面按顺序给你 {image_count} 张角色参考图，请据此生成一张完整的故事脚本表。",
         "这是角色参考模式，没有参考视频：角色1 / 角色2 的外貌、服饰、年代、气质"
@@ -597,18 +823,24 @@ async def generate_freezone_story_script(
     )
     from novelvideo.model_gateway_runtime import model_gateway_request_scope
 
-    with model_gateway_request_scope(egress_context):
-        response = await get_freezone_story_script_agent(model).run(task)
+    with model_gateway_request_scope(egress_context), language_scope(
+        language,
+        supplied=[source_text, prompt, *_character_ref_texts(character_refs)],
+    ):
+        response = await get_freezone_story_script_agent(model, language).run(task)
     return response.output
 
 
-def create_freezone_video_story_script_agent() -> Agent:
+def create_freezone_video_story_script_agent(language: AssetLanguage = "zh") -> Agent:
     """创建「视频参考生成分镜脚本」的视觉 Agent。
 
     走 ``FREEZONE_VISION_MODEL``（``DC-freezone-vision-LLM``）而不是纯文本的
     story-script 别名 —— 带图请求只有视觉渠道能接。
     """
-    from novelvideo.api.schemas import FreezoneStoryScriptGenerateData
+    from novelvideo.api.schemas import (
+        FreezoneStoryScriptGenerateData,
+        FreezoneStoryScriptGenerateDataEN,
+    )
     from novelvideo.config import (
         get_newapi_structured_output_model_settings,
         get_newapi_text_pydantic_model,
@@ -621,20 +853,32 @@ def create_freezone_video_story_script_agent() -> Agent:
             brainclaw_profile=BrainClawProfile.FREEZONE_VISION_ANALYSIS,
             capability="vision.analyze",
         ),
-        system_prompt=FREEZONE_VIDEO_STORY_SCRIPT_SYSTEM_PROMPT,
+        system_prompt=(
+            FREEZONE_VIDEO_STORY_SCRIPT_SYSTEM_PROMPT_EN
+            if language == "en"
+            else FREEZONE_VIDEO_STORY_SCRIPT_SYSTEM_PROMPT
+        ),
         model_settings=get_newapi_structured_output_model_settings(),
-        output_type=FreezoneStoryScriptGenerateData,
+        output_type=(
+            FreezoneStoryScriptGenerateDataEN
+            if language == "en"
+            else FreezoneStoryScriptGenerateData
+        ),
         output_retries=model_gateway_output_retries(3),
         name="Freezone Video Story Script Generator",
     )
 
 
-def get_freezone_video_story_script_agent() -> Agent:
-    """获取视频分镜脚本 Agent 单例。"""
-    global _video_story_script_agent
+def get_freezone_video_story_script_agent(language: AssetLanguage = "zh") -> Agent:
+    """获取视频分镜脚本 Agent 单例（按语言各一个）。"""
+    global _video_story_script_agent, _video_story_script_agent_en
     context = current_model_gateway_context()
     if context is not None and context.is_organization:
-        return create_freezone_video_story_script_agent()
+        return create_freezone_video_story_script_agent(language)
+    if language == "en":
+        if _video_story_script_agent_en is None:
+            _video_story_script_agent_en = create_freezone_video_story_script_agent(language)
+        return _video_story_script_agent_en
     if _video_story_script_agent is None:
         _video_story_script_agent = create_freezone_video_story_script_agent()
     return _video_story_script_agent
@@ -699,8 +943,11 @@ async def generate_freezone_story_script_with_vision(
     ]
     from novelvideo.model_gateway_runtime import model_gateway_request_scope
 
-    with model_gateway_request_scope(egress_context):
-        response = await get_freezone_video_story_script_agent().run(
+    with model_gateway_request_scope(egress_context), language_scope(
+        language,
+        supplied=[source_text, prompt, *_character_ref_texts(character_refs)],
+    ):
+        response = await get_freezone_video_story_script_agent(language).run(
             [task, *attachments]
         )
     return response.output

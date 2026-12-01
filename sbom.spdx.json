@@ -7,7 +7,7 @@
     ]
   },
   "dataLicense": "CC0-1.0",
-  "documentNamespace": "https://supertale.local/spdx/supertale-ce/944552df959b9776",
+  "documentNamespace": "https://supertale.local/spdx/supertale-ce/4f3267dc2ed6009a",
   "name": "supertale-ce-p0b-sbom",
   "packages": [
     {
@@ -18,7 +18,7 @@
       "licenseConcluded": "Elastic-2.0",
       "licenseDeclared": "Elastic-2.0",
       "name": "supertale-ce",
-      "versionInfo": "2.0.6"
+      "versionInfo": "2.1.1"
     },
     {
       "SPDXID": "SPDXRef-Package-aiofiles",
@@ -249,6 +249,26 @@
       "licenseDeclared": "MIT",
       "name": "black",
       "versionInfo": "26.5.1"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-boto3",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "name": "boto3",
+      "versionInfo": "1.43.121"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-botocore",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "name": "botocore",
+      "versionInfo": "1.43.121"
     },
     {
       "SPDXID": "SPDXRef-Package-cbor2",
@@ -1521,6 +1541,16 @@
       "versionInfo": "4.10.0"
     },
     {
+      "SPDXID": "SPDXRef-Package-playwright",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "name": "playwright",
+      "versionInfo": "1.64.1"
+    },
+    {
       "SPDXID": "SPDXRef-Package-pluggy",
       "copyrightText": "NOASSERTION",
       "downloadLocation": "NOASSERTION",
@@ -1699,6 +1729,26 @@
       "licenseDeclared": "MIT",
       "name": "pydantic-settings",
       "versionInfo": "2.14.2"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-pyee-13.0.1",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "name": "pyee",
+      "versionInfo": "13.0.1"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-pyee-14.0.0",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "name": "pyee",
+      "versionInfo": "14.0.0"
     },
     {
       "SPDXID": "SPDXRef-Package-pygments",
@@ -1989,6 +2039,16 @@
       "licenseDeclared": "MIT",
       "name": "ruff",
       "versionInfo": "0.15.20"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-s3transfer",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "name": "s3transfer",
+      "versionInfo": "0.19.3"
     },
     {
       "SPDXID": "SPDXRef-Package-safetensors",
@@ -2544,6 +2604,16 @@
     },
     {
       "relatedSpdxElement": "SPDXRef-Package-black",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-supertale-ce"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-boto3",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-supertale-ce"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-botocore",
       "relationshipType": "DEPENDS_ON",
       "spdxElementId": "SPDXRef-Package-supertale-ce"
     },
@@ -3183,6 +3253,11 @@
       "spdxElementId": "SPDXRef-Package-supertale-ce"
     },
     {
+      "relatedSpdxElement": "SPDXRef-Package-playwright",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-supertale-ce"
+    },
+    {
       "relatedSpdxElement": "SPDXRef-Package-pluggy",
       "relationshipType": "DEPENDS_ON",
       "spdxElementId": "SPDXRef-Package-supertale-ce"
@@ -3269,6 +3344,16 @@
     },
     {
       "relatedSpdxElement": "SPDXRef-Package-pydantic-settings",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-supertale-ce"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-pyee-13.0.1",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-supertale-ce"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-pyee-14.0.0",
       "relationshipType": "DEPENDS_ON",
       "spdxElementId": "SPDXRef-Package-supertale-ce"
     },
@@ -3414,6 +3499,11 @@
     },
     {
       "relatedSpdxElement": "SPDXRef-Package-ruff",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-supertale-ce"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-s3transfer",
       "relationshipType": "DEPENDS_ON",
       "spdxElementId": "SPDXRef-Package-supertale-ce"
     },

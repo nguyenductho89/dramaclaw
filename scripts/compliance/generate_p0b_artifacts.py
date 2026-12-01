@@ -777,10 +777,21 @@ def write_sbom(packages: list[PackageLicense]) -> None:
     ]
     relationships = []
     seen_spdx_ids = {root_spdx_id}
+    # The lockfile splits one package into several versions by environment marker
+    # (pyee 13 for Python < 3.12, 14 for >= 3.12); each needs its own id.
+    name_counts: dict[str, int] = {}
+    for package in packages:
+        key = canonical_package_name(package.name)
+        name_counts[key] = name_counts.get(key, 0) + 1
     for package in packages:
         if canonical_package_name(package.name) == canonical_package_name(root_package_name):
             continue
         spdx_id = "SPDXRef-Package-" + package.name.lower().replace("_", "-").replace(".", "-")
+        if name_counts[canonical_package_name(package.name)] > 1:
+            version_part = "".join(
+                ch if ch.isalnum() or ch in ".-" else "-" for ch in str(package.version)
+            )
+            spdx_id = f"{spdx_id}-{version_part}"
         if spdx_id in seen_spdx_ids:
             raise ValueError(f"Duplicate SPDX package id generated for {package.name}: {spdx_id}")
         seen_spdx_ids.add(spdx_id)

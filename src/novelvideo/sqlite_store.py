@@ -59,6 +59,10 @@ from novelvideo.utils.asset_names import (
     unique_path_safe_asset_name,
 )
 from novelvideo.utils.identity_refs import (
+    clear_object_field,
+    drop_default_map,
+    drop_id_list,
+    drop_keyed_by_identity,
     remap_default_map,
     remap_id_list,
     remap_identity_id,
@@ -1075,12 +1079,74 @@ class SQLiteStore:
             return
         db = await self._ensure_db()
         await db.execute("DELETE FROM characters WHERE name = ?", (name,))
+        await self._cascade_character_delete(name)
         await db.commit()
         self._characters.pop(name, None)
         remove_keys = [k for k, v in self._alias_index.items() if v == name]
         for key in remove_keys:
             self._alias_index.pop(key, None)
+        # 级联走的是裸 SQL，内存里的 episodes / beats 还是旧引用，重载一次对齐。
+        await self.load_graph_state()
         console.print(f"[green]已删除角色: {name}[/green]")
+
+    async def _cascade_character_delete(self, name: str) -> None:
+        """删除角色后，去掉各集里指向它的引用，免得同名重建后 identity_id 悬空。
+
+        列清单见 ``novelvideo.utils.identity_refs``。只清「身份引用」类的列：分镜台词
+        ``speaker`` 和 ``visual_description`` 里的 marker 是用户可见的文本，不替用户
+        改写；``props.owner`` 只是归属标注，悬空无害，也不动。
+        """
+
+        db = await self._ensure_db()
+        async with db.execute(
+            "SELECT number, character_names, identity_ids, "
+            "identity_default_map_json, sketch_colors_json, prop_menu_json "
+            "FROM episodes"
+        ) as cursor:
+            episodes = await cursor.fetchall()
+        for row in episodes:
+            updates: Dict[str, str] = {}
+            for column, value in (
+                ("character_names", drop_id_list(row["character_names"], name)),
+                ("identity_ids", drop_id_list(row["identity_ids"], name)),
+                (
+                    "identity_default_map_json",
+                    drop_default_map(row["identity_default_map_json"], name),
+                ),
+                (
+                    "sketch_colors_json",
+                    drop_keyed_by_identity(row["sketch_colors_json"], name),
+                ),
+                (
+                    "prop_menu_json",
+                    clear_object_field(row["prop_menu_json"], "owner_identity_id", name),
+                ),
+            ):
+                if value is not None:
+                    updates[column] = value
+            if not updates:
+                continue
+            assignments = ", ".join(f"{column} = ?" for column in updates)
+            await db.execute(
+                f"UPDATE episodes SET {assignments}, updated_at = datetime('now') "
+                "WHERE number = ?",
+                (*updates.values(), row["number"]),
+            )
+
+        async with db.execute(
+            "SELECT episode_number, beat_number, detected_identities_json FROM beats"
+        ) as cursor:
+            beats = await cursor.fetchall()
+        for row in beats:
+            detected = drop_id_list(row["detected_identities_json"], name)
+            if detected is None:
+                continue
+            await db.execute(
+                "UPDATE beats SET detected_identities_json = ?, "
+                "updated_at = datetime('now') "
+                "WHERE episode_number = ? AND beat_number = ?",
+                (detected, row["episode_number"], row["beat_number"]),
+            )
 
     async def _cascade_character_rename(self, old_name: str, new_name: str) -> None:
         """角色改名后，把散在库里各处的角色名 / identity_id 引用一起改掉。

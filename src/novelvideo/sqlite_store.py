@@ -1973,12 +1973,13 @@ class SQLiteStore:
             if old_img.exists() and not new_img.exists():
                 old_img.replace(new_img)
         char.identities = identities
+        await self._update_character_field(char.name, "identities_json", char.identities_json)
+        # After the write above: the cascade reloads graph state from the db.
         if "identity_name" in updates:
             old_id = identity_id
             new_id = target_identity.identity_id
             if old_id != new_id:
                 await self._cascade_identity_change(old_id, new_id)
-        await self._update_character_field(char.name, "identities_json", char.identities_json)
         console.print(f"[green]已更新 {char.name} 的身份: {target_identity.identity_id}[/green]")
 
     async def delete_character_identity(self, character_name: str, identity_id: str) -> None:
@@ -1994,8 +1995,8 @@ class SQLiteStore:
         if not target_identity:
             raise ValueError(f"身份 {identity_id} 不存在")
         char.identities = identities
-        await self._cascade_identity_change(identity_id, None)
         await self._update_character_field(char.name, "identities_json", char.identities_json)
+        await self._cascade_identity_change(identity_id, None)
         console.print(f"[green]已删除 {char.name} 的身份: {identity_id}[/green]")
 
     async def delete_identity_image(self, character_name: str, identity_id: str) -> bool:

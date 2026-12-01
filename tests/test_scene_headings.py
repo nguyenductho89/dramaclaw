@@ -176,3 +176,13 @@ def test_headings_are_recognised_whatever_their_capitalisation():
         match = SCENE_HEADING_RE.search(written)
         assert match is not None, written
         assert scene_heading_key(match.group("marker")) in {"正面", "材质/风格"}
+
+
+def test_without_scene_heading_drops_one_section_and_keeps_the_rest():
+    from novelvideo.scene_headings import without_scene_heading
+
+    text = "FRONT: Brick wall.\nLIGHTING: Cool fluorescent light.\nFORBIDDEN: No cars, no people."
+
+    assert without_scene_heading(text, "禁止元素") == "FRONT: Brick wall.\nLIGHTING: Cool fluorescent light."
+    assert without_scene_heading("正面：砖墙。\n禁止元素：没有车。", "禁止元素") == "正面：砖墙。"
+    assert without_scene_heading("plain text", "禁止元素") == "plain text"

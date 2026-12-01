@@ -59,3 +59,18 @@ def localize_scene_headings(text: str, language: AssetLanguage) -> str:
         return f"{match.group('lead')}{heading}"
 
     return SCENE_HEADING_RE.sub(replace, str(text or ""))
+
+
+def without_scene_heading(text: str, key: str) -> str:
+    """``text`` with the section whose Chinese heading is ``key`` removed; the rest is kept as written."""
+
+    text = str(text or "")
+    matches = list(SCENE_HEADING_RE.finditer(text))
+    if not matches:
+        return text.strip()
+    parts = [text[: matches[0].start()]]
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        if scene_heading_key(match.group("marker")) != key:
+            parts.append(text[match.start() : end])
+    return "".join(parts).strip()

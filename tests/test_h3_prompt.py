@@ -198,7 +198,8 @@ def test_multi_reference_draft_anchors_render_and_cites_pictures_in_subjects():
     assert "<Picture 1> is a storyboard reference for [Shot 1]" in draft
     assert "<Picture 1> (anchors [Shot 1]): partially_preserved" in draft
     assert "<Subject 1> is " in draft and "taken from <Picture 2>" in draft
-    assert "<Picture 2> is" not in draft
+    assert "<Picture 2> is the reference sheet of <Subject 1>, with 4 panels from left to right" in draft
+    assert "<Picture 3> is" not in draft
 
 
 def test_select_reference_assets_sends_audio_up_to_highest_mentioned():
@@ -634,3 +635,60 @@ async def test_generate_falls_back_after_the_last_rejected_attempt():
 
     assert calls == h3_prompt.H3_COMPOSE_ATTEMPTS
     assert not result.used_ai and result.prompt == result.draft_prompt
+
+
+def test_manifest_marks_identity_and_prop_pictures_as_sheets_but_not_scenes():
+    prop = replace(_image(2, "prop:phone"), prop_id="phone")
+    manifest = h3_prompt.build_h3_asset_manifest(
+        [_identity_image(1), prop, _image(3, "scene:a")]
+    )
+
+    assert "face close-up" in manifest[0]["sheet_panels"]
+    assert manifest[1]["sheet_panels"].startswith("3 panels")
+    assert "sheet_panels" not in manifest[2]
+
+
+class _SceneStore:
+    def __init__(self, *scenes):
+        self.scenes = {scene.name: scene for scene in scenes}
+
+    async def get_scene(self, name):
+        return self.scenes.get(name)
+
+
+async def test_scene_description_is_the_generating_text_without_the_ban_list():
+    from novelvideo.models import NovelScene
+    from novelvideo.seedance2_i2v.panel_service import _h3_scene_description
+
+    store = _SceneStore(
+        NovelScene(
+            name="Stairwell",
+            environment_prompt="FRONT: Green painted brick walls.\nFORBIDDEN: No cars, no people.",
+        )
+    )
+
+    key, text = await _h3_scene_description(store, [_image(1, "scene:Stairwell")], "en")
+
+    assert key == "scene:Stairwell"
+    assert text == "FRONT: Green painted brick walls."
+
+
+async def test_scene_description_of_a_plate_carries_its_base_prompt_and_lighting():
+    from novelvideo.models import NovelScene
+    from novelvideo.seedance2_i2v.panel_service import _h3_scene_description
+
+    store = _SceneStore(
+        NovelScene(name="Stairwell", environment_prompt="FRONT: Green painted brick walls."),
+        NovelScene(name="Stairwell_night", base_scene_id="Stairwell", time_of_day="夜晚"),
+    )
+
+    _key, text = await _h3_scene_description(store, [_image(1, "scene:Stairwell_night")], "en")
+
+    assert "Green painted brick walls." in text and "Overall lighting: night." in text
+
+
+async def test_scene_description_is_empty_without_a_scene_asset_or_record():
+    from novelvideo.seedance2_i2v.panel_service import _h3_scene_description
+
+    assert await _h3_scene_description(_SceneStore(), [_image(1, "identity:Maya")], "en") == ("", "")
+    assert await _h3_scene_description(_SceneStore(), [_image(1, "scene:Missing")], "en") == ("", "")

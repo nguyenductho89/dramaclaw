@@ -41,6 +41,11 @@ H3_MAX_IMAGES = 9
 H3_MAX_AUDIOS = 3
 H3_MIN_CUT_GAP_SECONDS = 1.2
 H3_COMPOSE_ATTEMPTS = 3
+# Panel layout of the sheets the app generates: identity (nanobanana_character) and prop (nanobanana_prop).
+H3_SHEET_PANELS = {
+    "identity:": "4 panels from left to right: face close-up, front full body, three-quarter full body, back full body",
+    "prop:": "3 panels from left to right: front view, side view, back view",
+}
 H3_RATIO_OPTIONS = ("21:9", "16:9", "4:3", "1:1", "3:4", "9:16")
 H3_SUPPORTED_MODES = frozenset(
     {Seedance2I2VMode.FIRST_FRAME, Seedance2I2VMode.MULTIMODAL_REFERENCE}
@@ -66,8 +71,8 @@ Reference labels:
 - A picture used as a concrete frame (first_frame_label) gets its own line in subject_definitions, e.g. "<Picture 1> is the first frame of [Shot 1], showing ...".
 - Do not force every manifest asset into the prompt; define only what the shot needs. Audio labels you use must start at <Audio 1> and not skip numbers.
 - asset_fallbacks are text-only constraints and never receive picture numbers.
-- Asset roles by manifest key: identity:*, prop:* and scene:* pictures only define a person, prop or environment, so cite them inside the matching <Subject N> definition ("<Subject 1> is the woman in <Picture 2>, ...") and give them no standalone line. When first_frame_label is empty, the picture with key first_frame is the current storyboard render: give it a standalone line "<Picture N> is a storyboard reference for [Shot 1], defining viewpoint, subject placement and shot order." and use it for composition only, never as a first frame. voice:* audio is a timbre reference for that speaker.
-- A manifest item may carry a description: it is the authoritative look of that person or prop. Write the matching <Subject N> definition from it (face, hair, outfit) in the same words in every prompt, and add no clothing, accessories or features that neither the description nor the picture give.
+- Asset roles by manifest key: identity:*, prop:* and scene:* pictures define a person, prop or environment through a <Subject N> that cites them ("<Subject 1> is the woman in <Picture 2>, ..."). An identity:* or prop:* picture is a multi-panel reference sheet (see sheet_panels): besides its Subject definition, give it one standalone line "<Picture N> is the reference sheet of <Subject M>, with panels from left to right: ...", and when a view matters point the shot at that panel ("seen from behind, following the back view in <Picture N>"). A scene:* picture gets no standalone line. When first_frame_label is empty, the picture with key first_frame is the current storyboard render: give it a standalone line "<Picture N> is a storyboard reference for [Shot 1], defining viewpoint, subject placement and shot order." and use it for composition only, never as a first frame. voice:* audio is a timbre reference for that speaker.
+- A manifest item may carry a description: it is the text that generated that picture, so it is authoritative. Write the matching <Subject N> definition and its first appearance in detailed_description from it (face, hair, outfit, materials, colours, lighting, layout) in the same words in every prompt, and add no feature that neither the description nor the picture give. An item without a description is defined only as "as shown in <Picture N>", with no invented materials, colours or layout.
 - When has_storyboard_render is false there is no storyboard picture: write no storyboard-reference line and give no picture that role, including <Picture 1>. Every picture only defines a Subject; take viewpoint, subject placement, movement and shot order from the beat text and user guidance.
 
 Sections:
@@ -139,6 +144,8 @@ def build_h3_asset_manifest(assets: list[Any] | None) -> list[dict[str, str]]:
         }
         if description := descriptions.get(entry["key"]):
             entry["description"] = description
+        if panels := _sheet_panels(entry["key"]):
+            entry["sheet_panels"] = panels
         manifest.append(entry)
     return manifest
 
@@ -172,6 +179,10 @@ def select_h3_reference_assets(
         sorted(images, key=number)[:H3_MAX_IMAGES],
         sorted(audios, key=number)[:H3_MAX_AUDIOS],
     )
+
+
+def _sheet_panels(key: str) -> str:
+    return next((panels for prefix, panels in H3_SHEET_PANELS.items() if key.startswith(prefix)), "")
 
 
 def _h3_beat_text(value: Any, assets: list[Any] | None) -> str:
@@ -256,7 +267,7 @@ def build_h3_prompt_composer_task(
         "- Cut times stay inside duration_seconds, strictly increasing and at least 1.2 seconds apart.\n"
         "- If first_frame_label is set, <Picture 1> is the first frame of [Shot 1].\n"
         "- Spoken dialogue and narration_segment must be kept verbatim inside <d>.\n"
-        "- Follow the asset-role rule: identity/prop/scene pictures live inside <Subject N> definitions."
+        "- Follow the asset-role rule: identity/prop/scene pictures are cited by <Subject N> definitions; identity/prop reference sheets also get their own sheet line."
         + (
             " The first_frame picture is a storyboard anchor unless first_frame_label is set.\n"
             if _has_storyboard_render(manifest)
@@ -439,6 +450,8 @@ def build_h3_prompt_draft(
         subject = f"<Subject {len(subjects) + 1}>"
         subjects.append(subject)
         definitions.append(f"{subject} is {title}, taken from {label}.")
+        if panels := _sheet_panels(item["key"]):
+            definitions.append(f"{label} is the reference sheet of {subject}, with {panels}.")
         retention.append(f"{subject} (appears in [Shot 1]): fully_preserved - appearance follows {label}.")
     for item in audios:
         label, title = item["h3_label"], item["title"] or "voice"

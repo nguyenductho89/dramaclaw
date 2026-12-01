@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -14,7 +14,9 @@ import anyio
 from anyio.lowlevel import RunVar
 
 from novelvideo.manual_shots import resolve_target_video_duration
+from novelvideo.models import build_scene_effective_prompt
 from novelvideo.project_config import set_narrator_reference_audio_in_state_dir
+from novelvideo.scene_headings import without_scene_heading
 from novelvideo.seedance2_i2v.assets import (
     Seedance2ResolvedAsset,
     apply_prompt_audio_selection,
@@ -295,6 +297,23 @@ def _prepare_seedance2_prompt_guidance_template(
     return saved_json
 
 
+async def _h3_scene_description(
+    store: Any, assets: list[Any], language: AssetLanguage
+) -> tuple[str, str]:
+    """The scene asset's key and the text that generated its picture, without the ban list."""
+
+    asset = next((a for a in assets if str(getattr(a, "key", "")).startswith("scene:")), None)
+    if asset is None:
+        return "", ""
+    scene = await store.get_scene(asset.key[len("scene:") :])
+    if scene is None:
+        return "", ""
+    base_id = str(getattr(scene, "base_scene_id", "") or "").strip()
+    base = await store.get_scene(base_id) if base_id else None
+    text = build_scene_effective_prompt(scene, base, language)
+    return asset.key, without_scene_heading(text, "禁止元素")
+
+
 async def generate_seedance2_prompt_for_panel(
     *,
     store: Any,
@@ -361,6 +380,12 @@ async def generate_seedance2_prompt_for_panel(
     }
     if video_backend:
         inputs_hash = f"h3:{inputs_hash}"
+        scene_key, scene_text = await _h3_scene_description(store, assets, output_language)
+        if scene_text:
+            assets = [
+                replace(asset, fallback_text=scene_text) if asset.key == scene_key else asset
+                for asset in assets
+            ]
         result = await generate_h3_prompt(
             mode=config.mode,
             beat=prompt_beat,

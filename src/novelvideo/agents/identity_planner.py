@@ -1397,7 +1397,8 @@ Decide one default identity for each character who appears (the stable form that
             attach_language_guard(
                 agent,
                 content_language,
-                lambda output: [item.visual_state for item in output.defaults],
+                lambda output: [item.visual_state for item in output.defaults]
+                + [item.reason for item in output.defaults],
                 fields_hint="visual_state",
             )
             with language_scope(
@@ -1529,7 +1530,8 @@ List the other, non-default identities that have strong textual evidence in this
             attach_language_guard(
                 agent,
                 content_language,
-                lambda output: [item.visual_state for item in output.requirements],
+                lambda output: [item.visual_state for item in output.requirements]
+                + [item.reason for item in output.requirements],
                 fields_hint="visual_state",
             )
             with language_scope(
@@ -1837,7 +1839,9 @@ List the other, non-default identities that have strong textual evidence in this
                 else:
                     updates = {}
                     existing_age_group = getattr(matched, "age_group", "")
-                    if existing_age_group != resolved_age_group:
+                    # Fill only a gap. A re-plan must not erase an age band the
+                    # user (or an earlier plan) set, while keeping its portrait.
+                    if not existing_age_group and resolved_age_group:
                         updates["age_group"] = resolved_age_group
                     if inferred_fish_voice and not getattr(
                         matched, "fish_voice_id", ""
@@ -1937,6 +1941,18 @@ List the other, non-default identities that have strong textual evidence in this
         for ident in char.identities:
             if ident.identity_name == visual_state:
                 return ident
+
+        # 3. Same label up to case, spaces and hyphens ("Middle-aged" vs
+        # "Middle aged"): a rerun must reuse the identity, not create a twin
+        # with its own portrait to generate.
+        def fold(text: str) -> str:
+            return re.sub(r"[\s_\-]+", "", str(text or "")).casefold()
+
+        wanted = fold(visual_state)
+        if wanted:
+            for ident in char.identities:
+                if fold(ident.identity_name) == wanted:
+                    return ident
 
         return None
 

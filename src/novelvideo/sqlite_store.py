@@ -1837,6 +1837,94 @@ class SQLiteStore:
                 # while planning is running, and a whole-row write here would
                 # discard whatever menu landed in between.
                 await self.patch_episode(ep.number, identity_ids=ids)
+        await self._cascade_identity_columns(old_id, new_id)
+
+    async def _cascade_identity_columns(self, old_id: str, new_id: str | None) -> None:
+        """Carry an identity rename (or delete) into the columns besides ``identity_ids``.
+
+        ``identity_default_map_json`` is what the script writer checks against
+        ``identity_ids``; left pointing at the old id it silently falls back to
+        every identity. Sketch colors, prop owners and beat detections hold the
+        same id. Ids are matched exactly, never by prefix: ``林_a`` must not touch
+        ``林_ab``.
+        """
+
+        def swap(value: Any) -> Any:
+            return new_id if value == old_id else value
+
+        db = await self._ensure_db()
+        async with db.execute(
+            "SELECT number, identity_default_map_json, sketch_colors_json, "
+            "prop_menu_json FROM episodes"
+        ) as cursor:
+            episodes = await cursor.fetchall()
+        for row in episodes:
+            updates: Dict[str, str] = {}
+            try:
+                default_map = json.loads(row["identity_default_map_json"] or "{}")
+                sketch = json.loads(row["sketch_colors_json"] or "{}")
+                menu = json.loads(row["prop_menu_json"] or "[]")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(default_map, dict) and old_id in default_map.values():
+                updates["identity_default_map_json"] = json.dumps(
+                    {
+                        k: swap(v)
+                        for k, v in default_map.items()
+                        if not (new_id is None and v == old_id)
+                    },
+                    ensure_ascii=False,
+                )
+            if isinstance(sketch, dict) and old_id in sketch:
+                updates["sketch_colors_json"] = json.dumps(
+                    {
+                        (new_id if k == old_id else k): v
+                        for k, v in sketch.items()
+                        if not (new_id is None and k == old_id)
+                    },
+                    ensure_ascii=False,
+                )
+            if isinstance(menu, list) and any(
+                isinstance(i, dict) and i.get("owner_identity_id") == old_id
+                for i in menu
+            ):
+                updates["prop_menu_json"] = json.dumps(
+                    [
+                        {**i, "owner_identity_id": new_id or ""}
+                        if isinstance(i, dict) and i.get("owner_identity_id") == old_id
+                        else i
+                        for i in menu
+                    ],
+                    ensure_ascii=False,
+                )
+            if not updates:
+                continue
+            assignments = ", ".join(f"{column} = ?" for column in updates)
+            await db.execute(
+                f"UPDATE episodes SET {assignments}, updated_at = datetime('now') "
+                "WHERE number = ?",
+                (*updates.values(), row["number"]),
+            )
+        async with db.execute(
+            "SELECT episode_number, beat_number, detected_identities_json FROM beats"
+        ) as cursor:
+            beats = await cursor.fetchall()
+        for row in beats:
+            try:
+                detected = json.loads(row["detected_identities_json"] or "[]")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(detected, list) or old_id not in detected:
+                continue
+            kept = [swap(i) for i in detected if not (new_id is None and i == old_id)]
+            await db.execute(
+                "UPDATE beats SET detected_identities_json = ?, "
+                "updated_at = datetime('now') "
+                "WHERE episode_number = ? AND beat_number = ?",
+                (json.dumps(kept, ensure_ascii=False), row["episode_number"], row["beat_number"]),
+            )
+        await db.commit()
+        await self.load_graph_state()
 
     async def update_character_identity(
         self,

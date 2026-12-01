@@ -393,3 +393,30 @@ async def test_delete_prop_removes_it_from_episode_menus(store, tmp_path):
     assert await store.delete_prop("怀表")
 
     assert [item["prop_id"] for item in _read_refs(project_dir)["prop_menu"]] == ["路灯"]
+
+
+@pytest.mark.asyncio
+async def test_identity_rename_carries_into_default_map_colors_and_props(store, tmp_path):
+    from novelvideo.models import CharacterIdentity
+
+    project_dir = tmp_path / "user" / "project"
+    char = NovelCharacter(name="林小满")
+    char.identities = [
+        CharacterIdentity(
+            character_name="林小满", identity_name="casual", identity_id="林小满_casual"
+        )
+    ]
+    await store.add_character(char)
+    _seed_episode_and_beat(project_dir, "林小满")
+    await store.load_graph_state()
+
+    await store.update_character_identity(
+        "林小满", "林小满_casual", identity_name="formal"
+    )
+
+    refs = _read_refs(project_dir)
+    assert refs["identity_ids"] == ["林小满_formal"]
+    assert refs["identity_default_map"] == {"林小满": "林小满_formal"}
+    assert refs["sketch_colors"] == {"林小满_formal": "#ff0000"}
+    assert refs["detected_identities"] == ["林小满_formal"]
+    assert refs["prop_menu"][0]["owner_identity_id"] == "林小满_formal"

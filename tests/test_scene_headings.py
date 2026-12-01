@@ -167,3 +167,12 @@ async def test_create_scene_response_shows_the_stored_headings(tmp_path, monkeyp
         await store.close()
 
     assert response["data"].environment_prompt == ENGLISH
+
+
+def test_headings_are_recognised_whatever_their_capitalisation():
+    from novelvideo.scene_headings import SCENE_HEADING_RE, scene_heading_key
+
+    for written in ("Front:", "FRONT:", "front:", "Materials/Style:"):
+        match = SCENE_HEADING_RE.search(written)
+        assert match is not None, written
+        assert scene_heading_key(match.group("marker")) in {"正面", "材质/风格"}

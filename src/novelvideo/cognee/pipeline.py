@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import logging
 import hashlib
 import json
 import re
@@ -912,6 +913,12 @@ def _ensure_directional_environment_prompt(
     text = str(prompt or "").strip()
     if _has_required_scene_environment_headings(text):
         return normalize_scene_environment_prompt(text)
+    logging.getLogger(__name__).warning(
+        "Scene %r: the model's environment prompt lacked the required headings; "
+        "using the boilerplate contract (%d chars received)",
+        scene_name,
+        len(text),
+    )
     # Evidence comes from the script, never from the prompt that just failed
     # validation. Quoting a rejected description back as "原文证据" produced a
     # self-referential contract that cited itself as its own source.

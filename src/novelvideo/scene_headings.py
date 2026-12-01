@@ -33,16 +33,19 @@ _MARKERS = "|".join(re.escape(marker) for marker in _KEY_BY_MARKER)
 
 # A heading may open the text or follow a newline or a sentence break. Models routinely
 # emit the whole contract on one line, so line starts alone are not enough.
+# Case-insensitive: the model writes "Front:" as often as "FRONT:", and a heading it
+# wrote correctly must not be discarded for its capitalisation.
 SCENE_HEADING_RE = re.compile(
-    r"(?P<lead>(?:^|[\n。；;]|\.(?=[ \t]))[ \t]*)(?P<marker>" + _MARKERS + r")[ \t]*[:：][ \t]*"
+    r"(?P<lead>(?:^|[\n。；;]|\.(?=[ \t]))[ \t]*)(?P<marker>" + _MARKERS + r")[ \t]*[:：][ \t]*",
+    re.IGNORECASE,
 )
 # Any occurrence, for removing markers from text before inspecting the bodies.
-SCENE_HEADING_MARKER_RE = re.compile(r"(?:" + _MARKERS + r")\s*[:：]")
+SCENE_HEADING_MARKER_RE = re.compile(r"(?:" + _MARKERS + r")\s*[:：]", re.IGNORECASE)
 
 
 def scene_heading_key(marker: str) -> str:
     """The section key for a marker written in either language."""
-    return _KEY_BY_MARKER[marker]
+    return _KEY_BY_MARKER.get(marker) or _KEY_BY_MARKER[marker.upper()]
 
 
 def localize_scene_headings(text: str, language: AssetLanguage) -> str:

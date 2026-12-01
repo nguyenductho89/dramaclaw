@@ -3293,6 +3293,22 @@ class SQLiteStore:
             await db.rollback()
             raise
 
+    async def reset_scene_analysis(self) -> None:
+        """Forget every stored scene-build result so the next build asks the model again.
+
+        Only the scene stages' cache rows go: the normalized blocks, each scene's
+        environment description and the location adjudication. Character caches
+        share the table and are left alone, and so are the scenes themselves — a
+        build still adds only what is missing.
+        """
+        db = await self._ensure_db()
+        await db.execute(
+            """DELETE FROM story_analysis_item_cache
+               WHERE artifact_type IN
+                 ('scene_blocks', 'scene_environment', 'scene_adjudication')"""
+        )
+        await db.commit()
+
     async def replace_entity_evidence(
         self, run_id: str, entity_type: str, entity_id: str, evidence: list[dict]
     ) -> None:

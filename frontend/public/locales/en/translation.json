@@ -2784,7 +2784,10 @@
     "scenes": {
       "title": "Scenes",
       "count": "{{count}} scenes",
-      "build": "Build from graph",
+      "build": "Build scenes",
+      "rebuildFresh": "Clear cache and rebuild",
+      "rebuildFreshTitle": "Clear cached scene results?",
+      "rebuildFreshDescription": "This discards the stored model answers for scene building and asks the model again. Scenes that already exist are kept as they are; only missing scenes are added.",
       "buildDisabledByDerivedScenes": "Derived scenes exist. Full rebuild is disabled.",
       "newScene": "New scene",
       "newPlate": "Add scene variant",

@@ -2784,7 +2784,10 @@
     "scenes": {
       "title": "Cenas",
       "count": "{{count}} cenas",
-      "build": "Criar a partir do grafo",
+      "build": "Criar cenas",
+      "rebuildFresh": "Limpar cache e recriar",
+      "rebuildFreshTitle": "Limpar o cache das cenas?",
+      "rebuildFreshDescription": "Isto descarta as respostas do modelo guardadas para a criação de cenas e consulta o modelo de novo. As cenas existentes são mantidas; só as que faltam são adicionadas.",
       "buildDisabledByDerivedScenes": "Existem cenas derivadas. A reconstrução completa está desativada.",
       "newScene": "Nova cena",
       "newPlate": "Adicionar variante de cena",

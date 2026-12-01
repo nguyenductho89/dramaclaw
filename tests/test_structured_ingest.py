@@ -672,3 +672,27 @@ async def test_reset_character_analysis_forgets_character_results_only(
     assert await store.get_analysis_item_cache("character_appearance", ["a"]) == {}
     assert await store.get_analysis_item_cache("character_narrator", ["b"]) == {}
     assert await store.get_analysis_item_cache("scene_environment", ["c"]) == {"c": "1"}
+
+
+async def test_reset_scene_analysis_forgets_scene_results_only(structured_project):
+    from novelvideo.cognee.pipeline import (
+        SCENE_BLOCKS_CACHE_TYPE,
+        SCENE_ENRICHMENT_CACHE_TYPE,
+    )
+    from novelvideo.structured_extraction import SCENE_ADJUDICATION_CACHE_TYPE
+
+    store, _ = structured_project
+    scene_types = (
+        SCENE_BLOCKS_CACHE_TYPE,
+        SCENE_ENRICHMENT_CACHE_TYPE,
+        SCENE_ADJUDICATION_CACHE_TYPE,
+    )
+    for index, artifact_type in enumerate(scene_types):
+        await store.save_analysis_item_cache(artifact_type, {f"s{index}": "1"})
+    await store.save_analysis_item_cache("character_appearance", {"a": "1"})
+
+    await store.reset_scene_analysis()
+
+    for index, artifact_type in enumerate(scene_types):
+        assert await store.get_analysis_item_cache(artifact_type, [f"s{index}"]) == {}
+    assert await store.get_analysis_item_cache("character_appearance", ["a"]) == {"a": "1"}

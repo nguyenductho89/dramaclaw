@@ -27,6 +27,7 @@ from novelvideo.api.deps import (
     make_static_url_for_context,
 )
 from novelvideo.api.schemas import (
+    BuildScenesRequest,
     PanoViewerCorrection,
     SceneCreate,
     ScenePanoGenerateRequest,
@@ -1351,7 +1352,11 @@ async def delete_scene(
 
 
 @router.post("/projects/{project}/scenes/build")
-async def build_scenes(project: str, user: dict = Depends(get_api_user)):
+async def build_scenes(
+    project: str,
+    body: BuildScenesRequest | None = None,
+    user: dict = Depends(get_api_user),
+):
     ctx, username, project_name, project_dir, output_dir, store = (
         await _resolve_scene_project(
             project,
@@ -1386,7 +1391,7 @@ async def build_scenes(project: str, user: dict = Depends(get_api_user)):
             task_type="build_scenes",
             queue_kind="default",
             episode=0,
-            payload={"output_dir": output_dir},
+            payload={"output_dir": output_dir, "fresh": bool(body and body.fresh)},
         )
         return {
             "ok": True,

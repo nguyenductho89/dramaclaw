@@ -112,10 +112,13 @@ async def _run_build_characters(
 def run_build_scenes(
     envelope: dict[str, Any], ctx: ProjectContext
 ) -> dict[str, Any] | None:
-    return _run_async(_run_build_scenes(ctx), envelope, "build_scenes")
+    fresh = bool((envelope.get("payload") or {}).get("fresh"))
+    return _run_async(_run_build_scenes(ctx, fresh=fresh), envelope, "build_scenes")
 
 
-async def _run_build_scenes(ctx: ProjectContext) -> dict[str, Any]:
+async def _run_build_scenes(
+    ctx: ProjectContext, *, fresh: bool = False
+) -> dict[str, Any]:
     require_imported_novel(ctx.output_dir)
     # The API rejects at enqueue; this is the final defence against state races
     # and producers that never went through HTTP. Only a *running* planner
@@ -140,6 +143,8 @@ async def _run_build_scenes(ctx: ProjectContext) -> dict[str, Any]:
         if is_structured_pipeline(ctx.state_dir):
             from novelvideo.structured_builders import build_scenes_structured
 
+            if fresh:
+                await store.reset_scene_analysis()
             return await build_scenes_structured(
                 store, on_progress=on_progress, on_log=on_log
             )

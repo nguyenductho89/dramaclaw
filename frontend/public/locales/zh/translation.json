@@ -2784,7 +2784,10 @@
     "scenes": {
       "title": "场景管理",
       "count": "{{count}} 个场景",
-      "build": "从图谱构建",
+      "build": "构建场景",
+      "rebuildFresh": "清除缓存并重建",
+      "rebuildFreshTitle": "清除场景缓存？",
+      "rebuildFreshDescription": "将丢弃已保存的场景构建结果并重新请求模型。已存在的场景保持不变，只会补充缺失的场景。",
       "buildDisabledByDerivedScenes": "当前存在派生场景，暂不支持全量重建。",
       "newScene": "新建场景",
       "newPlate": "添加场景变体",

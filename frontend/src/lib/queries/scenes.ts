@@ -244,10 +244,10 @@ export function useDeleteScene(project: string) {
 export function useBuildScenes(project: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () =>
+    mutationFn: (options?: { fresh?: boolean }) =>
       jsonWithBackendError<TaskResponse | ErrorResponse>(
         api.post(p`api/v1/projects/${project}/scenes/build`, {
-          json: {},
+          json: options?.fresh ? { fresh: true } : {},
           throwHttpErrors: false,
         }),
       ),

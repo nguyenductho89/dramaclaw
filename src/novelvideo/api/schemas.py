@@ -2553,6 +2553,11 @@ class BuildCharactersRequest(BaseModel):
     fresh: bool = False
 
 
+class BuildScenesRequest(BaseModel):
+    # Forget the stored scene-build results first, so the model is asked again.
+    fresh: bool = False
+
+
 class CharacterImageSelectionRequest(BaseModel):
     character_image_selection: str
 

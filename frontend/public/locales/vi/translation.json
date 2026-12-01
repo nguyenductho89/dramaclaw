@@ -2667,7 +2667,10 @@
     "scenes": {
       "title": "Bối cảnh",
       "count": "{{count}} bối cảnh",
-      "build": "Dựng từ sơ đồ",
+      "build": "Dựng bối cảnh",
+      "rebuildFresh": "Xoá cache và dựng lại",
+      "rebuildFreshTitle": "Xoá cache dựng bối cảnh?",
+      "rebuildFreshDescription": "Thao tác này bỏ các kết quả model đã lưu cho việc dựng bối cảnh và hỏi lại model. Bối cảnh đã có được giữ nguyên; chỉ bổ sung bối cảnh còn thiếu.",
       "buildDisabledByDerivedScenes": "Đã có bối cảnh phái sinh. Không thể dựng lại toàn bộ.",
       "newScene": "Bối cảnh mới",
       "newPlate": "Thêm biến thể bối cảnh",

@@ -100,6 +100,33 @@ def test_normalize_strips_punctuation_noise_without_altering_the_name():
     assert normalize_character_name("林 默") == "林 默"
 
 
+def test_normalize_drops_a_speaker_extension():
+    assert normalize_character_name("MOM (PHONE)") == "MOM"
+    assert normalize_character_name("MAYA (V.O.):") == "MAYA"
+    assert normalize_character_name("林默（画外音）") == "林默"
+    assert normalize_character_name("MOM (PHONE") == "MOM"
+    # Nothing but the parenthetical: keep its content rather than return "".
+    assert normalize_character_name("(PHONE)") == "PHONE"
+
+
+def test_a_speaker_cue_merges_into_the_bare_name():
+    text_a = "MOM: Maya?"
+    text_b = "MOM (PHONE): Where are you, sweetheart?"
+    outcomes = [
+        (
+            _chunk(text_a, chunk_id="c0"),
+            ChunkCharacterOutput(characters=[_candidate("MOM", quotes=[text_a])]),
+        ),
+        (
+            _chunk(text_b, chunk_id="c1", start=50),
+            ChunkCharacterOutput(characters=[_candidate("MOM (PHONE)", quotes=[text_b])]),
+        ),
+    ]
+    merged = merge_character_candidates(outcomes)
+    assert [item.name for item in merged] == ["MOM"]
+    assert len(merged[0].evidence) == 2
+
+
 def test_titles_and_kinship_terms_are_generic():
     for term in ("母亲", "陛下", "医生", "他", "少年"):
         assert is_generic_address(term)
@@ -1664,6 +1691,18 @@ async def test_a_completed_build_replays_without_any_model_call(
 
     assert extraction.calls == [], "chunks were re-extracted"
     assert adjudicator.calls == 1, "adjudication ran again on a finished build"
+
+    # A cast stored under the old normalization ("MOM (PHONE") is not replayed.
+    run =await structured_builders._current_run(
+        store,
+        structured_builders.require_imported_novel(store.project_dir),
+        structured_builders.spine_template_for(store),
+    )
+    stale = [{"name": "林默 (PHONE", "aliases": [], "gender": "", "description": "", "evidence": []}]
+    await store.save_analysis_artifact(run["run_id"], "characters", json.dumps(stale))
+    await structured_builders.build_characters_structured(store)
+
+    assert adjudicator.calls == 2, "a cast with stale names was replayed"
 
 
 async def test_replaying_a_build_cannot_split_an_alias_back_into_a_character(

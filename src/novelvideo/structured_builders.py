@@ -50,6 +50,7 @@ async def build_characters_structured(
         ChunkCharacterOutput,
         MergedCharacter,
         extract_characters_from_chunks,
+        normalize_character_name,
     )
 
     def report(progress: float, task: MessageLike) -> None:
@@ -127,6 +128,13 @@ async def build_characters_structured(
             try:
                 payload = json.loads(stored)
             except ValueError:
+                payload = None
+            # A cast stored before name normalization changed (e.g. "MOM (PHONE"
+            # kept as its own character) must be adjudicated again, not replayed.
+            if payload and any(
+                normalize_character_name(item["name"]) != item["name"]
+                for item in payload
+            ):
                 payload = None
             if payload:
                 log(

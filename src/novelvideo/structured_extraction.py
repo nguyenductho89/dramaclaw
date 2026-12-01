@@ -278,9 +278,21 @@ async def _run_structured(agent: Any, prompt: str) -> Any:
             ) from exc
 
 
+# The closing bracket is optional: older builds stored "MOM (PHONE".
+_SPEAKER_EXTENSION_RE = re.compile(r"\s*[（(][^（）()]*[）)]?\s*[：:]?\s*$")
+
+
 def normalize_character_name(value: str) -> str:
-    """Collapse spacing and punctuation noise without altering the name."""
+    """Collapse spacing and punctuation noise without altering the name.
+
+    A trailing parenthetical is a speaker extension, not part of the name:
+    "MOM (PHONE)", "MAYA (V.O.)", "林默（画外音）" all name the same person as
+    the bare form. Stripping only the brackets used to leave "MOM (PHONE".
+    """
     cleaned = (value or "").replace("　", " ").strip()
+    without_extension = _SPEAKER_EXTENSION_RE.sub("", cleaned)
+    if without_extension.strip():
+        cleaned = without_extension
     cleaned = cleaned.strip("：:，,。.、·「」『』\"'()（）【】[]")
     return " ".join(cleaned.split())
 

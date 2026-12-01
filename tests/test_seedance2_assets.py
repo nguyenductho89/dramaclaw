@@ -969,3 +969,61 @@ def test_first_frame_mode_ignores_include_render(tmp_path):
         include_render=False,
     )
     assert selected_reference_paths(assets, "image_url") == [str(frame)]
+
+
+def _reverse_assets(tmp_path, *, include, scene_dirs, time_of_day=None):
+    from novelvideo.seedance2_i2v.assets import build_seedance2_project_assets
+
+    project_dir = tmp_path / "output" / "alice" / "project"
+    for name, filename in scene_dirs:
+        _write_png(project_dir / "assets" / "scenes" / name / filename)
+    beat = {"beat_number": 1, "scene_ref": {"scene_id": "客厅"}}
+    if time_of_day:
+        beat["time_of_day"] = time_of_day
+    return build_seedance2_project_assets(
+        project_output=project_dir,
+        state_dir=_chinese_state_dir(tmp_path),
+        episode=1,
+        beat=beat,
+        mode=Seedance2I2VMode.MULTIMODAL_REFERENCE,
+        include_render=False,
+        include_scene_reverse=include,
+    ), project_dir
+
+
+def test_scene_reverse_master_is_sent_after_the_master_only_when_asked_and_present(tmp_path):
+    assets, project_dir = _reverse_assets(
+        tmp_path,
+        include=True,
+        scene_dirs=[("客厅", "master.png"), ("客厅", "reverse_master.png")],
+    )
+
+    scene_keys = [a.key for a in assets if a.key.startswith("scene")]
+    assert scene_keys == ["scene:客厅", "scene_reverse:客厅"]
+    reverse = next(a for a in assets if a.key.startswith("scene_reverse:"))
+    assert reverse.path == project_dir / "assets" / "scenes" / "客厅" / "reverse_master.png"
+    assert reverse.selected and reverse.request_field == "reference_images"
+    assert reverse.reference_label == "图片2"
+    assert reverse.label == "场景反打锚点 · 客厅"
+
+
+def test_scene_reverse_master_is_left_out_by_default_and_when_missing(tmp_path):
+    with_files = [("客厅", "master.png"), ("客厅", "reverse_master.png")]
+    off, _ = _reverse_assets(tmp_path / "a", include=False, scene_dirs=with_files)
+    missing, _ = _reverse_assets(tmp_path / "b", include=True, scene_dirs=[("客厅", "master.png")])
+
+    assert not any(a.key.startswith("scene_reverse:") for a in off)
+    assert not any(a.key.startswith("scene_reverse:") for a in missing)
+
+
+def test_a_time_plate_uses_the_reverse_master_of_its_base_scene(tmp_path):
+    assets, project_dir = _reverse_assets(
+        tmp_path,
+        include=True,
+        scene_dirs=[("客厅", "master.png"), ("客厅", "reverse_master.png"), ("客厅_夜", "master.png")],
+        time_of_day="夜晚",
+    )
+
+    reverse = next(a for a in assets if a.key.startswith("scene_reverse:"))
+    assert reverse.key == "scene_reverse:客厅_夜"
+    assert reverse.path == project_dir / "assets" / "scenes" / "客厅" / "reverse_master.png"

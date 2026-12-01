@@ -44,6 +44,7 @@ from novelvideo.utils.source_language import (
     project_asset_language,
 )
 from novelvideo.utils.path_resolver import canonical_scene_master_path
+from novelvideo.utils.path_resolver import canonical_scene_reverse_master_path
 from novelvideo.utils.path_resolver import canonical_prop_reference_path
 
 MIN_REFERENCE_ASPECT_RATIO = 0.4
@@ -355,6 +356,8 @@ _ASSET_TEXT: dict[str, dict[str, str]] = {
         "episode_prop_note": "剧集道具使用道具提示词约束造型、材质和细节。",
         "scene": "场景锚点",
         "scene_note": "用于约束场景结构、材质和空间关系。",
+        "scene_reverse": "场景反打锚点",
+        "scene_reverse_note": "同一场景同一机位转 180° 的反向视角，用于约束镜头身后的空间。",
         "dialogue_voice_note": "Seedance 2.0 多参考模式只发送角色参考声线，不预生成台词音频。",
         "narration_voice_note": "Seedance 2.0 解说只发送参考声线，不预生成解说音频。",
     },
@@ -376,6 +379,8 @@ _ASSET_TEXT: dict[str, dict[str, str]] = {
         "episode_prop_note": "The prop prompt constrains the shape, material and detail of an episode prop.",
         "scene": "Scene anchor",
         "scene_note": "Constrains the scene's structure, materials and spatial relations.",
+        "scene_reverse": "Scene reverse anchor",
+        "scene_reverse_note": "The same location from the same camera position turned 180 degrees: the space behind the master view.",
         "dialogue_voice_note": "Seedance 2.0 multi-reference mode sends only the character's reference voice; dialogue audio is not pre-generated.",
         "narration_voice_note": "Seedance 2.0 narration sends only the reference voice; narration audio is not pre-generated.",
     },
@@ -426,6 +431,23 @@ def _beat_scene_asset(
         if base_path.exists():
             return scene_ref.scene_id, base_path
     return scene_label, scene_path
+
+
+def _beat_scene_reverse_path(project_output: Path, beat: dict[str, Any], location: str) -> Path | None:
+    """The scene's reverse master (the view behind the master camera) if it exists.
+
+    A plate or variant without a reverse of its own uses the one of its base scene, the way
+    its master falls back to the base master.
+    """
+    names = [location]
+    scene_ref = beat_scene_ref(beat)
+    if scene_ref and scene_ref.scene_id not in names:
+        names.append(scene_ref.scene_id)
+    for name in names:
+        path = canonical_scene_reverse_master_path(project_output, name)
+        if path.exists():
+            return path
+    return None
 
 
 def _read_png_size(path: Path) -> tuple[int, int] | None:
@@ -916,11 +938,14 @@ def build_seedance2_project_assets(
     characters: list[Any] | None = None,
     prop_menu: list[Any] | None = None,
     include_render: bool = True,
+    include_scene_reverse: bool = False,
 ) -> list[Seedance2ResolvedAsset]:
     """Resolve project assets in the order used for Seedance 2.0 requests.
 
     ``include_render=False`` drops the beat's render from multi-reference mode (H3 Shots builds
     the shot from identity/scene/prop/audio assets only); first-frame modes ignore it.
+    ``include_scene_reverse=True`` (H3) also sends the scene's reverse master when one exists, so
+    the video model sees the space behind the master camera instead of guessing it.
     """
 
     beat_num = int(beat.get("beat_number") or 0)
@@ -1163,6 +1188,17 @@ def build_seedance2_project_assets(
         request_field="reference_images",
         note=text("scene_note"),
     )
+    if include_scene_reverse and (
+        reverse_path := _beat_scene_reverse_path(project_output, beat, location)
+    ):
+        add_image(
+            key=f"scene_reverse:{location}",
+            label=f"{text('scene_reverse')} · {location}",
+            path=reverse_path,
+            selected=True,
+            request_field="reference_images",
+            note=text("scene_reverse_note"),
+        )
 
     audio_type = normalize_seedance2_audio_type(beat)
     if audio_type == "dialogue":

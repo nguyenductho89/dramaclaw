@@ -358,6 +358,7 @@ async def generate_seedance2_prompt_for_panel(
         next_beat=next_beat,
         prop_menu=prop_menu,
         include_render=not config.h3_assets_only,
+        include_scene_reverse=bool(video_backend),
     )
     _append_seedance2_user_reference_assets(assets, config)
     initial_prompt = _seedance2_initial_prompt(beat)
@@ -471,6 +472,7 @@ def prepare_h3_beat_request(
         next_beat=next_beat,
         prop_menu=prop_menu,
         include_render=not config.h3_assets_only,
+        include_scene_reverse=True,
     )
     _append_seedance2_user_reference_assets(assets, config)
     if review_h3_prompt(final_prompt, assets):
@@ -1004,6 +1006,7 @@ def build_seedance2_video_panel_state(
         prop_menu=prop_menu,
         state_dir=state_dir,
         include_render=not assets_only,
+        include_scene_reverse=assets_only,
     )
     _append_seedance2_user_reference_assets(assets, config)
     prompt_source = config.prompt_source or "saved"

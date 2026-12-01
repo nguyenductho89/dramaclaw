@@ -1385,6 +1385,7 @@ def _seedance2_status_response(
 ) -> dict[str, Any]:
     from novelvideo.seedance2_i2v.panel_service import (
         build_seedance2_video_panel_state,
+        seedance2_prompt_inputs_stale,
     )
     from novelvideo.utils.path_resolver import PathResolver
 
@@ -1468,9 +1469,8 @@ def _seedance2_status_response(
                 "has_guidance": bool(str(state.prompt_guidance or "").strip()),
                 "text_overlay_enabled": bool((state.text_overlay or {}).get("enabled")),
                 "text_overlay": state.text_overlay or {},
-                "inputs_stale": bool(
-                    state.prompt_inputs_hash
-                    and state.prompt_inputs_hash != state.current_prompt_inputs_hash
+                "inputs_stale": seedance2_prompt_inputs_stale(
+                    state.prompt_inputs_hash, state.current_prompt_inputs_hash
                 ),
             },
             "assets": {

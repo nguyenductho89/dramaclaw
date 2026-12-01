@@ -1276,12 +1276,23 @@ def _seedance2_prompt_inputs_hash(
     )
 
 
+def seedance2_prompt_inputs_stale(saved_hash: str, current_hash: str) -> bool:
+    """Whether the inputs changed since the prompt was generated.
+
+    An H3 prompt stores its hash with an ``h3:`` prefix that marks the backend; the status
+    side computes the plain hash, so the prefix is dropped before comparing.
+    """
+
+    saved = str(saved_hash or "").removeprefix("h3:")
+    return bool(saved) and saved != current_hash
+
+
 def _seedance2_prompt_status(config: Any, current_hash: str) -> str:
     if not str(config.final_prompt or "").strip():
         return "未生成"
     if str(config.prompt_source or "") in {"manual", "edited"}:
         return "已手动编辑"
-    if config.prompt_inputs_hash and config.prompt_inputs_hash != current_hash:
+    if seedance2_prompt_inputs_stale(config.prompt_inputs_hash, current_hash):
         return "Prompt 已过期"
     if config.prompt_source == "generated":
         return "AI 生成"

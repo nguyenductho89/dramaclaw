@@ -797,3 +797,13 @@ async def test_generate_keeps_the_best_ai_answer_instead_of_the_draft_when_retri
 
     assert calls == h3_prompt.H3_COMPOSE_ATTEMPTS
     assert result.used_ai and result.prompt == answers[0]
+
+
+def test_an_h3_hash_is_compared_without_its_backend_prefix():
+    from novelvideo.seedance2_i2v.panel_service import seedance2_prompt_inputs_stale
+
+    assert not seedance2_prompt_inputs_stale("h3:abc", "abc")
+    assert not seedance2_prompt_inputs_stale("abc", "abc")
+    assert seedance2_prompt_inputs_stale("h3:abc", "def")
+    assert seedance2_prompt_inputs_stale("abc", "def")
+    assert not seedance2_prompt_inputs_stale("", "def")

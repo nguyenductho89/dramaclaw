@@ -1479,3 +1479,11 @@ async def test_sqlite_store_close_waits_for_inflight_operation(tmp_path, monkeyp
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_estimated_duration_follows_the_project_language():
+    from novelvideo.utils.speech_duration import estimate_speech_seconds
+
+    assert estimate_speech_seconds("Hello? Is anyone here?", "en") == 4 / 2.5
+    assert estimate_speech_seconds("测试", "zh") == 2 / 4.0
+    assert estimate_speech_seconds("", "en") == 0.0

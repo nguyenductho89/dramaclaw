@@ -692,3 +692,37 @@ async def test_scene_description_is_empty_without_a_scene_asset_or_record():
 
     assert await _h3_scene_description(_SceneStore(), [_image(1, "identity:Maya")], "en") == ("", "")
     assert await _h3_scene_description(_SceneStore(), [_image(1, "scene:Missing")], "en") == ("", "")
+
+
+@pytest.mark.parametrize(
+    ("beat", "language", "expected"),
+    [
+        ({}, "en", 4),
+        ({"narration_segment": "Hello? Is anyone here?"}, "en", 4),
+        ({"narration_segment": " ".join(["word"] * 20)}, "en", 9),
+        ({"narration_segment": "word " * 100}, "en", 15),
+        ({"dialogue": "你" * 20}, "zh", 6),
+    ],
+)
+def test_min_duration_covers_the_spoken_line(beat, language, expected):
+    assert h3_prompt.h3_min_duration(beat, language) == expected
+
+
+def test_prepare_extends_the_clip_to_fit_a_long_spoken_line(monkeypatch):
+    import json
+
+    long_line = " ".join(["word"] * 20)
+    out = _prepare(
+        monkeypatch,
+        [_image(1, "first_frame")],
+        {"mode": "multimodal_reference", "final_prompt": "<Picture 1> prompt", "duration": 4},
+        beat={
+            "beat_number": 3,
+            "narration_segment": long_line,
+            "seedance2_config_json": json.dumps(
+                {"mode": "multimodal_reference", "final_prompt": "<Picture 1> prompt", "duration": 4}
+            ),
+        },
+    )
+
+    assert out["duration"] == 9

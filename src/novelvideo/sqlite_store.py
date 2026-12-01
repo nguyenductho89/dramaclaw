@@ -22,6 +22,7 @@ from rich.console import Console
 
 from novelvideo.scene_headings import localize_scene_headings
 from novelvideo.utils.language_guard import retry_on_foreign_han
+from novelvideo.utils.speech_duration import estimate_speech_seconds
 from novelvideo.utils.source_language import (
     AssetLanguage,
     asset_language_instruction,
@@ -2830,6 +2831,7 @@ class SQLiteStore:
             primary = int(order) if order is not None else int(b.beat_number) * 10
             return (primary, int(b.beat_number))
 
+        language = project_asset_language(self.state_dir)
         for b in sorted(beats, key=_order_key):
             result.append(
                 {
@@ -2840,7 +2842,7 @@ class SQLiteStore:
                     "scene_ref": (
                         b.scene_ref.model_dump() if getattr(b, "scene_ref", None) else None
                     ),
-                    "estimated_duration": len(b.narration or "") / 4.0,
+                    "estimated_duration": estimate_speech_seconds(b.narration, language),
                     "audio_type": b.audio_type,
                     "speaker": b.speaker,
                     "speaker_kind": getattr(b, "speaker_kind", "character"),

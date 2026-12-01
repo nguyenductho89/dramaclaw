@@ -32,6 +32,7 @@ from novelvideo.seedance2_i2v.prompt import (
     normalize_seedance2_editor_prompt,
 )
 from novelvideo.time_of_day import time_of_day_label
+from novelvideo.utils.speech_duration import estimate_speech_seconds
 from novelvideo.utils.source_language import DEFAULT_ASSET_LANGUAGE, AssetLanguage
 
 H3_FPS = 24
@@ -41,6 +42,7 @@ H3_MAX_IMAGES = 9
 H3_MAX_AUDIOS = 3
 H3_MIN_CUT_GAP_SECONDS = 1.2
 H3_COMPOSE_ATTEMPTS = 3
+H3_SPEECH_PAD_SECONDS = 1.0
 # Panel layout of the sheets the app generates: identity (nanobanana_character) and prop (nanobanana_prop).
 H3_SHEET_PANELS = {
     "identity:": "4 panels from left to right: face close-up, front full body, three-quarter full body, back full body",
@@ -105,6 +107,14 @@ def h3_effective_duration(seconds: int | float | str | None) -> float:
     value = min(max(value, H3_MIN_SECONDS), H3_MAX_SECONDS)
     frames = 17 * math.ceil((value * H3_FPS - 5) / 17) + 5
     return round(frames / H3_FPS, 4)
+
+
+def h3_min_duration(beat: dict[str, Any], language: AssetLanguage = DEFAULT_ASSET_LANGUAGE) -> int:
+    """Whole seconds the clip needs so the beat's spoken line is not cut off (4..15)."""
+
+    speech = estimate_speech_seconds(_beat_spoken_text(beat), language)
+    needed = math.ceil(speech + H3_SPEECH_PAD_SECONDS) if speech else H3_MIN_SECONDS
+    return min(max(needed, H3_MIN_SECONDS), H3_MAX_SECONDS)
 
 
 def h3_reference_label(label: Any) -> str:

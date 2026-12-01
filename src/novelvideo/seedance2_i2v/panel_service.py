@@ -39,6 +39,7 @@ from novelvideo.seedance2_i2v.h3_prompt import (
     H3_RATIO_OPTIONS,
     H3_SUPPORTED_MODES,
     generate_h3_prompt,
+    h3_min_duration,
     h3_reference_label,
     review_h3_prompt,
     select_h3_reference_assets,
@@ -367,6 +368,8 @@ async def generate_seedance2_prompt_for_panel(
     ).strip()
     prompt_beat = _beat_with_seedance2_initial_prompt(beat, initial_prompt)
     output_language = language or project_asset_language(state_dir)
+    if video_backend:
+        config.duration = max(config.duration, h3_min_duration(prompt_beat, output_language))
     inputs_hash = _seedance2_prompt_inputs_hash(
         config=config,
         beat=prompt_beat,
@@ -477,7 +480,10 @@ def prepare_h3_beat_request(
         raise ValueError("MiniMax H3 需要至少一张参考图")
     config.final_prompt = final_prompt
     config.duration = min(
-        max(int(math.ceil(float(config.duration or duration or H3_MIN_SECONDS))), H3_MIN_SECONDS),
+        max(
+            int(math.ceil(float(config.duration or duration or H3_MIN_SECONDS))),
+            h3_min_duration(beat, project_asset_language(state_dir)),
+        ),
         H3_MAX_SECONDS,
     )
     chosen_ratio = str(ratio or config.ratio or "").strip()

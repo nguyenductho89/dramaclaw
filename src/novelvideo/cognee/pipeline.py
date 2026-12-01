@@ -1266,7 +1266,14 @@ def is_cacheable_scene_prompt(prompt: str) -> bool:
     text = str(prompt or "")
     if any(fingerprint in text for fingerprint in SCENE_FALLBACK_FINGERPRINTS):
         return False
-    return _has_required_scene_environment_headings(text)
+    if not _has_required_scene_environment_headings(text):
+        return False
+    # An English answer accepted only because the retries ran out still has the
+    # defect the validator named (too short, animated state). Publishing it is
+    # the lesser evil; freezing it into the cache is not.
+    if re.match(r"\s*FRONT\s*:", text, re.IGNORECASE) and _scene_prompt_quality_issues(text):
+        return False
+    return True
 
 
 def scene_from_cache_payload(payload: str) -> NovelScene | None:

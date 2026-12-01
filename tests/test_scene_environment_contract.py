@@ -193,3 +193,12 @@ def test_animated_effects_are_flagged_outside_forbidden_only():
         _scene_prompt_quality_issues(_contract(LONG, forbidden="No flickering lights."))
         == []
     )
+
+
+def test_an_english_prompt_with_quality_issues_is_not_cached():
+    from novelvideo.cognee.pipeline import is_cacheable_scene_prompt
+
+    short = "\n".join(
+        f"{h}: A plain wall." for h in ("FRONT", "LEFT", "RIGHT", "BACK")
+    ) + "\nLIGHTING: Soft.\nMATERIALS/STYLE: Concrete.\nFORBIDDEN: People."
+    assert not is_cacheable_scene_prompt(short)

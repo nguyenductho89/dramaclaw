@@ -823,3 +823,59 @@ def test_soft_issues_flag_a_bare_speaker_name_but_accept_the_subject_form():
 
 def test_system_prompt_ties_directions_to_the_beat_and_scene():
     assert "never \"up\" or \"down\" by guess" in h3_prompt.H3_COMPOSER_SYSTEM_PROMPT
+
+
+def test_composer_task_carries_the_scene_view_observation():
+    task = h3_prompt.build_h3_prompt_composer_task(
+        mode=Seedance2I2VMode.MULTIMODAL_REFERENCE,
+        beat={"visual_description": "A woman descends."},
+        assets=[_image(1, "scene:stairs")],
+        text_overlay={},
+        prompt_guidance="",
+        draft_prompt="draft",
+        duration=5,
+        scene_view_observation='{"viewing_direction": "looking up a staircase"}',
+    )
+
+    assert '"scene_view_observation": "{\\"viewing_direction\\": \\"looking up a staircase\\"}"' in task
+    assert "scene_view_observation is set" in task
+    assert "scene_view_observation, when present" in h3_prompt.H3_COMPOSER_SYSTEM_PROMPT
+
+
+async def test_scene_view_is_observed_once_per_picture_and_only_for_a_scene(monkeypatch, tmp_path):
+    from novelvideo.director_world import scene_analysis_gateway
+
+    picture = tmp_path / "master.png"
+    picture.write_bytes(b"png")
+    calls = []
+
+    async def fake_analyze(**kwargs):
+        calls.append(kwargs)
+        return '{"viewing_direction": "looking up a staircase"}'
+
+    monkeypatch.setattr(scene_analysis_gateway, "analyze_scene_references", fake_analyze)
+    scene = replace(_image(2, "scene:stairs"), path=picture)
+
+    first = await h3_prompt.observe_scene_view([_identity_image(1), scene])
+    second = await h3_prompt.observe_scene_view([scene])
+    none = await h3_prompt.observe_scene_view([_identity_image(1)])
+
+    assert first == second == '{"viewing_direction": "looking up a staircase"}'
+    assert none == ""
+    assert len(calls) == 1
+    assert calls[0]["image_path"] == picture
+    assert not any("一" <= ch <= "鿿" for ch in calls[0]["prompt"])
+
+
+async def test_scene_view_failure_leaves_the_composer_running(monkeypatch, tmp_path):
+    from novelvideo.director_world import scene_analysis_gateway
+
+    picture = tmp_path / "other.png"
+    picture.write_bytes(b"png")
+
+    async def boom(**_kwargs):
+        raise RuntimeError("vision down")
+
+    monkeypatch.setattr(scene_analysis_gateway, "analyze_scene_references", boom)
+
+    assert await h3_prompt.observe_scene_view([replace(_image(1, "scene:s"), path=picture)]) == ""

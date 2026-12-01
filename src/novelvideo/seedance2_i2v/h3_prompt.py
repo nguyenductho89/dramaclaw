@@ -8,9 +8,11 @@ the first-frame and the multi-reference panel modes.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 from novelvideo.brainclaw_contract import BrainClawProfile
@@ -34,6 +36,8 @@ from novelvideo.seedance2_i2v.prompt import (
 from novelvideo.time_of_day import time_of_day_label
 from novelvideo.utils.speech_duration import estimate_speech_seconds
 from novelvideo.utils.source_language import DEFAULT_ASSET_LANGUAGE, AssetLanguage
+
+logger = logging.getLogger(__name__)
 
 H3_FPS = 24
 H3_MIN_SECONDS = 4
@@ -84,6 +88,7 @@ Sections:
 - detailed_description opens with one or two sentences of overall style, then one paragraph per shot, each starting a line: "[Shot 1] ..." (no timestamp) and "[Shot 2] At 00:03.500, the camera cuts to ..." for later shots. Cut times strictly increase, stay below duration_seconds, and are at least 1.2 seconds apart. Describe composition, subject appearance and position, environment and lighting, actions, camera, and sound for every shot, and cite labels where referenced content appears. Target 350-500 words; dialogue-heavy shots may run longer.
 - Camera motion is natural English: type plus amplitude and speed when they matter ("The camera pushes in with small amplitude at slow speed toward ..."). Every framing sentence needs a motion word or "static shot".
 - storyboard_frame_observation, when present, describes <Picture 1> as seen by a vision model. It is ground truth for camera position, direction of travel, framing and screen placement: follow it and never contradict it.
+- scene_view_observation, when present, describes the scene picture as seen by a vision model. It is ground truth for where the camera stands and where stairs, openings, gates and walls lie relative to the camera. Stage the camera and the character's movement so they agree with it (when the picture looks up a staircase, a character who descends walks toward the camera and a character seen from behind walks up), and never contradict it.
 - Speakers get stable IDs: "<Subject 2> (S1) says, <d>[Chinese] ...</d>". Inside <d> put only the language tag and the spoken words, copied verbatim. For voiceover write "says in an off-screen voiceover" and state the lips remain closed. Visible on-screen text goes in double quotes, verbatim.
 - overall_soundscape: 1-4 sentences of ambience and physical sounds; do not repeat dialogue or sound already described in a shot.
 - non_diegetic_music: 1-3 sentences on instrumentation, tempo, and dynamics, or N/A.
@@ -237,6 +242,7 @@ def build_h3_prompt_composer_task(
     request_params: dict[str, Any] | None = None,
     manual_prompt_reference: str = "",
     frame_observation: str = "",
+    scene_view_observation: str = "",
 ) -> str:
     mode = _require_h3_mode(mode)
     manifest = build_h3_asset_manifest(assets)
@@ -262,6 +268,7 @@ def build_h3_prompt_composer_task(
             "detected_props": real_detected_props(beat.get("detected_props") or []),
         },
         "storyboard_frame_observation": _text(frame_observation),
+        "scene_view_observation": _text(scene_view_observation),
         "asset_fallbacks": build_seedance2_asset_fallback_manifest(assets),
         "text_overlay": text_overlay or {},
         "user_prompt_guidance": _text(prompt_guidance),
@@ -287,6 +294,7 @@ def build_h3_prompt_composer_task(
         )
         +
         "- If storyboard_frame_observation is set, it is ground truth for camera position, direction of travel and framing; never contradict it.\n"
+        "- If scene_view_observation is set, it is ground truth for where the camera stands relative to the scene's stairs, openings and walls; never contradict it.\n"
         "- If user guidance conflicts with the asset manifest or asset_fallbacks, the manifest wins.\n"
         "- Output only the final prompt.\n\n"
         f"{json.dumps(payload, ensure_ascii=False, indent=2, default=str)}"
@@ -575,6 +583,62 @@ async def observe_storyboard_frame(beat: dict[str, Any], assets: list[Any] | Non
     )
 
 
+SCENE_VIEW_PROMPT = (
+    "You are looking at ONE reference picture of a location that will be the setting of a video shot. "
+    "Report only what is visible, in English, as JSON with the keys camera, viewing_direction and layout: "
+    "camera = position and height relative to the main structure; "
+    "viewing_direction = where the camera looks (for example up or down a staircase, along a corridor); "
+    "layout = where stairs, openings, gates and walls lie relative to the camera. "
+    "No story interpretation."
+)
+_scene_view_cache: dict[tuple[str, int, int], str] = {}
+
+
+async def observe_scene_view(assets: list[Any] | None) -> str:
+    """What a vision model sees in the sent scene picture, or "" when it cannot be read.
+
+    The composer is a text model: without this it stages the camera by guess, and the
+    video model, which does see the picture, then walks the character the other way.
+    The answer is cached per picture file, so the beats of one scene share one call.
+    """
+
+    asset = next(
+        (
+            a
+            for a in _prompt_available_assets(assets)
+            if _text(_asset_value(a, "key")).startswith("scene:") and _asset_value(a, "exists")
+        ),
+        None,
+    )
+    if asset is None:
+        return ""
+    path = Path(_text(_asset_value(asset, "path")))
+    try:
+        stat = path.stat()
+        cache_key = (str(path), stat.st_mtime_ns, stat.st_size)
+        if cache_key in _scene_view_cache:
+            return _scene_view_cache[cache_key]
+        from novelvideo.director_world.scene_analysis_gateway import (
+            SPATIAL_MODEL,
+            SPATIAL_MODEL_ENV,
+            analyze_scene_references,
+        )
+
+        text = await analyze_scene_references(
+            image_path=path,
+            prompt=SCENE_VIEW_PROMPT,
+            model_env=SPATIAL_MODEL_ENV,
+            default_model=SPATIAL_MODEL,
+            max_tokens=700,
+            timeout_seconds=60.0,
+        )
+    except Exception as exc:  # noqa: BLE001 - the composer must still run without the observation
+        logger.warning("Scene view observation skipped: %s", exc)
+        return ""
+    _scene_view_cache[cache_key] = text
+    return text
+
+
 async def compose_h3_prompt_with_agent(
     *,
     mode: Seedance2I2VMode | str,
@@ -590,6 +654,7 @@ async def compose_h3_prompt_with_agent(
 ) -> str:
     agent = create_h3_prompt_composer_agent(language)
     frame_observation = await observe_storyboard_frame(beat, assets)
+    scene_view_observation = await observe_scene_view(assets)
     result = await agent.run(
         build_h3_prompt_composer_task(
             mode=mode,
@@ -602,6 +667,7 @@ async def compose_h3_prompt_with_agent(
             request_params=request_params,
             manual_prompt_reference=manual_prompt_reference,
             frame_observation=frame_observation,
+            scene_view_observation=scene_view_observation,
         )
     )
     return str(result.output or "")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import asyncio
 from pathlib import Path
 from typing import Annotated, Any
@@ -132,6 +133,9 @@ async def _local_episode_prop_payloads(
     try:
         episodes = await store.list_episodes()
     except Exception:
+        logging.getLogger(__name__).warning(
+            "Could not list episodes for local props", exc_info=True
+        )
         return []
 
     payloads: list[dict[str, Any]] = []

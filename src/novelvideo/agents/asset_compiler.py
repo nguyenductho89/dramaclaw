@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from copy import copy
 from hashlib import sha256
@@ -1634,6 +1635,9 @@ Analyze the visual states of the scene `{scene_name}` in the current scene block
         seen_prop_ids: set[str] = set()
         existing_props = await self.store.list_props()
         episode_selected_props: dict[str, str] = {}
+        failed_blocks: list[int] = []
+        analysed_blocks = 0
+        last_error: ValueError | None = None
 
         for block_index, block in enumerate(scene_blocks):
             block_text = "\n".join(
@@ -1660,8 +1664,13 @@ Analyze the visual states of the scene `{scene_name}` in the current scene block
                         sorted(set(episode_selected_props.values())),
                     )
                 except ValueError as exc:
+                    # One block the model could not answer must not discard the
+                    # props every other block already produced.
                     log(f"  道具[{block_index + 1}]: {exc}")
-                    raise
+                    failed_blocks.append(block_index + 1)
+                    last_error = exc
+                    continue
+                analysed_blocks += 1
             requirements = self._filter_background_props(requirements, block_text)
             for req in requirements:
                 existing = await self._find_matching_prop(req.prop_name)
@@ -1680,6 +1689,14 @@ Analyze the visual states of the scene `{scene_name}` in the current scene block
                 episode_selected_props[prop_id] = prop_id
                 self._add_to_prop_menu(prop_id, prop_menu, seen_prop_ids, existing, req)
                 log(f"  道具[{block_index + 1}]: {prop_id} [{source}]")
+
+        if failed_blocks:
+            if not analysed_blocks and not prop_menu:
+                raise last_error
+            log(
+                f"⚠️ {len(failed_blocks)} scene blocks could not be analysed for props "
+                f"and were skipped: {failed_blocks}"
+            )
 
         return prop_menu
 
@@ -1795,7 +1812,10 @@ Analyze the visual states of the scene `{scene_name}` in the current scene block
         if english:
             try:
                 scene = await self._find_matching_scene(str(block.location or ""))
-            except Exception:  # noqa: BLE001 - advisory context; planning goes on without it
+            except Exception as exc:  # noqa: BLE001 - advisory context; planning goes on without it
+                logging.getLogger(__name__).warning(
+                    "Scene lookup for prop planning failed (%s): %s", block.location, exc
+                )
                 scene = None
             scene_context = str(getattr(scene, "environment_prompt", "") or "").strip()
             if scene_context:

@@ -2082,7 +2082,18 @@ async def adjudicate_scenes(
     # them to a cached grouping is free and always uses the current rules.
     cache_key = hashlib.sha256(
         json.dumps(
-            {"v": SCENE_ADJUDICATION_CACHE_VERSION, "listing": listing},
+            {
+                "v": SCENE_ADJUDICATION_CACHE_VERSION,
+                "listing": listing,
+                # A grouping made under another prompt is not this prompt's answer.
+                "prompt": hashlib.sha256(
+                    (
+                        SCENE_ADJUDICATION_SYSTEM_PROMPT_EN
+                        if language == "en"
+                        else SCENE_ADJUDICATION_SYSTEM_PROMPT
+                    ).encode("utf-8")
+                ).hexdigest()[:16],
+            },
             ensure_ascii=False,
             sort_keys=True,
         ).encode("utf-8")

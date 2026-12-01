@@ -570,12 +570,15 @@ async def build_scenes_structured(
     added = 0
     skipped = 0
     repaired = 0
+    relabelled_notes = 0
     language = store_asset_language(store)
+    # One read of the table, not one per scene.
+    case_index = await _base_scenes_by_folded_name(store)
     for scene in scenes:
         # Existing base scenes and their derived plates are asset facts; a
         # rebuild adds what is missing and leaves the rest alone.
-        existing = await store.get_scene(scene.name) or await _scene_differing_in_case(
-            store, scene.name
+        existing = await store.get_scene(scene.name) or case_index.get(
+            _fold_scene_name(scene.name)
         )
         if existing is None:
             await store.add_scene(scene)
@@ -589,6 +592,7 @@ async def build_scenes_structured(
             relabelled = relabel_observed_times_note(existing.notes, scene.notes)
             if relabelled is not None:
                 await store.update_scene(existing.name, notes=relabelled)
+                relabelled_notes += 1
                 fixed = True
         # One exception: a prompt this code generated because it could not use
         # the model's is not an asset fact, it is a placeholder. Those were
@@ -597,9 +601,10 @@ async def build_scenes_structured(
         # boilerplate forever. A prompt the user wrote or edited never matches
         # this fingerprint and is never touched.  Same predicate as the legacy
         # track, so both repair exactly the same rows.
-        if should_repair_scene_placeholder(
+        placeholder_repaired = should_repair_scene_placeholder(
             existing.environment_prompt, scene.environment_prompt
-        ):
+        )
+        if placeholder_repaired:
             await store.update_scene(
                 existing.name, environment_prompt=scene.environment_prompt
             )
@@ -611,9 +616,11 @@ async def build_scenes_structured(
     log(
         lmsg(
             "tasks.log.scenes.published",
-            f"已新增 {added} 个场景，修复占位描述 {repaired} 个，跳过已有 {skipped} 个",
+            f"已新增 {added} 个场景，修复 {repaired} 个"
+            f"（其中更新备注 {relabelled_notes} 个），跳过已有 {skipped} 个",
             addedCount=added,
             repairedCount=repaired,
+            relabelledCount=relabelled_notes,
             skippedCount=skipped,
         )
     )
@@ -667,17 +674,30 @@ def _scene_heading_counts(novel_text: str) -> dict[str, int]:
     return counts
 
 
-async def _scene_differing_in_case(store: Any, name: str) -> Any:
-    """The stored base scene whose name is ``name`` apart from letter case."""
-    wanted = " ".join(str(name or "").casefold().split())
-    if not wanted:
-        return None
-    for item in await store.list_scenes():
+def _fold_scene_name(name: Any) -> str:
+    return " ".join(str(name or "").casefold().split())
+
+
+async def _base_scenes_by_folded_name(store: Any) -> dict[str, Any]:
+    """Stored base scenes keyed by name apart from letter case and spacing.
+
+    Plates and variants are skipped: they are derived from a base scene and
+    must never stand in for one. When two stored scenes fold to the same key
+    the one that sorts first wins, so the choice does not depend on row order.
+    """
+    index: dict[str, Any] = {}
+    for item in sorted(await store.list_scenes(), key=lambda scene: str(scene.name)):
         if getattr(item, "base_scene_id", "") or getattr(item, "variant_id", ""):
             continue
-        if " ".join(str(item.name or "").casefold().split()) == wanted:
-            return item
-    return None
+        key = _fold_scene_name(item.name)
+        if key:
+            index.setdefault(key, item)
+    return index
+
+
+async def _scene_differing_in_case(store: Any, name: str) -> Any:
+    """The stored base scene whose name is ``name`` apart from letter case."""
+    return (await _base_scenes_by_folded_name(store)).get(_fold_scene_name(name))
 
 
 async def _current_run(store: Any, novel_text: str, spine_template: str) -> dict | None:

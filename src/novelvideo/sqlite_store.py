@@ -1766,8 +1766,32 @@ class SQLiteStore:
         """删除道具。"""
         db = await self._ensure_db()
         cursor = await db.execute("DELETE FROM props WHERE name = ?", (name,))
+        # An episode's prop menu lists props by name. Left behind, the entry
+        # shows the deleted prop again as a "local" one and feeds it back to
+        # later planning.
+        async with db.execute("SELECT number, prop_menu_json FROM episodes") as menus:
+            rows = await menus.fetchall()
+        for row in rows:
+            try:
+                items = json.loads(row["prop_menu_json"] or "[]")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(items, list):
+                continue
+            kept = [
+                item
+                for item in items
+                if not (isinstance(item, dict) and item.get("prop_id") == name)
+            ]
+            if len(kept) != len(items):
+                await db.execute(
+                    "UPDATE episodes SET prop_menu_json = ?, "
+                    "updated_at = datetime('now') WHERE number = ?",
+                    (json.dumps(kept, ensure_ascii=False), row["number"]),
+                )
         await db.commit()
         self._props.pop(name, None)
+        await self.load_graph_state()
         return (cursor.rowcount or 0) > 0
 
     @staticmethod

@@ -286,3 +286,33 @@ async def test_derived_scene_analysis_follows_source_language(
 
     assert expected in captured["task"]
     assert absent not in captured["task"]
+
+
+def test_english_prop_names_match_whole_words_only():
+    from novelvideo.workflows.literal_script_writing import LiteralScriptWritingWorkflow
+
+    contains = LiteralScriptWritingWorkflow._contains_text
+    assert contains("She turns the key.", "key")
+    assert not contains("Monkey Wrench on the shelf", "key")
+    assert not contains("They bring in the tray", "ring")
+    assert contains("他戴着戒指", "戒指")
+
+
+def test_english_background_props_are_filtered_unless_handled():
+    from novelvideo.agents.asset_compiler import AssetCompiler, PropRequirementEN
+
+    def req(name):
+        return PropRequirementEN(
+            prop_name=name, prop_type="object", visual_prompt="x", description="x"
+        )
+
+    kept = AssetCompiler._filter_background_props(
+        [req("door"), req("Lamp"), req("Subtitle"), req("brass key")],
+        "A door stands in the corner. A lamp hangs above. Mara pockets the brass key.",
+    )
+    assert [r.prop_name for r in kept] == ["brass key"]
+
+    handled = AssetCompiler._filter_background_props(
+        [req("door")], "Mara slams the door shut."
+    )
+    assert [r.prop_name for r in handled] == ["door"]

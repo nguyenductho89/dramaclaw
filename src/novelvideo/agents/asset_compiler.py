@@ -610,6 +610,24 @@ BACKGROUND_PROP_DENYLIST = {
     "试卷",
     # 特效/虚拟元素
     "透明的手",
+    # Scene fixtures in English; matched case-insensitively.
+    "table",
+    "chair",
+    "stool",
+    "door",
+    "window",
+    "wall",
+    "floor",
+    "ceiling",
+    "lamp",
+    "desk",
+    "bed",
+    "sofa",
+    "couch",
+    "curtain",
+    "shelf",
+    "bookshelf",
+    "transparent hand",
 }
 
 NON_PROP_KEYWORDS = (
@@ -630,6 +648,15 @@ NON_PROP_KEYWORDS = (
     "透明的手",
     "光效",
     "粒子",
+    # English on-screen text and effects, matched case-insensitively.
+    "subtitle",
+    "caption",
+    "slogan",
+    "popup",
+    "pop-up",
+    "billboard",
+    "light effect",
+    "particle",
 )
 
 
@@ -673,6 +700,29 @@ INTERACTION_VERBS = (
     "塞给",
     "捧着",
 )
+
+# English counterparts of INTERACTION_VERBS (stems, so "picks"/"picked" match).
+INTERACTION_VERBS_EN = (
+    "hold", "grab", "take", "took", "pick", "hand", "gave", "give", "pass",
+    "open", "close", "shut", "throw", "threw", "toss", "drop", "lift", "raise",
+    "push", "pull", "press", "carry", "clutch", "grip", "point", "stare",
+    "look at", "read", "use", "swing", "wield", "slam", "smash", "break",
+)
+
+_HAN_RE = re.compile(r"[\u3400-\u9fff]")
+
+
+def _has_han(text: str) -> bool:
+    return bool(_HAN_RE.search(text))
+
+
+def _word_match(needle: str, haystack: str) -> bool:
+    """Whole-word, case-insensitive containment for non-Han text."""
+    needle = " ".join(str(needle or "").casefold().split())
+    if not needle:
+        return False
+    pattern = r"(?<!\w)" + re.escape(needle) + r"(?!\w)"
+    return re.search(pattern, " ".join(str(haystack or "").casefold().split())) is not None
 
 
 class AssetCompiler:
@@ -1835,6 +1885,17 @@ Analyze the key props in the current scene block.
             for line in block_text.splitlines()
             if str(line or "").strip()
         ]
+        if not _has_han(name):
+            for line in lines:
+                if not _word_match(name, line):
+                    continue
+                lowered = line.casefold()
+                if any(
+                    re.search(rf"(?<!\w){re.escape(verb)}", lowered)
+                    for verb in INTERACTION_VERBS_EN
+                ):
+                    return True
+            return False
         for line in lines:
             for verb in INTERACTION_VERBS:
                 if f"{name}{verb}" in line or f"{verb}{name}" in line:
@@ -1856,11 +1917,15 @@ Analyze the key props in the current scene block.
             name = str(req.prop_name or "").strip()
             if not name:
                 continue
-            if any(token in name for token in NON_PROP_KEYWORDS):
-                continue
-            if name in BACKGROUND_PROP_DENYLIST and not cls._has_interaction_evidence(
-                name, block_text
+            if any(
+                (token in name) if _has_han(token) else _word_match(token, name)
+                for token in NON_PROP_KEYWORDS
             ):
+                continue
+            is_background = name in BACKGROUND_PROP_DENYLIST or (
+                not _has_han(name) and name.casefold() in BACKGROUND_PROP_DENYLIST
+            )
+            if is_background and not cls._has_interaction_evidence(name, block_text):
                 continue
             filtered.append(req)
         return filtered
@@ -2248,7 +2313,13 @@ Analyze the key props in the current scene block.
                 self._normalize_alias_lookup(alias) == lookup for alias in item.aliases
             ):
                 return item
-            if name in item.name or item.name in name:
+            # Substring matching is for Han names, where a short name really is
+            # part of a longer one. In English it merges "key" into "Monkey
+            # Wrench"; there only whole words count.
+            if _has_han(name) or _has_han(item.name):
+                if name in item.name or item.name in name:
+                    return item
+            elif _word_match(name, item.name) or _word_match(item.name, name):
                 return item
 
         return None

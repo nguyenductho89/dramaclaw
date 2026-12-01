@@ -378,3 +378,18 @@ async def test_delete_character_drops_identity_refs(store, tmp_path):
     # Dialogue text is the user's, so it is not rewritten.
     assert refs["speaker"] == "林小满_casual"
     assert store.get_character("林小满月") is not None
+
+
+@pytest.mark.asyncio
+async def test_delete_prop_removes_it_from_episode_menus(store, tmp_path):
+    from novelvideo.models import NovelProp
+
+    project_dir = tmp_path / "user" / "project"
+    await store.add_character(NovelCharacter(name="林小满"))
+    _seed_episode_and_beat(project_dir, "林小满")
+    await store.add_prop(NovelProp(name="怀表"))
+    await store.load_graph_state()
+
+    assert await store.delete_prop("怀表")
+
+    assert [item["prop_id"] for item in _read_refs(project_dir)["prop_menu"]] == ["路灯"]

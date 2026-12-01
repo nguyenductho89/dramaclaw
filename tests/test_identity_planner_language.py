@@ -258,3 +258,20 @@ def test_pass_a_contract_breaks_become_model_retries_in_the_project_language():
 
     # Out of retries: hand the answer back; the caller raises with its own message.
     assert check(SimpleNamespace(retry=2, max_retries=2), two_defaults) is two_defaults
+
+
+@pytest.mark.parametrize(
+    "label, expected",
+    [
+        ("Middle age", "middle"),
+        ("Boyhood", "child"),
+        ("Toddler", "child"),
+        ("Senior", "elder"),
+        ("Teenage", "youth"),
+        ("Fifteen-year-old", ""),
+        ("Nineteenth-century", ""),
+        ("Wedding day", ""),
+    ],
+)
+def test_english_age_labels_match_whole_words_only(label, expected):
+    assert IdentityPlanner._infer_age_group_from_visual_state(label) == expected

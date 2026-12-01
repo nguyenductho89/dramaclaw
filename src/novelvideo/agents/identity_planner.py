@@ -590,6 +590,20 @@ OTHER_IDENTITY_PROMPT = """# 你是影视视觉身份分析师
 # =============================================================================
 
 
+_EN_AGE_LABEL_PATTERNS = (
+    (
+        "child",
+        re.compile(r"\b(?:child(?:hood|ren)?|kid|boyhood|girlhood|toddler|infant|baby)\b"),
+    ),
+    ("middle", re.compile(r"\b(?:middle[- ]?age[d]?|midlife)\b")),
+    ("elder", re.compile(r"\b(?:elderly|old age|senior)\b")),
+    (
+        "youth",
+        re.compile(r"\b(?:teen(?:age|ager|agers|s)?|youth|student years|adolescen\w*)\b"),
+    ),
+)
+
+
 class DefaultIdentityContractError(ValueError):
     """Pass A broke the one-default-identity-per-character contract.
 
@@ -676,15 +690,11 @@ class IdentityPlanner:
         if any(token in text for token in elder_tokens):
             return "elder"
 
+        # Whole words only: "teen" must not match "Fifteen-year-old".
         lowered = text.lower()
-        if "child" in lowered:
-            return "child"
-        if "middle-aged" in lowered or "middle aged" in lowered:
-            return "middle"
-        if "elderly" in lowered or "old age" in lowered:
-            return "elder"
-        if "teen" in lowered or "youth" in lowered or "student years" in lowered:
-            return "youth"
+        for age_group, pattern in _EN_AGE_LABEL_PATTERNS:
+            if pattern.search(lowered):
+                return age_group
         return ""
 
     def _seed_identity_structured_fields(
@@ -867,8 +877,18 @@ class IdentityPlanner:
 
         # 保存
         if resolved_ids:
+            owner_of = {
+                identity.identity_id: character.name
+                for character in self.cognee_store.get_all_characters()
+                for identity in character.identities
+            }
+            # A character name may itself contain "_" (path-safe renames turn
+            # "Wang:Xiao" into "Wang_Xiao"), so look the owner up rather than
+            # cutting the id at the first underscore.
             char_names = list(
-                dict.fromkeys(iid.split("_", 1)[0] for iid in resolved_ids)
+                dict.fromkeys(
+                    owner_of.get(iid) or iid.split("_", 1)[0] for iid in resolved_ids
+                )
             )
             await self._write_episode_identities(
                 episode.number,

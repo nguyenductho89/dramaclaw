@@ -24,7 +24,11 @@ from novelvideo.i18n_message import MessageLike, lmsg
 from novelvideo.shared.env_guard import preserve_st_env
 from novelvideo.config import get_newapi_structured_output_litellm_kwargs
 from novelvideo.time_of_day import time_of_day_label
-from novelvideo.utils.language_guard import attach_language_guard, foreign_han_runs  # noqa: F401
+from novelvideo.utils.language_guard import (  # noqa: F401
+    attach_language_guard,
+    foreign_han_runs,
+    language_scope,
+)
 from novelvideo.utils.bounded_concurrency import (
     default_llm_concurrency,
     map_bounded,
@@ -1096,7 +1100,11 @@ Script excerpts for this scene:
 {context}{synopsis_section}"""
 
     try:
-        result = (await agent.run(user_text)).output
+        with language_scope(
+            language,
+            supplied=[scene_name, context, synopsis, *characters, *aliases],
+        ):
+            result = (await agent.run(user_text)).output
         if result.scenes:
             enriched = result.scenes[0]
             resolved_type = enriched.scene_type or scene_type
@@ -1389,7 +1397,24 @@ async def enrich_scene_environments_batched(
         )
         produced: dict[str, NovelScene] = {}
         try:
-            result = (await agent.run(prompt)).output
+            with language_scope(
+                language,
+                supplied=[
+                    synopsis,
+                    *(str(candidate.get("name") or "") for candidate in batch),
+                    *(
+                        str(line)
+                        for candidate in batch
+                        for line in (candidate.get("context_lines") or [])
+                    ),
+                    *(
+                        str(name)
+                        for candidate in batch
+                        for name in (candidate.get("characters") or [])
+                    ),
+                ],
+            ):
+                result = (await agent.run(prompt)).output
             by_name = {
                 str(item.name or "").strip(): item for item in (result.scenes or [])
             }

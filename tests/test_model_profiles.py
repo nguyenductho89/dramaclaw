@@ -64,6 +64,7 @@ def test_only_differences_are_stored(isolated_store):
     ("mine", {PRO_TASK: "deepseek-flash\nTEXT_LLM_BACKEND=claude_wrapper"}, "unknown_model"),
     ("mine", {"VIDEO_PROMPT_MODEL": "deepseek-v4-pro"}, "needs_vision"),
     ("mine", {"MODEL_NAME": "deepseek-v4-pro"}, "needs_vision"),
+    ("mine", {"COGNEE_LLM_MODEL": "sonnet"}, "gateway_only"),
 ])
 def test_requests_that_cannot_be_honoured_write_nothing(isolated_store, name, models, code):
     with pytest.raises(profiles.ProfileError) as error:
@@ -227,3 +228,11 @@ def test_a_crash_ends_the_script_instead_of_looping(tmp_path):
     status, log = run_supervisor(tmp_path, starts=1, last_status=3)
 
     assert status == 3 and len(log) == 1
+
+
+def test_claude_models_are_accepted_for_text_and_vision_tasks(isolated_store):
+    saved = profiles.save_profile("claude-mix", BASE, {PRO_TASK: "sonnet", "VIDEO_PROMPT_MODEL": "opus"})
+
+    assert saved.models[PRO_TASK] == "sonnet" and saved.models["VIDEO_PROMPT_MODEL"] == "opus"
+    assert f"{PRO_TASK}=sonnet" in profiles.render("claude-mix")
+    assert "TEXT_LLM_BACKEND=\n" in profiles.render("claude-mix")

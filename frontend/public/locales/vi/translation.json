@@ -7929,11 +7929,14 @@
     "secretSavedPlaceholder": "Đã lưu · {{preview}} (nhập giá trị mới để thay thế)",
     "profiles": {
       "title": "Profile mô hình",
-      "description": "Chọn mô hình DeepSeek cho từng tác vụ text. Áp dụng profile sẽ khởi động lại API.",
+      "description": "Chọn mô hình cho từng tác vụ văn bản: DeepSeek hoặc Claude qua wrapper cục bộ. Áp dụng profile sẽ khởi động lại API.",
       "loadFailed": "Không tải được danh sách profile.",
       "profile": "Profile",
       "builtin": "Có sẵn",
       "inUse": "Đang dùng",
+      "setAllDeepseek": "Tất cả DeepSeek",
+      "setAllClaude": "Tất cả Claude (Sonnet)",
+      "wrapperDown": "Không kết nối được Claude wrapper. Chạy scripts/claude_wrapper/run.sh để khởi động.",
       "sendsImages": "Có gửi ảnh",
       "saveAs": "Lưu thành",
       "namePlaceholder": "ví dụ: lap-ke-hoach-re",
@@ -7962,6 +7965,7 @@
         "read_only": "Không sửa được profile có sẵn. Hãy lưu dưới tên mới.",
         "in_use": "Hãy chuyển sang profile khác trước khi xoá profile này.",
         "needs_vision": "Tác vụ có gửi ảnh phải giữ mô hình đọc được ảnh.",
+        "gateway_only": "Tác vụ này chỉ chạy trên DeepSeek.",
         "restart_timeout": "API chưa chạy lại trong thời gian chờ. Hãy xem log của API."
       }
     },

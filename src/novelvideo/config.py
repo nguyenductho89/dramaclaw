@@ -149,6 +149,21 @@ def claude_wrapper_enabled() -> bool:
     )
 
 
+def claude_wrapper_enabled_for(
+    model_env: str, model_name_override: str | None = None
+) -> bool:
+    """Whether this task's text call goes to the Claude wrapper.
+
+    True under the global ``TEXT_LLM_BACKEND`` switch, or when the task's own
+    model (call-site override or ``model_env``) names a Claude model.
+    """
+    return (
+        claude_wrapper_enabled()
+        or _is_claude_model_name(model_name_override)
+        or _is_claude_model_name(_clean_env_value(model_env))
+    )
+
+
 def get_claude_wrapper_credentials() -> tuple[str, str]:
     """Return ``(api_key, base_url)`` for the local Claude wrapper."""
     base_url = (
@@ -169,8 +184,8 @@ def get_claude_wrapper_model_name(
 ) -> str:
     """Pick the Claude model for one task.
 
-    Order: Claude-looking explicit override, ``CLAUDE_<MODEL_ENV>``, the task's
-    entry in ``CLAUDE_WRAPPER_MODEL_BY_ENV``, then
+    Order: Claude-looking explicit override, ``CLAUDE_<MODEL_ENV>``, a
+    Claude-looking ``<MODEL_ENV>`` value, the task's entry in ``CLAUDE_WRAPPER_MODEL_BY_ENV``, then
     ``CLAUDE_WRAPPER_DEFAULT_MODEL``. Gateway aliases (``DC-*``, ``gemini-*``)
     from ``*_MODEL`` envs or call-site overrides are not Claude models and are
     ignored on this route.
@@ -179,6 +194,11 @@ def get_claude_wrapper_model_name(
         return str(model_name_override).strip()
     return (
         _clean_env_value(f"CLAUDE_{model_env}")
+        or (
+            _clean_env_value(model_env)
+            if _is_claude_model_name(_clean_env_value(model_env))
+            else None
+        )
         or CLAUDE_WRAPPER_MODEL_BY_ENV.get(model_env)
         or _clean_env_value("CLAUDE_WRAPPER_DEFAULT_MODEL")
         or DEFAULT_CLAUDE_WRAPPER_MODEL
@@ -271,7 +291,7 @@ def get_effective_newapi_text_model_name(
     model_name_override: str | None = None,
 ) -> str:
     """Resolve one text route without silently falling back across editions."""
-    if claude_wrapper_enabled():
+    if claude_wrapper_enabled_for(model_env, model_name_override):
         return get_claude_wrapper_model_name(model_env, model_name_override)
 
     from novelvideo.model_gateway_settings import get_effective_llm_config
@@ -628,7 +648,7 @@ def get_newapi_text_pydantic_model(
             _env_float("NEWAPI_TEXT_TIMEOUT_SECONDS", 300.0),
         )
     )
-    if claude_wrapper_enabled() and credential_override is None:
+    if claude_wrapper_enabled_for(model_env, model_name_override) and credential_override is None:
         wrapper_key, wrapper_base_url = get_claude_wrapper_credentials()
         return _newapi_text_openai_model(
             get_claude_wrapper_model_name(model_env, model_name_override),

@@ -28,9 +28,17 @@ def scene_analysis_gateway_configured() -> bool:
     Organization analyses do not depend on this: they run on the organization
     credential the panorama runner claims for each analysis.
     """
-    from novelvideo.config import get_newapi_runtime_credentials
+    from novelvideo.config import (
+        claude_wrapper_enabled_for,
+        get_newapi_runtime_credentials,
+    )
     from novelvideo.model_gateway_settings import get_effective_llm_config
 
+    # Both analyses run on the wrapper when their tasks are set to Claude models.
+    if claude_wrapper_enabled_for("SCENE_OVERLAP_ANALYSIS_MODEL") and claude_wrapper_enabled_for(
+        "SCENE_SPATIAL_CONTRACT_MODEL"
+    ):
+        return True
     config = get_effective_llm_config()
     api_key, base_url = get_newapi_runtime_credentials(
         api_key_override=config.api_key,

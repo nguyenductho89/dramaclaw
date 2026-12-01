@@ -130,3 +130,21 @@ async def test_structured_agent_sends_no_tools(wrapper_env, monkeypatch):
     assert "tools" not in seen["body"]
     assert "response_format" not in seen["body"]
     assert seen["body"]["model"] == "sonnet"
+
+
+def test_a_claude_model_value_routes_only_that_task(monkeypatch):
+    monkeypatch.delenv("TEXT_LLM_BACKEND", raising=False)
+    monkeypatch.delenv("CLAUDE_CHARACTER_BUILD_MODEL", raising=False)
+    monkeypatch.setenv("CHARACTER_BUILD_MODEL", "sonnet")
+    monkeypatch.setenv("SCENE_BUILD_MODEL", "deepseek-flash")
+
+    assert config.claude_wrapper_enabled_for("CHARACTER_BUILD_MODEL") is True
+    assert config.get_effective_newapi_text_model_name("CHARACTER_BUILD_MODEL") == "sonnet"
+    assert config.claude_wrapper_enabled_for("SCENE_BUILD_MODEL") is False
+
+
+def test_a_task_env_value_beats_the_table_default(monkeypatch):
+    monkeypatch.delenv("CLAUDE_EPISODE_SCENE_PLANNER_MODEL", raising=False)
+    monkeypatch.setenv("EPISODE_SCENE_PLANNER_MODEL", "haiku")
+
+    assert config.get_claude_wrapper_model_name("EPISODE_SCENE_PLANNER_MODEL") == "haiku"

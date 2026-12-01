@@ -62,6 +62,12 @@ case "${1:-all}" in
     fi
     trap 'kill $(jobs -p) 2>/dev/null || true' EXIT INT TERM
     (start_gateway) &
+    # Tasks set to a Claude model in Settings > Model profiles go through this wrapper.
+    if [ -d "${CLAUDE_WRAPPER_DIR:-$HOME/.cache/dramaclaw/claude-code-openai-wrapper}/src" ]; then
+      (scripts/claude_wrapper/run.sh) &
+    else
+      echo "Claude wrapper not installed (optional): scripts/claude_wrapper/setup.sh" >&2
+    fi
     for _ in $(seq 1 120); do
       # healthz answers 503 without a GPU; any answer means the gateway is up.
       [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$GATEWAY_PORT/healthz")" != "000" ] && break

@@ -2052,7 +2052,7 @@ class SQLiteStore:
             import litellm
 
             from novelvideo.config import (
-                claude_wrapper_enabled,
+                claude_wrapper_enabled_for,
                 get_claude_wrapper_credentials,
                 get_claude_wrapper_model_name,
                 get_newapi_structured_output_litellm_kwargs,
@@ -2066,7 +2066,7 @@ class SQLiteStore:
                 messages = [
                     {"role": "user", "content": f"{prompt}\n\n{extra}" if extra else prompt}
                 ]
-                if claude_wrapper_enabled():
+                if claude_wrapper_enabled_for("LLM_MODEL"):
                     # The wrapper has no response_format; the prompt asks for JSON only.
                     api_key, base_url = get_claude_wrapper_credentials()
                     response = await litellm.acompletion(

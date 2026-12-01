@@ -8055,11 +8055,14 @@
     "secretSavedPlaceholder": "Saved · {{preview}} (enter a new value to replace)",
     "profiles": {
       "title": "Model profiles",
-      "description": "Choose which DeepSeek model each text task uses. Applying a profile restarts the API.",
+      "description": "Choose which model each text task uses: DeepSeek, or Claude through the local wrapper. Applying a profile restarts the API.",
       "loadFailed": "Could not load the model profiles.",
       "profile": "Profile",
       "builtin": "Built-in",
       "inUse": "In use",
+      "setAllDeepseek": "All DeepSeek",
+      "setAllClaude": "All Claude (Sonnet)",
+      "wrapperDown": "Claude wrapper is not reachable on its port. Start it with scripts/claude_wrapper/run.sh.",
       "sendsImages": "Sends images",
       "saveAs": "Save as",
       "namePlaceholder": "e.g. cheap-planning",
@@ -8088,6 +8091,7 @@
         "read_only": "Built-in profiles cannot be changed. Save under a new name.",
         "in_use": "Switch to another profile before deleting this one.",
         "needs_vision": "Tasks that send images must keep the model that accepts images.",
+        "gateway_only": "This task only runs on DeepSeek.",
         "restart_timeout": "The API did not come back in time. Check its log."
       }
     },

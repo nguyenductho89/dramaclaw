@@ -36,6 +36,7 @@ const ERROR_CODES = [
   "read_only",
   "in_use",
   "needs_vision",
+  "gateway_only",
 ] as const;
 
 interface Draft {
@@ -93,6 +94,9 @@ function ProfileEditor({ state }: { state: ModelProfilesState }) {
   if (!source) return null;
 
   const visionTasks = new Set(state.visionTasks);
+  const gatewayOnly = new Set(state.gatewayOnlyTasks);
+  const claude = new Set(state.claudeModels);
+  const usesClaude = Object.values(models).some((model) => claude.has(model));
   const tasks = Object.keys(models).sort(
     // Tasks that can be changed come first.
     (a, b) => Number(visionTasks.has(a)) - Number(visionTasks.has(b)) || a.localeCompare(b),
@@ -156,7 +160,26 @@ function ProfileEditor({ state }: { state: ModelProfilesState }) {
     }
   };
 
+  // Sets every task that may run on the family; vision and gateway-only tasks keep what they can use.
+  const setAll = (family: "deepseek" | "claude") =>
+    setDraft((current) => {
+      const edits = { ...current.edits };
+      for (const task of tasks) {
+        const choice =
+          family === "claude"
+            ? gatewayOnly.has(task)
+              ? null
+              : "sonnet"
+            : visionTasks.has(task)
+              ? state.visionModel
+              : "deepseek-flash";
+        if (choice) edits[task] = choice;
+      }
+      return { ...current, edits };
+    });
+
   const warnings = [
+    usesClaude && !state.claudeWrapperUp ? t("settings.profiles.wrapperDown") : null,
     state.running === "" ? t("settings.profiles.notLoaded") : null,
     state.running !== "" && !state.supervised ? t("settings.profiles.manualRestart") : null,
     pending && !apply.isPending
@@ -214,7 +237,16 @@ function ProfileEditor({ state }: { state: ModelProfilesState }) {
         </p>
       ))}
 
-      <ul className="mt-4 divide-y divide-border rounded-md border border-border">
+      <div className="mt-4 flex gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setAll("deepseek")}>
+          {t("settings.profiles.setAllDeepseek")}
+        </Button>
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setAll("claude")}>
+          {t("settings.profiles.setAllClaude")}
+        </Button>
+      </div>
+
+      <ul className="mt-2 divide-y divide-border rounded-md border border-border">
         {tasks.map((task) => {
           const locked = visionTasks.has(task);
           return (
@@ -237,7 +269,11 @@ function ProfileEditor({ state }: { state: ModelProfilesState }) {
                       size="sm"
                       variant={selected ? "secondary" : "ghost"}
                       aria-pressed={selected}
-                      disabled={busy || (locked && model !== state.visionModel)}
+                      disabled={
+                        busy ||
+                        (locked && !state.visionModels.includes(model)) ||
+                        (gatewayOnly.has(task) && claude.has(model))
+                      }
                       className={selected ? undefined : "text-muted-foreground"}
                       onClick={() =>
                         setDraft((current) => ({

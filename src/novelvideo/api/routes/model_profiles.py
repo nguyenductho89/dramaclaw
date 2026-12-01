@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
+import urllib.request
 import uuid
 from dataclasses import asdict
 
@@ -68,6 +69,19 @@ def _schedule_restart() -> None:
     asyncio.get_running_loop().call_later(_RESTART_DELAY_SECONDS, _exit_for_restart)
 
 
+def _claude_wrapper_up() -> bool:
+    """Whether the Claude wrapper answers; a down wrapper fails every Claude task."""
+    from novelvideo.config import get_claude_wrapper_credentials
+
+    api_key, base_url = get_claude_wrapper_credentials()
+    try:
+        request = urllib.request.Request(f"{base_url}/models", headers={"Authorization": f"Bearer {api_key}"})
+        with urllib.request.urlopen(request, timeout=1.0) as response:  # noqa: S310 - local URL from settings
+            return response.status == 200
+    except (OSError, ValueError):
+        return False
+
+
 def _state() -> dict:
     return {
         "bootId": _BOOT_ID,
@@ -78,6 +92,10 @@ def _state() -> dict:
         "unfinishedTasks": _unfinished_tasks(),
         "allowedModels": list(model_profiles.ALLOWED_MODELS),
         "visionModel": model_profiles.VISION_MODEL,
+        "visionModels": list(model_profiles.VISION_MODELS),
+        "claudeModels": list(model_profiles.CLAUDE_MODELS),
+        "claudeWrapperUp": _claude_wrapper_up(),
+        "gatewayOnlyTasks": sorted(model_profiles.GATEWAY_ONLY_TASKS),
         "visionTasks": sorted(model_profiles.VISION_TASKS),
         "profiles": [asdict(profile) for profile in model_profiles.list_profiles()],
     }

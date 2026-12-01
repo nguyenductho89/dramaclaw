@@ -8179,11 +8179,14 @@
     "secretSavedPlaceholder": "Guardado · {{preview}} (introduza um novo valor para substituir)",
     "profiles": {
       "title": "Perfis de modelo",
-      "description": "Escolha o modelo DeepSeek de cada tarefa de texto. Aplicar um perfil reinicia a API.",
+      "description": "Escolha o modelo de cada tarefa de texto: DeepSeek ou Claude pelo wrapper local. Aplicar um perfil reinicia a API.",
       "loadFailed": "Não foi possível carregar os perfis.",
       "profile": "Perfil",
       "builtin": "Incluído",
       "inUse": "Em uso",
+      "setAllDeepseek": "Todos DeepSeek",
+      "setAllClaude": "Todos Claude (Sonnet)",
+      "wrapperDown": "Não foi possível alcançar o wrapper do Claude. Inicie com scripts/claude_wrapper/run.sh.",
       "sendsImages": "Envia imagens",
       "saveAs": "Salvar como",
       "namePlaceholder": "ex.: planejamento-barato",
@@ -8212,6 +8215,7 @@
         "read_only": "Perfis incluídos não podem ser alterados. Salve com um novo nome.",
         "in_use": "Mude para outro perfil antes de excluir este.",
         "needs_vision": "Tarefas que enviam imagens precisam do modelo que aceita imagens.",
+        "gateway_only": "Esta tarefa só roda no DeepSeek.",
         "restart_timeout": "A API não voltou a tempo. Verifique o log."
       }
     },

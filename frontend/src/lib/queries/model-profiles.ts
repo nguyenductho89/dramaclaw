@@ -28,6 +28,11 @@ export interface ModelProfilesState {
   unfinishedTasks: number;
   allowedModels: string[];
   visionModel: string;
+  visionModels: string[];
+  claudeModels: string[];
+  gatewayOnlyTasks: string[];
+  /** False when no Claude wrapper answers on its port. */
+  claudeWrapperUp: boolean;
   visionTasks: string[];
   profiles: ModelProfile[];
 }

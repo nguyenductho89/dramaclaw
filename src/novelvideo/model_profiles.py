@@ -1,4 +1,4 @@
-"""Model profiles: which DeepSeek model each text task uses, switchable from Settings.
+"""Model profiles: which model each text task uses (DeepSeek, or Claude through the wrapper), switchable from Settings.
 
 Built-in profiles are the committed ``profiles/*.env`` files and are read-only.
 A user profile lives under ``state/local/model_profiles`` (outside git) and
@@ -21,9 +21,16 @@ from dotenv import dotenv_values
 
 BUILTIN_DIR = Path(__file__).resolve().parents[2] / "profiles"
 DEFAULT_PROFILE = "deepseek-qwen-h3"
-ALLOWED_MODELS = ("deepseek-flash", "deepseek-v4-pro")
+DEEPSEEK_MODELS = ("deepseek-flash", "deepseek-v4-pro")
+# A Claude name routes that task to the claude-code-openai-wrapper (config.claude_wrapper_enabled_for).
+CLAUDE_MODELS = ("opus", "sonnet", "haiku")
+ALLOWED_MODELS = DEEPSEEK_MODELS + CLAUDE_MODELS
 VISION_MODEL = "deepseek-flash"
-# These calls attach images, which only the flash model accepts. MODEL_NAME and
+# deepseek-v4-pro cannot take images; the wrapper patch forwards image_url parts to Claude.
+VISION_MODELS = (VISION_MODEL,) + CLAUDE_MODELS
+# Cognee drives litellm/Instructor with tool or JSON modes the wrapper does not offer.
+GATEWAY_ONLY_TASKS = frozenset({"COGNEE_LLM_MODEL"})
+# These calls attach images, which only VISION_MODELS accept. MODEL_NAME and
 # SUPERPOWER_MODEL are the fallbacks of older call sites that also send images.
 VISION_TASKS = frozenset({
     "FREEZONE_VISION_MODEL", "STYLE_ANALYZER_MODEL", "KEYFRAME_PROMPT_MODEL", "VIDEO_PROMPT_MODEL",
@@ -86,8 +93,12 @@ def _validate_models(base: str, models: dict[str, str]) -> None:
             raise ProfileError("unknown_task", f"{task} is not a model setting of this profile.")
         if model not in ALLOWED_MODELS:
             raise ProfileError("unknown_model", f"{task}: model must be one of {', '.join(ALLOWED_MODELS)}.")
-        if task in VISION_TASKS and model != VISION_MODEL:
-            raise ProfileError("needs_vision", f"{task} sends images, so it must use {VISION_MODEL}.")
+        if task in VISION_TASKS and model not in VISION_MODELS:
+            raise ProfileError(
+                "needs_vision", f"{task} sends images, so it must use one of {', '.join(VISION_MODELS)}."
+            )
+        if task in GATEWAY_ONLY_TASKS and model in CLAUDE_MODELS:
+            raise ProfileError("gateway_only", f"{task} only runs on DeepSeek.")
 
 
 def load_profile(name: str) -> Profile:

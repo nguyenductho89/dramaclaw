@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import asyncio
 from typing import Any
 
@@ -12,6 +11,7 @@ from novelvideo.project_context import ProjectContext
 from novelvideo.scene_prerequisites import SceneCatalogBuildingError
 from novelvideo.ports import get_usage_meter
 from novelvideo.task_backend.cancel import await_envelope_with_cancel_watch
+from novelvideo.task_backend.runners.store_cleanup import close_quietly
 from novelvideo.task_backend.registry import register_project_task_runner
 from novelvideo.task_state import ACTIVE_PROJECT_TASK_STATUSES, get_task_manager
 
@@ -29,16 +29,6 @@ def _dump_items(items: list[Any]) -> list[dict]:
         elif isinstance(item, dict):
             data.append(dict(item))
     return data
-
-
-async def _close_quietly(store: Any) -> None:
-    close = getattr(store, "close", None)
-    if close is None:
-        return
-    try:
-        await close()
-    except Exception:  # noqa: BLE001 - closing must not mask the task result
-        logging.getLogger(__name__).warning("Closing store failed", exc_info=True)
 
 
 def run_episode_asset_planner(
@@ -191,8 +181,8 @@ async def _run_episode_asset_planner(
         # The store owns an aiosqlite worker thread; left open it outlives this
         # task's event loop and dies with "Event loop is closed".
         if cognee_store is not sqlite_store:
-            await _close_quietly(cognee_store)
-        await _close_quietly(sqlite_store)
+            await close_quietly(cognee_store)
+        await close_quietly(sqlite_store)
 
 
 register_project_task_runner("episode_scene_planner", run_episode_asset_planner)

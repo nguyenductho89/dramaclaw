@@ -43,6 +43,7 @@ H3_MAX_AUDIOS = 3
 H3_MIN_CUT_GAP_SECONDS = 1.2
 H3_COMPOSE_ATTEMPTS = 3
 H3_SPEECH_PAD_SECONDS = 1.0
+H3_DESCRIPTION_WORDS = (350, 500)
 # Panel layout of the sheets the app generates: identity (nanobanana_character) and prop (nanobanana_prop).
 H3_SHEET_PANELS = {
     "identity:": "4 panels from left to right: face close-up, front full body, three-quarter full body, back full body",
@@ -387,6 +388,43 @@ def validate_h3_prompt(
     return text
 
 
+_DESCRIPTION_RE = re.compile(r"(?ms)^detailed_description:\s*\n?(.*?)(?=^overall_soundscape:)")
+_DIALOGUE_RE = re.compile(r"<d>.*?</d>", re.DOTALL)
+_QUOTED_RE = re.compile(r'"[^"]*"')
+_NEGATION_RE = re.compile(r"\b(?:no|without|never|nothing)\b", re.IGNORECASE)
+
+
+def h3_prompt_soft_issues(prompt: str) -> list[str]:
+    """Guide-level problems that do not break the contract: a ban list or the wrong length.
+
+    The MiniMax H3 guide says to state what appears, never what is absent (the model has no
+    negative branch), and that a description normally runs 350-500 words, except for
+    dialogue-dense shots, which are fitted to the spoken timeline instead.
+    """
+
+    match = _DESCRIPTION_RE.search(_text(prompt))
+    if not match:
+        return []
+    body = match.group(1).strip()
+    issues: list[str] = []
+    has_dialogue = bool(_DIALOGUE_RE.search(body))
+    low, high = H3_DESCRIPTION_WORDS
+    words = len(body.split())
+    if not has_dialogue and not low <= words <= high:
+        issues.append(f"detailed_description has {words} words; write {low}-{high} words")
+    visible = _QUOTED_RE.sub(" ", _DIALOGUE_RE.sub(" ", body))
+    negations = [
+        visible[max(m.start() - 25, 0) : m.end() + 35].replace("\n", " ").strip()
+        for m in _NEGATION_RE.finditer(visible)
+    ]
+    if negations:
+        issues.append(
+            "describe what appears instead of what is absent, rewrite these phrases: "
+            + "; ".join(f'"...{phrase}..."' for phrase in negations[:4])
+        )
+    return issues
+
+
 def review_h3_prompt(prompt: str, assets: list[Any] | None) -> list[dict[str, Any]]:
     """Reference problems of a saved or hand-edited prompt against the assets that will be sent.
 
@@ -591,6 +629,7 @@ async def generate_h3_prompt(
         compose = composer or partial(compose_h3_prompt_with_agent, language=language)
         guidance = _localized_prompt_guidance(prompt_guidance, prompt_guidance_template_keys, "en")
         retry_note = ""
+        best: tuple[int, str] | None = None
         attempt = 0
         while True:
             attempt += 1
@@ -615,16 +654,29 @@ async def generate_h3_prompt(
                     allow_storyboard_line=has_render,
                 )
             except ValueError as exc:
-                if attempt == H3_COMPOSE_ATTEMPTS:
-                    raise
-                retry_note = (
-                    f"Your previous answer was rejected: {exc}. "
-                    "Write the whole prompt again and fix exactly that problem."
-                )
-                continue
-            return Seedance2PromptGeneration(
-                prompt=prompt, used_ai=True, draft_prompt=draft_prompt, error=""
+                problems = [str(exc)]
+                valid = False
+            else:
+                problems = h3_prompt_soft_issues(prompt)
+                valid = True
+                if best is None or len(problems) < best[0]:
+                    best = (len(problems), prompt)
+                if not problems:
+                    break
+            if attempt == H3_COMPOSE_ATTEMPTS:
+                if best is None:
+                    raise ValueError(problems[0]) from None
+                break
+            retry_note = (
+                "Your previous answer was "
+                + ("accepted by the contract but breaks the writing guide" if valid else "rejected")
+                + ": "
+                + " | ".join(problems)
+                + ". Write the whole prompt again and fix exactly that."
             )
+        return Seedance2PromptGeneration(
+            prompt=best[1], used_ai=True, draft_prompt=draft_prompt, error=""
+        )
     except Exception as exc:
         return Seedance2PromptGeneration(
             prompt=draft_prompt, used_ai=False, draft_prompt=draft_prompt, error=str(exc)

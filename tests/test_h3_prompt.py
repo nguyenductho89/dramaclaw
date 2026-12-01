@@ -726,3 +726,74 @@ def test_prepare_extends_the_clip_to_fit_a_long_spoken_line(monkeypatch):
     )
 
     assert out["duration"] == 9
+
+
+def _described(body: str) -> str:
+    head, rest = VALID_PROMPT.split("detailed_description:\n", 1)
+    tail = rest.split("\n\noverall_soundscape:", 1)[1]
+    return f"{head}detailed_description:\nThe target video is live-action.\n[Shot 1] {body}\n\noverall_soundscape:{tail}"
+
+
+GOOD_BODY = " ".join(["A woman crosses the room with steady steps."] * 45)
+
+
+def test_soft_issues_pass_a_guide_conformant_description():
+    assert h3_prompt.h3_prompt_soft_issues(_described(GOOD_BODY)) == []
+
+
+def test_soft_issues_flag_length_and_negations_but_not_dialogue_or_quotes():
+    short = h3_prompt.h3_prompt_soft_issues(_described("A woman crosses the room."))
+    assert any("words; write 350-500" in issue for issue in short)
+
+    banned = h3_prompt.h3_prompt_soft_issues(_described(GOOD_BODY + " No cars pass outside."))
+    assert any("what appears instead of what is absent" in issue for issue in banned)
+
+    spoken = _described(
+        'A woman says, <d>[English] No, no, I do not know.</d> The sign reads "NO ENTRY" above her.'
+    )
+    assert h3_prompt.h3_prompt_soft_issues(spoken) == []
+
+
+async def test_generate_retries_a_guide_violation_and_keeps_the_clean_answer():
+    answers = [_described(GOOD_BODY + " No cars pass."), _described(GOOD_BODY)]
+    notes: list[str] = []
+
+    async def composer(**kwargs):
+        notes.append(kwargs["prompt_guidance"])
+        return answers[min(len(notes) - 1, 1)]
+
+    result = await h3_prompt.generate_h3_prompt(
+        mode=Seedance2I2VMode.FIRST_FRAME,
+        beat={"visual_description": "A woman."},
+        assets=[_image(1, "first_frame", "image_url"), _image(2, "scene:a", "reference_images")],
+        text_overlay={},
+        prompt_guidance="",
+        duration=5,
+        composer=composer,
+    )
+
+    assert result.used_ai and result.prompt == answers[1] and len(notes) == 2
+    assert "what appears instead of what is absent" in notes[1]
+
+
+async def test_generate_keeps_the_best_ai_answer_instead_of_the_draft_when_retries_run_out():
+    answers = [_described("A woman crosses the room. No cars."), "just some prose", "just some prose"]
+    calls = 0
+
+    async def composer(**_kwargs):
+        nonlocal calls
+        calls += 1
+        return answers[calls - 1]
+
+    result = await h3_prompt.generate_h3_prompt(
+        mode=Seedance2I2VMode.FIRST_FRAME,
+        beat={"visual_description": "A woman."},
+        assets=[_image(1, "first_frame", "image_url"), _image(2, "scene:a", "reference_images")],
+        text_overlay={},
+        prompt_guidance="",
+        duration=5,
+        composer=composer,
+    )
+
+    assert calls == h3_prompt.H3_COMPOSE_ATTEMPTS
+    assert result.used_ai and result.prompt == answers[0]

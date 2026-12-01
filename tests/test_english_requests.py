@@ -96,11 +96,15 @@ async def test_character_appearance_request_is_english(monkeypatch, source):
 
 
 class _Store:
-    def __init__(self, state_dir):
+    def __init__(self, state_dir, scenes=()):
         self.state_dir = str(state_dir)
+        self.scenes = {scene.name: scene for scene in scenes}
+
+    async def get_scene(self, name):
+        return self.scenes.get(name)
 
     async def list_scenes(self):
-        return []
+        return list(self.scenes.values())
 
 
 def _compiler(monkeypatch, recorder, english_project, payload):
@@ -159,6 +163,35 @@ async def test_prop_request_is_english(monkeypatch, english_project, source):
     await compiler._analyze_block_props(block, [], [])
 
     recorder.assert_english([source])
+
+
+async def test_prop_request_lists_what_the_scene_already_contains(monkeypatch, english_project):
+    """The planner is told not to list fixtures the scene prompt already has, in English."""
+    from novelvideo.agents import asset_compiler
+    from novelvideo.models import NovelScene
+    from novelvideo.workflows.literal_script_writing import SceneBlock
+
+    recorder = RequestRecorder()
+    monkeypatch.setattr(
+        asset_compiler, "get_newapi_text_pydantic_model",
+        lambda *a, **k: recorder.model({"requirements": []}),
+    )
+    scene = NovelScene(
+        name="Chicago L Platform",
+        environment_prompt="FRONT: a platform edge.\nLEFT: a station clock on a steel beam.",
+    )
+    compiler = asset_compiler.AssetCompiler(_Store(english_project, [scene]))
+    block = SceneBlock(
+        header_line="INT. CHICAGO L PLATFORM - NIGHT",
+        location="Chicago L Platform",
+        lines=["△ Maya looks up at the station clock.", "△ She grips her phone."],
+    )
+
+    await compiler._analyze_block_props(block, [], [])
+
+    recorder.assert_english([block.header_line, *block.lines])
+    texts = [text for parts in recorder.requests for group in parts for _kind, text in group]
+    assert any("Already part of the scene" in t and "station clock on a steel beam" in t for t in texts)
 
 
 async def test_the_harness_catches_a_chinese_request(monkeypatch):
@@ -261,6 +294,48 @@ async def test_scene_enrichment_request_is_english(monkeypatch):
 
     recorder.assert_english(["Kitchen", "The chef wipes down the steel counter after closing."])
     assert scene.environment_prompt.startswith("正面：")  # stored as the Chinese key
+
+
+BATCH_ENV_PROMPT = "\n".join(
+    f"{heading}: " + " ".join(["A steel counter runs along the tiled wall."] * 5)
+    for heading in ("FRONT", "LEFT", "RIGHT", "BACK", "LIGHTING", "MATERIALS/STYLE")
+) + "\nFORBIDDEN: no people."
+
+
+@pytest.mark.parametrize(
+    ("name", "context"),
+    [
+        ("Kitchen", ["The chef wipes down the steel counter after closing."]),
+        ("老王的厨房", ["老王擦着不锈钢灶台。"]),
+    ],
+)
+async def test_scene_enrichment_batch_request_is_english(monkeypatch, name, context):
+    """The batch path (several scenes per request) is the one a real build uses."""
+    from novelvideo import config
+    from novelvideo.cognee import pipeline
+
+    recorder = RequestRecorder()
+    answer = {"scenes": [{
+        "name": name, "aliases": [], "scene_type": "interior",
+        "environment_prompt": BATCH_ENV_PROMPT, "description": "A kitchen.",
+    }]}
+    monkeypatch.setattr(config, "get_newapi_text_pydantic_model", lambda *a, **k: recorder.model(answer))
+
+    scenes = await pipeline.enrich_scene_environments_batched(
+        [{"name": name, "aliases": [], "scene_type": "interior", "interior": True,
+          "characters": [], "time_of_day": "", "episodes": [1], "context_lines": context}],
+        output_language="en",
+    )
+
+    recorder.assert_english([name, *context])
+    assert scenes and scenes[0].environment_prompt.startswith("正面：")
+    # The consistency rule reaches the request.
+    assert any(
+        "consistent with its own script excerpts" in text
+        for parts in recorder.requests
+        for group in parts
+        for _kind, text in group
+    )
 
 
 # ── literal script (per-line beat annotator) ────────────────────────────────

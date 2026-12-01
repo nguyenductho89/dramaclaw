@@ -289,7 +289,7 @@ class PropRequirementEN(PropRequirement):
     )
     prop_type: str = Field(
         default="",
-        description="Prop type: weapon / accessory / artifact / document / furniture",
+        description="Prop type: weapon / accessory / artifact / document / furniture / object. Use furniture only for a movable furnishing a character handles, document for paper, books, photos or screens that carry content, accessory for small handheld or worn items, object for anything else; never furniture for a vehicle or scenery",
     )
     owner: str = Field(default="", description="The character who owns it, if any")
     visual_prompt: str = Field(
@@ -298,7 +298,7 @@ class PropRequirementEN(PropRequirement):
     )
     description: str = Field(
         default="",
-        description="One sentence on its purpose or its place in the plot, within 25 words",
+        description="One short sentence saying what the object is and what it looks like. Do not describe story action, who uses it, or what happens to it; within 25 words",
     )
 
 
@@ -417,6 +417,9 @@ An object is worth listing as a prop if and only if:
 - **Objects that flash by in a memory, on television or in a vision**: an exam paper, a paintbrush, a broken brush — unless they also appear as physical objects in the real scene
 - **Effects and virtual elements**: a transparent hand, light effects, digital particles — unless a character physically handles them
 - **Food and disposable items**: cans, noodle bowls, chopsticks, napkins — gone once used, no need to track across shots
+- **Vehicles and large set pieces**: trains, buses, cars, boats, aircraft, buildings — these are scene or set elements unless the script treats them as an object of its own
+- **Anything already part of the scene**: a clock, sign, display or other fixture that belongs to the scene location (the task lists what the scene already contains); do not list it as a prop
+- **Parts of another object**: a photograph printed in a newspaper is part of the newspaper; list only the whole object
 
 ## Reuse rules
 - Reuse existing prop names and the props already chosen earlier in this episode first
@@ -433,12 +436,12 @@ An object is worth listing as a prop if and only if:
         "prop_type": "object",
         "owner": "Lu Chen",
         "visual_prompt": "a black metal flashlight with a cold white beam and worn scratches on the barrel",
-        "description": "Lu Chen lights the basement with it while searching for a hidden compartment"
+        "description": "A heavy black metal flashlight with a scratched barrel"
       }
     ]
   }`
 - Every prop must have a visual_prompt; do not write only its use, write an appearance that can be drawn
-- description gives the plot use; leave it empty if there is no clear use
+- description states only what the object is and what it looks like; never put story action in it (who does what with it, what happens next); leave it empty if there is nothing to say
 - prop_name must be copied verbatim from the current scene block's text or the candidate props; do not reword, generalise or add synonyms. If the text says "flashlight", do not write "torch"
 """
 
@@ -1735,6 +1738,21 @@ Analyze the visual states of the scene `{scene_name}` in the current scene block
 
         language = store_asset_language(self.store)
         english = language == "en"
+        # The scene's own prompt already holds its fixtures (clock, display, sign), so
+        # the English planner is told not to list those again as props.
+        scene_context = ""
+        scene_section = ""
+        if english:
+            try:
+                scene = await self._find_matching_scene(str(block.location or ""))
+            except Exception:  # noqa: BLE001 - advisory context; planning goes on without it
+                scene = None
+            scene_context = str(getattr(scene, "environment_prompt", "") or "").strip()
+            if scene_context:
+                scene_section = (
+                    "\n## Already part of the scene (do not list these as props)\n"
+                    f"{scene_context}\n"
+                )
         candidate_section = (
             "\n".join(candidate_lines)
             if candidate_lines
@@ -1752,7 +1770,7 @@ Analyze the key props in the current scene block.
 
 ## Existing props matched by the pre-screen
 {candidate_section}
-""" if english else f"""{asset_language_instruction(language)}
+{scene_section}""" if english else f"""{asset_language_instruction(language)}
 
 分析当前场景块中的关键道具。
 
@@ -1800,7 +1818,7 @@ Analyze the key props in the current scene block.
         try:
             with language_scope(
                 language,
-                supplied=[block_text, block.header_line, candidate_section, *allowed_existing_names],
+                supplied=[block_text, block.header_line, candidate_section, scene_context, *allowed_existing_names],
             ):
                 result = await agent.run(task)
         except (UnexpectedModelBehavior, ValidationError) as exc:

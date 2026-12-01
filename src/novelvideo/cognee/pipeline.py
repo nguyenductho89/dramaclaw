@@ -631,7 +631,7 @@ class SceneEnrichmentEN(SceneEnrichment):
     scene_type: str = Field(default="interior", description="interior/exterior/nature")
     environment_prompt: str = Field(
         default="",
-        description="A visual description of the scene's space (layout by direction, light direction, architectural style, material and texture, 150-220 words, no people)",
+        description="The scene's 7-section spatial contract (FRONT, LEFT, RIGHT, BACK, LIGHTING, MATERIALS/STYLE, FORBIDDEN), 170-230 words in total, static neutral state only, consistent with the script layout, no people",
     )
     description: str = Field(default="", description="A short narrative description of the scene")
 
@@ -721,10 +721,20 @@ environment_prompt rules:
   the two sides must join continuously at their edges.
 - Where the script says nothing about a direction, complete it plausibly from the scene
   type and the source evidence. Never leave it empty or say it is not mentioned.
-- Describe the neutral default state; temporary story action, weather, and character
-  emotion are not fixed environment.
+- Describe the neutral default state as a still, static environment. Do not write
+  flicker, flickering, pulsing, dimming, blinking, swaying, drifting, or any other
+  animated or time-varying effect; light is steady. Temporary story action, weather,
+  time-of-day mood, and character emotion are not fixed environment.
+- The spatial layout must agree with the script excerpts (levels, whether stairs go up
+  or down, which side things are on). Do not add an elevated, sunken, or enclosed
+  arrangement the script does not state. Do not state a specific year, decade, or era
+  unless the script does; otherwise use period-neutral wording.
+- FORBIDDEN may only exclude things that no other section mentions. Never forbid an
+  element you described above.
 - No people, no temporary story props, no camera direction.
-- About 150-220 words in total, enough to keep all four directions complete.
+- Length is checked. FRONT, LEFT, RIGHT and BACK must each be two full sentences of
+  25-35 words (name the fixed objects, their materials and their positions). LIGHTING,
+  MATERIALS/STYLE and FORBIDDEN must each be 15-25 words. The whole answer is 170-230 words.
 5. description: a short narrative description in English, at most about 30 words"""
 
 
@@ -780,6 +790,59 @@ def _has_required_scene_environment_headings(prompt: str) -> bool:
         except ValueError:
             return False
     return True
+
+
+# A scene prompt is asked for 170-230 words; below this it is thin enough to retry.
+SCENE_PROMPT_MIN_WORDS_EN = 150
+
+# Animated or time-varying effects have no place in a reusable base environment.
+_DYNAMIC_STATE_RE_EN = re.compile(
+    r"\b(flicker\w*|puls(?:e|es|ing|ating)|dimm(?:ing|ed)|blink\w*|sway\w*|drift\w*)\b",
+    re.IGNORECASE,
+)
+
+
+def _scene_prompt_quality_issues(prompt: str) -> list[str]:
+    """Problems a heading-valid English scene prompt still has, as retry hints.
+
+    Only a prompt that already satisfies the heading contract is judged: anything
+    else is replaced by the fallback contract, and judging it would only add a
+    retry. The words forbidden in other sections may legitimately appear in
+    FORBIDDEN ("no flickering lights"), so that section is not scanned.
+    """
+    text = str(prompt or "")
+    if not _has_required_scene_environment_headings(text):
+        return []
+    issues: list[str] = []
+    words = len(text.split())
+    if words < SCENE_PROMPT_MIN_WORDS_EN:
+        issues.append(
+            f"it is only {words} words; write 170-230 words in total "
+            "(two sentences of 25-35 words for each of FRONT, LEFT, RIGHT and BACK)"
+        )
+    animated = sorted(
+        {
+            match.group(0).lower()
+            for heading, body in parse_scene_environment_sections(text)
+            if heading != "禁止元素"
+            for match in _DYNAMIC_STATE_RE_EN.finditer(body)
+        }
+    )
+    if animated:
+        issues.append(
+            "it describes animated or time-varying effects ("
+            + ", ".join(animated)
+            + "); describe a still, steady environment instead"
+        )
+    return issues
+
+
+def _scene_enrichment_quality_hints(output: Any) -> list[str]:
+    hints: list[str] = []
+    for scene in getattr(output, "scenes", None) or []:
+        for issue in _scene_prompt_quality_issues(scene.environment_prompt):
+            hints.append(f"Scene {scene.name}: {issue}.")
+    return hints
 
 
 def normalize_scene_environment_prompt(prompt: str) -> str:
@@ -942,12 +1005,30 @@ def _create_scene_enrichment_agent(language: AssetLanguage):
         "Scene Build Enricher",
         output_retries=model_gateway_output_retries(2),
     )
-    return attach_language_guard(
+    agent = attach_language_guard(
         agent,
         "en",
         _scene_enrichment_texts,
         fields_hint="environment_prompt and description (the body text after each section marker)",
     )
+
+    def require_scene_quality(ctx: Any, output: Any) -> Any:
+        hints = _scene_enrichment_quality_hints(output)
+        if not hints:
+            return output
+        if getattr(ctx, "retry", 0) >= getattr(ctx, "max_retries", 0):
+            import logging
+
+            logging.warning("Scene prompt quality issues after retries: %s", " ".join(hints))
+            return output
+        from pydantic_ai import ModelRetry
+
+        raise ModelRetry("Rewrite these scenes: " + " ".join(hints))
+
+    register = getattr(agent, "output_validator", None)
+    if register is not None:  # test doubles have no validator hook
+        register(require_scene_quality)
+    return agent
 
 
 async def enrich_scene_environment_from_context(
@@ -1095,7 +1176,9 @@ _ENRICHMENT_BATCH_SIZE = 5
 # 4: structured scene builds used the Chinese agent for English projects; their
 #    stored results were written without the English prompt and its check.
 # 5: the English prompt asks for English section markers and has an English schema.
-SCENE_ENRICHMENT_CACHE_VERSION = 5
+# 6: per-section length rules (sonnet ignored a total), static-state and consistency
+#    rules, plus a quality validator.
+SCENE_ENRICHMENT_CACHE_VERSION = 6
 
 SCENE_ENRICHMENT_CACHE_TYPE = "scene_environment"
 
@@ -1278,7 +1361,8 @@ async def enrich_scene_environments_batched(
     async def run_batch(batch: list[dict[str, Any]]) -> list[NovelScene]:
         request = (
             "Write a separate environment_prompt for each scene below. Each name must "
-            "match the supplied scene name exactly; do not merge or skip scenes:"
+            "match the supplied scene name exactly; do not merge or skip scenes. Keep "
+            "each scene's layout consistent with its own script excerpts:"
             if language == "en"
             else "请为下面每一个场景分别生成 environment_prompt，"
             "name 必须与给出的场景名完全一致，不要合并或遗漏："

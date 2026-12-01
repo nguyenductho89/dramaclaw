@@ -143,6 +143,10 @@ def test_chinese_time_plate_keeps_chinese_name_and_time():
     assert "TARGET TIME-OF-DAY PLATE: 夜晚" in prompt
 
 
+# Four sections of this body come to about 230 words, above the quality floor.
+LONG_BODY = " ".join(["A steel counter runs along the wall."] * 8)
+
+
 def _enrichment(body: str):
     from novelvideo.cognee.pipeline import SceneEnrichmentList
 
@@ -178,7 +182,7 @@ async def test_english_enrichment_retries_a_chinese_body(monkeypatch):
     from novelvideo.cognee import pipeline
 
     seen: dict[str, list[str]] = {"system": [], "user": []}
-    answers = [_enrichment("不锈钢灶台。"), _enrichment("A steel counter.")]
+    answers = [_enrichment("不锈钢灶台。"), _enrichment(LONG_BODY)]
 
     def respond(messages, info):
         if not seen["user"]:
@@ -208,7 +212,52 @@ async def test_english_enrichment_retries_a_chinese_body(monkeypatch):
     )
 
     assert answers == []
-    assert scene.environment_prompt.startswith("正面：A steel counter.")
+    assert scene.environment_prompt.startswith("正面：A steel counter runs")
     assert seen["system"] == [pipeline.SCENE_ENRICHMENT_SYSTEM_PROMPT_EN]
     assert "Time-of-day clue: night" in seen["user"][0]
     assert CJK.findall(seen["user"][0]) == []
+
+
+@pytest.mark.asyncio
+async def test_english_enrichment_retries_a_thin_or_animated_prompt(monkeypatch):
+    """A heading-valid answer that is too short, or flickers, is asked for again."""
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from novelvideo.cognee import pipeline
+
+    flicker = _enrichment(LONG_BODY + " Lights flicker overhead.")
+    answers = [_enrichment("A steel counter."), flicker, _enrichment(LONG_BODY)]
+    retries: list[str] = []
+
+    def respond(messages, info):
+        for message in messages:
+            for part in getattr(message, "parts", ()):
+                if part.part_kind == "retry-prompt":
+                    retries.append(str(part.content))
+        return ModelResponse(
+            parts=[ToolCallPart(info.output_tools[0].name, answers.pop(0).model_dump())]
+        )
+
+    def build(system_prompt, output_type, name, **kwargs):
+        return Agent(
+            FunctionModel(respond),
+            system_prompt=system_prompt,
+            output_type=output_type,
+            name=name,
+            **kwargs,
+        )
+
+    monkeypatch.setattr(pipeline, "_create_scene_build_agent", build)
+
+    scene = await pipeline.enrich_scene_environment_from_context(
+        scene_name="Kitchen",
+        context_lines=["The chef wipes down the steel counter after closing."],
+        output_language="en",
+    )
+
+    assert answers == []
+    assert "flicker" not in scene.environment_prompt
+    assert any("only" in text and "words" in text for text in retries)
+    assert any("flicker" in text for text in retries)

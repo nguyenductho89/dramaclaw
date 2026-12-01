@@ -147,3 +147,49 @@ def test_boilerplate_is_not_churned_into_more_boilerplate():
 def test_boilerplate_is_never_replaced_by_something_worse(replacement):
     """A malformed or empty model response must not overwrite what is stored."""
     assert not should_repair_scene_placeholder(PLACEHOLDER, replacement)
+
+
+# ── quality issues of a heading-valid English prompt ────────────────────────
+
+
+def _contract(body: str, forbidden: str = "No people.") -> str:
+    return "\n".join(
+        [f"{h}：{body}" for h in ("正面", "左侧", "右侧", "背面", "光源", "材质/风格")]
+        + [f"禁止元素：{forbidden}"]
+    )
+
+
+LONG = " ".join(["A concrete wall with a steel door."] * 6)
+
+
+def test_a_full_length_static_prompt_has_no_quality_issues():
+    from novelvideo.cognee.pipeline import _scene_prompt_quality_issues
+
+    assert _scene_prompt_quality_issues(_contract(LONG)) == []
+
+
+def test_a_short_prompt_is_flagged_but_a_non_contract_is_not_judged():
+    from novelvideo.cognee.pipeline import _scene_prompt_quality_issues
+
+    assert any("words" in issue for issue in _scene_prompt_quality_issues(_contract("A wall.")))
+    # Not a contract: it is replaced by the fallback anyway, so no retry hint.
+    assert _scene_prompt_quality_issues("A wall.") == []
+    assert _scene_prompt_quality_issues("") == []
+
+
+def test_animated_effects_are_flagged_outside_forbidden_only():
+    from novelvideo.cognee.pipeline import _scene_prompt_quality_issues
+
+    assert any(
+        "flicker" in issue
+        for issue in _scene_prompt_quality_issues(_contract(LONG + " The lamps flicker."))
+    )
+    assert any(
+        "dimming" in issue
+        for issue in _scene_prompt_quality_issues(_contract(LONG + " Slow dimming."))
+    )
+    # Naming it in FORBIDDEN is exactly what a good answer does.
+    assert (
+        _scene_prompt_quality_issues(_contract(LONG, forbidden="No flickering lights."))
+        == []
+    )

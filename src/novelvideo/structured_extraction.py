@@ -62,6 +62,21 @@ GENERIC_ADDRESS_TERMS = {
     "大小姐", "少爷", "小少爷", "校霸", "狗腿子", "保镖", "佣人",
 }
 
+# English forms of address. A script may well cast "MOM" or "DOCTOR" as a speaking
+# character, so these are NOT refused as character names. They are refused as
+# *appellations and aliases*: "Mom" or "sweetheart" is whoever the speaker means,
+# and recorded as an alias it would resolve to the wrong person elsewhere.
+GENERIC_APPELLATIONS_EN = frozenset({
+    "mom", "mum", "mommy", "mummy", "mama", "ma", "mother",
+    "dad", "daddy", "papa", "pa", "father",
+    "grandma", "grandpa", "granny", "grandmother", "grandfather",
+    "sis", "sister", "bro", "brother", "son", "daughter",
+    "honey", "sweetheart", "sweetie", "sweetpea", "darling", "dear", "baby", "babe", "love",
+    "sir", "madam", "ma'am", "miss", "mister", "lady", "lord", "majesty",
+    "doctor", "doc", "nurse", "officer", "teacher", "boss", "captain", "stranger",
+    "man", "woman", "boy", "girl", "kid", "child", "guy", "buddy", "pal",
+})
+
 # Job titles and honorifics that a script attaches to a name: "校长吴显德",
 # "孙海教授". A name plus only these tokens is the same person under a fuller
 # form, so the two may be merged.
@@ -82,6 +97,7 @@ TITLE_TOKENS = (
 # Pronouns and possessives a script puts in front of a kinship word, giving
 # "你妈" or "他的母亲". These are the same non-characters as the bare terms.
 _POSSESSIVE_PREFIX_RE = re.compile(r"^(?:你|我|他|她|您|咱|其)(?:的)?")
+_POSSESSIVE_PREFIX_EN_RE = re.compile(r"^(?:my|your|his|her|our|their)\s+", re.IGNORECASE)
 
 # Explicit alias statements. Only these license an alias link; a model asserting
 # two names are the same without the text saying so is not enough.
@@ -308,6 +324,20 @@ def is_generic_address(name: str) -> bool:
         return True
     stripped = _POSSESSIVE_PREFIX_RE.sub("", normalized, count=1)
     return bool(stripped) and stripped in GENERIC_ADDRESS_TERMS
+
+
+def is_generic_appellation(name: str) -> bool:
+    """Whether a nickname or form of address refers to whoever is being spoken to.
+
+    Everything ``is_generic_address`` refuses, plus English forms ("Mom", "sweetheart",
+    "my father", "Doctor"). Used for aliases and appellations only; see
+    ``GENERIC_APPELLATIONS_EN`` for why character names are not held to it.
+    """
+    if is_generic_address(name):
+        return True
+    normalized = normalize_character_name(name).casefold()
+    stripped = _POSSESSIVE_PREFIX_EN_RE.sub("", normalized, count=1)
+    return normalized in GENERIC_APPELLATIONS_EN or stripped in GENERIC_APPELLATIONS_EN
 
 
 def title_qualified_of(long_name: str, short_name: str) -> bool:
@@ -723,7 +753,7 @@ def merge_character_candidates(
                 if (
                     not normalized
                     or normalized.casefold() == name.casefold()
-                    or is_generic_address(normalized)
+                    or is_generic_appellation(normalized)
                 ):
                     continue
                 # Votes are counted per position in the source, not per chunk.
@@ -751,7 +781,7 @@ def merge_character_candidates(
                     name,
                 ) in alias_pairs:
                     entry.aliases.add(normalized_alias)
-                elif not is_generic_address(normalized_alias):
+                elif not is_generic_appellation(normalized_alias):
                     entry.ambiguous_with.add(normalized_alias)
 
     _apply_appellation_claims(merged, appellation_claims)

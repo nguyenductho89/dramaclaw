@@ -1589,6 +1589,41 @@ def test_a_generic_appellation_is_not_recorded_as_an_alias():
     assert merge_character_candidates(outcomes)[0].aliases == set()
 
 
+def test_english_forms_of_address_are_not_recorded_as_aliases():
+    """"Mom" and "sweetheart" are whoever is being spoken to, in any chunk."""
+    from novelvideo.structured_extraction import is_generic_appellation
+
+    for term in ("Mom", "mom", "Sweetheart", "my father", "Her mother", "Doctor", "ma'am"):
+        assert is_generic_appellation(term), term
+    for term in ("Maya", "Mother Teresa", "Doctor Who", "林默", "母亲"):
+        assert is_generic_appellation(term) == (term == "母亲"), term
+
+    text = "Maya, sweetheart, call me. Mom is waiting."
+    outcomes = [
+        (
+            _chunk(text),
+            ChunkCharacterOutput(
+                characters=[
+                    _candidate_with_appellations("Maya", [text], ["sweetheart"]),
+                    _candidate_with_appellations("Helen", [text], ["Mom"]),
+                ]
+            ),
+        )
+    ]
+    # Helen is not in the text, so only Maya survives attestation; neither gets an alias.
+    for item in merge_character_candidates(outcomes):
+        assert item.aliases == set(), item.name
+
+
+def test_a_script_may_still_cast_a_character_named_mom():
+    """Only aliases are held to the English list; a cue name is the script's own."""
+    text = "MOM\nCall me when you land."
+    outcomes = [
+        (_chunk(text), ChunkCharacterOutput(characters=[_candidate("MOM", quotes=[text])]))
+    ]
+    assert [item.name for item in merge_character_candidates(outcomes)] == ["MOM"]
+
+
 async def test_a_frequently_used_location_is_never_merged_away():
     """A place the script keeps returning to is real, not a spelling variant.
 

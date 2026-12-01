@@ -163,7 +163,9 @@ async def _run_episode_asset_planner(
         on_log=on_log,
         on_progress=lambda progress, task: update(0.15 + progress * 0.75, task),
     )
-    promoted_props = await promote_episode_props_to_global(cognee_store, prop_menu)
+    promoted_props = await promote_episode_props_to_global(
+        cognee_store, prop_menu, refresh=bool(payload.get("refresh"))
+    )
     prop_menu_data = _dump_items(prop_menu)
     update(0.95, "道具规划完成", f"道具 {len(prop_menu_data)} 总计")
     return {

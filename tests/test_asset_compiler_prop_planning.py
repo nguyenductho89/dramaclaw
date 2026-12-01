@@ -316,3 +316,54 @@ def test_english_background_props_are_filtered_unless_handled():
         [req("door")], "Mara slams the door shut."
     )
     assert [r.prop_name for r in handled] == ["door"]
+
+
+async def test_refresh_rewrites_auto_props_and_prunes_unreferenced_ones():
+    from novelvideo.models import NovelProp
+    from novelvideo.services.prop_promotion_service import (
+        AUTO_PROMOTED_NOTE,
+        promote_episode_props_to_global,
+    )
+
+    class Store:
+        def __init__(self):
+            self.props = {
+                "locket": NovelProp(
+                    name="locket", visual_prompt="old", notes=AUTO_PROMOTED_NOTE
+                ),
+                "ghost": NovelProp(name="ghost", notes=AUTO_PROMOTED_NOTE),
+                "heirloom": NovelProp(name="heirloom", visual_prompt="mine", notes=""),
+            }
+            self.episodes = [
+                SimpleNamespace(
+                    prop_menu=[
+                        {"prop_id": "locket", "visual_prompt": "new silver locket"},
+                        {"prop_id": "heirloom", "visual_prompt": "overwrite attempt"},
+                    ]
+                )
+            ]
+
+        async def list_props(self):
+            return list(self.props.values())
+
+        async def add_prop(self, prop):
+            self.props[prop.name] = prop
+
+        async def update_prop(self, name, **fields):
+            for key, value in fields.items():
+                setattr(self.props[name], key, value)
+
+        async def delete_prop(self, name):
+            return self.props.pop(name, None) is not None
+
+        def get_all_episodes(self):
+            return self.episodes
+
+    store = Store()
+    await promote_episode_props_to_global(store, store.episodes[0].prop_menu)
+    assert store.props["locket"].visual_prompt == "old"  # off by default
+
+    await promote_episode_props_to_global(store, store.episodes[0].prop_menu, refresh=True)
+    assert store.props["locket"].visual_prompt == "new silver locket"
+    assert "ghost" not in store.props
+    assert store.props["heirloom"].visual_prompt == "mine"

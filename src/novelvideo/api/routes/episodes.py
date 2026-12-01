@@ -119,6 +119,7 @@ async def _plan_episode_assets(
     episode_num: int,
     asset_kind: str,
     user: dict,
+    refresh: bool = False,
 ):
     resolved = await resolve_project_scope(project, user, required_role="editor")
     await get_usage_meter().set_project_llm_usage_context(
@@ -176,7 +177,9 @@ async def _plan_episode_assets(
             )
 
             prop_menu = await compiler.compile_episode_props(episode, on_log=log_fn)
-            promoted_props = await promote_episode_props_to_global(store, prop_menu)
+            promoted_props = await promote_episode_props_to_global(
+                store, prop_menu, refresh=refresh
+            )
             episode = _find_episode(store.get_all_episodes(), episode_num) or episode
             prop_menu_data = _dump_episode_items(prop_menu)
             return {
@@ -201,6 +204,7 @@ async def _enqueue_episode_asset_planner(
     episode_num: int,
     asset_kind: str,
     user: dict,
+    refresh: bool = False,
 ) -> dict:
     task_info = _EPISODE_ASSET_PLANNER_TASKS.get(asset_kind)
     if task_info is None:
@@ -213,6 +217,7 @@ async def _enqueue_episode_asset_planner(
             episode_num=episode_num,
             asset_kind=asset_kind,
             user=user,
+            refresh=refresh,
         )
     if asset_kind == "scene":
         build_task = await run_in_threadpool(
@@ -231,7 +236,11 @@ async def _enqueue_episode_asset_planner(
         queue_kind="default",
         episode=episode_num,
         scope=task_scope,
-        payload={"episode": episode_num, "asset_kind": asset_kind},
+        payload={
+            "episode": episode_num,
+            "asset_kind": asset_kind,
+            **({"refresh": True} if refresh else {}),
+        },
     )
     return {
         "ok": True,
@@ -693,14 +702,24 @@ async def plan_episode_scenes(project: str, episode_num: int, user: dict = Depen
 
 
 @router.post("/projects/{project}/episodes/{episode_num}/props/plan")
-async def plan_episode_props(project: str, episode_num: int, user: dict = Depends(get_api_user)):
-    """规划单集道具菜单。"""
+async def plan_episode_props(
+    project: str,
+    episode_num: int,
+    refresh: bool = False,
+    user: dict = Depends(get_api_user),
+):
+    """规划单集道具菜单。
+
+    ``refresh=true`` 另外按新菜单改写由规划自动创建的全局道具，并删除不再被任何
+    一集菜单引用的自动道具；人工添加的道具不动。
+    """
     logger.info("[%s] EP%d plan_episode_props", project, episode_num)
     return await _enqueue_episode_asset_planner(
         project=project,
         episode_num=episode_num,
         asset_kind="prop",
         user=user,
+        refresh=refresh,
     )
 
 

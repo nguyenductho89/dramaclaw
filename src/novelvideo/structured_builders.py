@@ -405,6 +405,26 @@ async def _publish_characters(
 
     _settle_narrator(store, appearances)
 
+    # A failed appearance batch only logs and returns nothing for its
+    # characters. Publishing them with empty face prompts and calling the run
+    # complete hides the gap, so say so and leave the run partial.
+    without_appearance = [item.name for item in merged if item.name not in appearances]
+    if without_appearance:
+        log(
+            lmsg(
+                "tasks.log.characters.appearanceMissing",
+                f"⚠️ {len(without_appearance)} 个角色没有生成形象设定: "
+                + ", ".join(without_appearance),
+                missingCount=len(without_appearance),
+                names=", ".join(without_appearance),
+            )
+        )
+        if outcome[0] == "completed":
+            outcome = (
+                "partial",
+                f"appearance missing for {len(without_appearance)} characters",
+            )
+
     report(0.8, lmsg("tasks.progress.characters.publishing", "发布角色..."))
     candidates = []
     for item in merged:

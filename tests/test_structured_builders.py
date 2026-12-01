@@ -3353,3 +3353,18 @@ def test_normalize_age_group_understands_english_answers():
     assert normalize_age_group("teen") == "youth"
     assert normalize_age_group("toddler") == "child"
     assert normalize_age_group("something odd") == "youth"
+
+
+def test_english_explicit_aliases_are_found():
+    from novelvideo.structured_extraction import find_explicit_aliases
+
+    pairs = find_explicit_aliases(
+        "Everyone knew Maya, also known as Mo, from the platform.", ["Maya", "Mo"]
+    )
+    assert ("Maya", "Mo") in pairs
+
+
+def test_a_name_cued_in_capitals_is_still_attested():
+    from novelvideo.structured_extraction import name_is_attested
+
+    assert name_is_attested("Maya", "MAYA\nI am here.")

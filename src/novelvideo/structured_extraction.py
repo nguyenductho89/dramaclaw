@@ -36,6 +36,7 @@ from novelvideo.utils.bounded_concurrency import (
     default_llm_concurrency,
     map_bounded,
 )
+from novelvideo.i18n_message import lmsg
 from novelvideo.utils.language_guard import (
     attach_language_guard,
     label_language_rule,
@@ -105,6 +106,13 @@ _ALIAS_PATTERNS = [
     re.compile(r"(?P<a>[一-鿿]{2,6})\s*(?:又名|本名|原名|真名|化名|人称|人称是|即)\s*(?P<b>[一-鿿]{2,6})"),
     re.compile(r"(?P<a>[一-鿿]{2,6})\s*(?:又|也)\s*(?:叫|称|唤)(?:作|做)?\s*(?P<b>[一-鿿]{2,6})"),
     re.compile(r"(?P<a>[一-鿿]{2,6})\s*(?:小名|乳名|别号|外号|绰号)\s*(?:叫|是|为)?\s*(?P<b>[一-鿿]{2,6})"),
+    # English: "Maya, also known as Mo" / "Maya aka Mo" / "Maya, nicknamed Mo".
+    re.compile(
+        r"(?P<a>[A-Za-z][\w'.-]*(?: [A-Za-z][\w'.-]*){0,2})\s*,?\s*"
+        r"(?:also known as|a\.k\.a\.?|aka|also called|nicknamed|better known as)\s+"
+        r"(?P<b>[A-Za-z][\w'.-]*(?: [A-Za-z][\w'.-]*){0,2})",
+        re.IGNORECASE,
+    ),
 ]
 
 
@@ -402,9 +410,11 @@ def _resolve_side(capture: str, known: dict[str, str], *, suffix: bool) -> str:
         return ""
     if text in known:
         return known[text]
+    folded = text.casefold()
     best = ""
     for candidate in known:
-        matches = text.endswith(candidate) if suffix else text.startswith(candidate)
+        key = candidate.casefold()
+        matches = folded.endswith(key) if suffix else folded.startswith(key)
         if matches and len(candidate) > len(best):
             best = candidate
     return known.get(best, "")
@@ -613,7 +623,11 @@ def name_is_attested(name: str, source: str) -> bool:
     normalized = normalize_character_name(name)
     if not normalized:
         return False
-    return normalized in source or str(name or "").strip() in source
+    if normalized in source or str(name or "").strip() in source:
+        return True
+    # A screenplay cues speakers as MAYA and writes Maya in the action lines;
+    # the model's spelling is attested by either.
+    return normalized.casefold() in source.casefold()
 
 
 def _spelling_rank(name: str) -> tuple[int, str]:
@@ -1842,7 +1856,14 @@ async def enrich_character_appearances(
                 for entry in (result.characters or [])
             }
         except Exception as exc:  # noqa: BLE001 - a failed batch degrades, never raises
-            log(f"⚠️ 角色形象设定失败（{len(batch)} 个角色）：{exc}")
+            log(
+                lmsg(
+                    "tasks.log.characters.appearanceFailed",
+                    f"⚠️ 角色形象设定失败（{len(batch)} 个角色）：{exc}",
+                    batchCount=len(batch),
+                    error=str(exc),
+                )
+            )
             return produced
 
         for item in batch:

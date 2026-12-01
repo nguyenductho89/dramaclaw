@@ -2058,8 +2058,14 @@ async def adjudicate_scenes(
     on_log: Optional[Callable[[str], None]] = None,
     cache: Any = None,
     language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
+    existing_names: Iterable[str] = (),
 ) -> list:
     """Fold differently-written spellings of one location into a single scene.
+
+    ``existing_names`` are scenes already stored. A spelling that is already a
+    stored scene wins the canonical name over a more frequent one, so a rebuild
+    folds new spellings into the scene that exists instead of adding a second row
+    for the same place.
 
     Scene headings are written by hand, so the same room appears as
     "郑玉琴办公室" and "郑玉琴办公室内". Each spelling otherwise becomes its own
@@ -2083,6 +2089,8 @@ async def adjudicate_scenes(
     for location, total in (occurrences or {}).items():
         key = " ".join(str(location or "").casefold().split())
         folded_counts[key] = folded_counts.get(key, 0) + int(total or 0)
+
+    stored = {" ".join(str(n or "").casefold().split()) for n in existing_names}
 
     def occurrences_of(name: str) -> int:
         return folded_counts.get(" ".join(str(name or "").casefold().split()), 0)
@@ -2189,7 +2197,13 @@ async def adjudicate_scenes(
 
         # Decided here rather than by the model: the spelling the script uses
         # most is the canonical one.
-        primary = max(members, key=lambda s: occurrences_of(s.name))
+        primary = max(
+            members,
+            key=lambda s: (
+                " ".join(str(s.name or "").casefold().split()) in stored,
+                occurrences_of(s.name),
+            ),
+        )
         for secondary in members:
             if secondary is primary or secondary.name in removed:
                 continue

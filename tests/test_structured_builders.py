@@ -3384,3 +3384,31 @@ def test_a_short_name_is_not_attested_by_a_longer_word():
 
     assert not name_is_attested("Eve", "It was an even night.")
     assert name_is_attested("Eve", "EVE: hello")
+
+
+async def test_scene_adjudication_prefers_a_spelling_that_is_already_stored():
+    from novelvideo.structured_extraction import adjudicate_scenes
+
+    class Agent:
+        async def run(self, prompt):
+            from types import SimpleNamespace
+
+            from novelvideo.structured_extraction import SameLocationGroup, SceneAdjudication
+
+            return SimpleNamespace(
+                output=SceneAdjudication(
+                    groups=[SameLocationGroup(canonical_name="Office", alias_names=["Office Interior"])]
+                )
+            )
+
+    from novelvideo.cognee.pipeline import NovelScene
+
+    scenes = [NovelScene(name="Office"), NovelScene(name="Office Interior")]
+    result = await adjudicate_scenes(
+        scenes,
+        occurrences={"Office": 2, "Office Interior": 1},
+        agent=Agent(),
+        existing_names=["Office Interior"],
+        language="en",
+    )
+    assert [s.name for s in result] == ["Office Interior"]

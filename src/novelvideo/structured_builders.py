@@ -575,6 +575,11 @@ async def build_scenes_structured(
         on_log=log,
         cache=cache,
         language=store_asset_language(store),
+        existing_names=[
+            scene.name
+            for scene in await store.list_scenes()
+            if not (getattr(scene, "base_scene_id", "") or getattr(scene, "variant_id", ""))
+        ],
     )
 
     report(0.85, lmsg("tasks.progress.scenes.saving", "保存新增场景..."))

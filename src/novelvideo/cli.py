@@ -592,6 +592,18 @@ def migrate_scene_names_cmd(
         raise typer.Exit(1)
 
 
+async def _forget_analysis_results(state_dir: str, label: str) -> None:
+    """Drop the stored character and scene analysis results of one project."""
+    from novelvideo.sqlite_store import SQLiteStore
+
+    store = SQLiteStore(label, output_dir=str(state_dir), state_dir=str(state_dir))
+    try:
+        await store.reset_character_analysis()
+        await store.reset_scene_analysis()
+    finally:
+        await store.close()
+
+
 @app.command("set-asset-language")
 def set_asset_language_cmd(
     language: str = typer.Argument(..., help="en 或 zh"),
@@ -601,7 +613,10 @@ def set_asset_language_cmd(
     state_dir: str = typer.Option("", "--state-dir", help="project_config.json 所在目录"),
 ):
     """修正旧项目的资产语言。新项目在创建时选定；缺省值是 en。已生成的内容不会改写。"""
-    from novelvideo.utils.source_language import set_project_asset_language
+    from novelvideo.utils.source_language import (
+        project_asset_language,
+        set_project_asset_language,
+    )
 
     async def resolve_dirs():
         return await _resolve_scene_migration_dirs(
@@ -614,11 +629,17 @@ def set_asset_language_cmd(
 
     try:
         db_dir, _asset_dir, label = asyncio.run(resolve_dirs())
+        previous = project_asset_language(db_dir)
         set_project_asset_language(db_dir, language)
     except (typer.BadParameter, ValueError) as exc:
         console.print(f"[red]参数错误: {exc}[/red]")
         raise typer.Exit(1)
     console.print(f"[green]✓ {label}: asset_language = {language}[/green]")
+    if previous != language:
+        # Stored chunk results, the settled cast and the scene caches were written
+        # in the old language and would be replayed into the new one.
+        asyncio.run(_forget_analysis_results(db_dir, label))
+        console.print("[dim]已清除旧语言的角色/场景分析缓存；已生成的内容不会改写[/dim]")
 
 
 @app.command("repair-asset-names")

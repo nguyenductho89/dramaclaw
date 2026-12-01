@@ -137,6 +137,17 @@ async def build_characters_structured(
             ):
                 payload = None
             if payload:
+                # A cast stored before forms of address were refused as aliases
+                # still lists "Mom" or "my father" on someone; the replay must not
+                # republish them.
+                from novelvideo.structured_extraction import is_generic_appellation
+
+                for item in payload:
+                    item["aliases"] = [
+                        alias
+                        for alias in item.get("aliases") or []
+                        if not (str(alias).isascii() and is_generic_appellation(alias))
+                    ]
                 log(
                     lmsg(
                         "tasks.log.characters.reusingAdjudication",

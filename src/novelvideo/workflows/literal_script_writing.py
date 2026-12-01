@@ -369,7 +369,7 @@ Your task is not to rewrite the episode but to fill in the 2.0 beat metadata str
 - `visual_description` restores as fully as possible the visual information the current line already gives; it does not make directing decisions for the later storyboard stage
 - Keep the nature of the line's picture faithfully: if the line is itself a composite picture, a screen picture, a memory dissolve, a split-screen livestream or a surveillance view, do not force it into a "single shot"
 - If a line starts with a camera, position or picture cue, do not mistake it for a speaker; judge it as dialogue only when it is clearly "Character name: spoken words"
-- Only when necessary, fill the line out into more drawable body action, posture and spatial relationship; do not expand the line into a new camera design on your own
+- Only when necessary, fill a non-dialogue line out into more drawable body action, posture and spatial relationship; do not expand the line into a new camera design on your own. A dialogue line with no parenthetical action is the exception: see the visual_description rules
 - The scene and time of the current beat are fixed by the current scene heading; do not rewrite the scene or switch to another scene_id
 - Only named props that are physically present, held, operated or looked at are marked with `[[prop_id]]` in `visual_description`
 
@@ -440,7 +440,7 @@ LITERAL_SCRIPT_PROMPT = """# 你是短剧剧本逐行分镜标注师
 - `visual_description` 的职责是最大限度还原当前这一行剧本已经给出的可见画面信息，不替后续分镜阶段做导演决策
 - 优先忠实保留原行的画面性质：如果原行本身就是复合画面、屏幕画面、回忆叠化、分屏直播、监控视角等表达，不要为了“统一成单镜头”而强行改写
 - 如果一行前缀是镜头/机位/画面提示，不要把它误判成 speaker；只有明确“人物名：台词内容”时才判为 dialogue
-- 只在必要时把原行补成更可画的身体动作、姿态、空间关系；不要擅自把原行扩写成新的镜头设计
+- 只在必要时把非对白行补成更可画的身体动作、姿态、空间关系；不要擅自把原行扩写成新的镜头设计。没有括号动作的对白行例外，见 visual_description 规则
 - 当前 beat 的场景和时间由当前场次头确定；不要改写场景，不要切换到别的 scene_id
 - 只有物理出场、被拿着、被操作、被看的具名道具，才在 `visual_description` 中用 `[[prop_id]]` 标记
 

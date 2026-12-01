@@ -636,7 +636,7 @@ class SceneEnrichmentEN(SceneEnrichment):
     scene_type: str = Field(default="interior", description="interior/exterior/nature")
     environment_prompt: str = Field(
         default="",
-        description="The scene's 7-section spatial contract (FRONT, LEFT, RIGHT, BACK, LIGHTING, MATERIALS/STYLE, FORBIDDEN), 170-230 words in total, static neutral state only, consistent with the script layout, no people",
+        description="The scene's 7-section spatial contract (FRONT, LEFT, RIGHT, BACK, LIGHTING, MATERIALS/STYLE, FORBIDDEN), 250-340 words in total, static neutral state only, consistent with the script layout, no people",
     )
     description: str = Field(default="", description="A short narrative description of the scene")
 
@@ -739,7 +739,7 @@ environment_prompt rules:
 - No people, no temporary story props, no camera direction.
 - Length is checked. FRONT, LEFT, RIGHT and BACK must each be two full sentences of
   25-35 words (name the fixed objects, their materials and their positions). LIGHTING,
-  MATERIALS/STYLE and FORBIDDEN must each be 15-25 words. The whole answer is 170-230 words.
+  MATERIALS/STYLE and FORBIDDEN must each be 15-25 words. The whole answer is 250-340 words.
 5. description: a short narrative description in English, at most about 30 words"""
 
 
@@ -797,7 +797,7 @@ def _has_required_scene_environment_headings(prompt: str) -> bool:
     return True
 
 
-# A scene prompt is asked for 170-230 words; below this it is thin enough to retry.
+# A scene prompt is asked for 250-340 words; below this it is thin enough to retry.
 SCENE_PROMPT_MIN_WORDS_EN = 150
 
 # Animated or time-varying effects have no place in a reusable base environment.
@@ -822,7 +822,7 @@ def _scene_prompt_quality_issues(prompt: str) -> list[str]:
     words = len(text.split())
     if words < SCENE_PROMPT_MIN_WORDS_EN:
         issues.append(
-            f"it is only {words} words; write 170-230 words in total "
+            f"it is only {words} words; write 250-340 words in total "
             "(two sentences of 25-35 words for each of FRONT, LEFT, RIGHT and BACK)"
         )
     animated = sorted(

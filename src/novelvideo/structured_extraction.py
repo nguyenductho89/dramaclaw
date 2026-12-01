@@ -1047,7 +1047,7 @@ Rules:
 - Merge only when the evidence supports it. "Mr. Chen" and "Chen Qing" may be merged only if there is a clue that they are the same person.
 - Do not merge two candidates that both have plenty of independent evidence and show no link.
 - A title, job, group or insult (such as "young miss", "school bully", "jinx") that only addresses a known character should be merged into that character; if you cannot tell whom it addresses, put it in non_characters.
-- When unsure, neither merge nor put it in non_characters. Missing a merge only leaves a duplicate; a wrong merge destroys data."""
+- When unsure whether two candidates are one person, neither merge them nor put them in non_characters (a bare title or insult that points to nobody still goes in non_characters). Missing a merge only leaves a duplicate; a wrong merge destroys data."""
 
 
 ADJUDICATION_SYSTEM_PROMPT = """你是角色归一裁决器。
@@ -1065,7 +1065,7 @@ ADJUDICATION_SYSTEM_PROMPT = """你是角色归一裁决器。
 - 两个都有大量独立证据、且看不出关联的候选，不要合并。
 - 称号、职务、群体、骂人的话（如"大小姐""校霸""扫把星"）如果只是用来称呼某个已知角色，
   应该并入那个角色；如果无法确定指向谁，放进 non_characters。
-- 不确定就不要合并，也不要放进 non_characters。漏合并只是留下重复项，错合并会毁掉数据。"""
+- 不确定两个候选是不是同一人时，不要合并，也不要放进 non_characters（无法指向任何人的称号/骂人话仍放进 non_characters）。漏合并只是留下重复项，错合并会毁掉数据。"""
 
 
 def _create_adjudication_agent(
@@ -1990,7 +1990,7 @@ You have one task only: decide which candidates are really the same physical loc
 Rules:
 - Use only candidate names that appear in the input; never invent a new name.
 - canonical_name must be one of the group's candidates; prefer the one that appears in the most scenes and is the most complete and specific.
-- Merge different spellings of the same location, for example "Dance studio in front of the mirror" and "Dance studio looking in the mirror", "Zheng Yuqin's office" and "Zheng Yuqin's office, inside", "School classroom" and "Mingmen Academy classroom".
+- Merge different spellings of the same location, for example "Dance studio in front of the mirror" and "Dance studio looking in the mirror", "Zheng Yuqin's office" and "Zheng Yuqin's office, inside".
 - Different rooms in the same building are different locations and must never be merged: "Zheng villa living room" and "Zheng villa dining room" are two scenes, and so are "Zheng villa exterior" and "Zheng villa living room".
 - Time, weather and damage do not make a new location, but every candidate here is already a base location, so ignore those.
 - When unsure, do not merge. An extra duplicate scene is only redundant assets; a wrong merge makes two different stretches of the story share one scene image."""
@@ -2006,7 +2006,7 @@ SCENE_ADJUDICATION_SYSTEM_PROMPT = """你是场景归一裁决器。
 - 只能使用输入中出现过的候选名，不许发明新名字。
 - canonical_name 必须是该组候选之一，优先选出现场次最多、最完整具体的那个。
 - 同一地点的不同写法要合并，例如“舞蹈室镜子前”和“舞蹈室照镜子”，
-  “郑玉琴办公室”和“郑玉琴办公室内”，“学校教室”和“名门高级人才学院教室”。
+  “郑玉琴办公室”和“郑玉琴办公室内”。
 - 同一建筑里的不同房间是不同地点，绝不能合并：
   “郑家别墅客厅”和“郑家别墅餐厅”是两个场景，“郑家别墅外”和“郑家别墅客厅”也是。
 - 时间、天气、损毁状态不构成新地点，但这里的候选都已经是基础地点，不用管这些。

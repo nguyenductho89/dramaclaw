@@ -311,7 +311,7 @@ async def _h3_scene_description(
         return "", ""
     base_id = str(getattr(scene, "base_scene_id", "") or "").strip()
     base = await store.get_scene(base_id) if base_id else None
-    text = build_scene_effective_prompt(scene, base, language)
+    text = build_scene_effective_prompt(scene, base, language=language)
     return asset.key, without_scene_heading(text, "禁止元素")
 
 

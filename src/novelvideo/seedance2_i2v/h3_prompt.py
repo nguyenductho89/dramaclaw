@@ -91,6 +91,7 @@ Sections:
 Write every section in English; keep only dialogue, lyrics, and visible text in their original language.
 Describe what should appear; never write negative or ban lists.
 Show only the action, place and lighting that the beat text, beat.time_of_day and the manifest support: add no events, props, weather or light sources of your own, and match the lighting to beat.time_of_day.
+Take the direction of looks and movement from the beat text and the scene description: when the beat says "toward the platform", the character faces the platform where the scene description places it, never "up" or "down" by guess.
 Speaker tags (S1) appear only when the beat carries dialogue or narration; a silent beat has no speaker tag and no "says" sentence.
 Name one concrete material or colour per surface; never write "A or B" alternatives.
 non_diegetic_music is N/A unless the beat or the user guidance asks for music.
@@ -391,6 +392,7 @@ def validate_h3_prompt(
 _DESCRIPTION_RE = re.compile(r"(?ms)^detailed_description:\s*\n?(.*?)(?=^overall_soundscape:)")
 _DIALOGUE_RE = re.compile(r"<d>.*?</d>", re.DOTALL)
 _QUOTED_RE = re.compile(r'"[^"]*"')
+_BARE_SPEAKER_RE = re.compile(r"[\w'-]+ \(S\d+(?:,\s*S\d+)*\)")
 _NEGATION_RE = re.compile(r"\b(?:no|without|never|nothing)\b", re.IGNORECASE)
 
 
@@ -411,7 +413,14 @@ def h3_prompt_soft_issues(prompt: str) -> list[str]:
     low, high = H3_DESCRIPTION_WORDS
     words = len(body.split())
     if not has_dialogue and not low <= words <= high:
-        issues.append(f"detailed_description has {words} words; write {low}-{high} words")
+        issues.append(
+            f"detailed_description has {words} words; write {low}-{high} words by adding "
+            "composition, lighting, camera and sound detail, not new events"
+        )
+    if bare := _BARE_SPEAKER_RE.search(body):
+        issues.append(
+            f'write the speaker as "<Subject N> (Sx) says", not "{bare.group(0).strip()} says"'
+        )
     visible = _QUOTED_RE.sub(" ", _DIALOGUE_RE.sub(" ", body))
     negations = [
         visible[max(m.start() - 25, 0) : m.end() + 35].replace("\n", " ").strip()

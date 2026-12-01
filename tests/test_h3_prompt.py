@@ -807,3 +807,19 @@ def test_an_h3_hash_is_compared_without_its_backend_prefix():
     assert seedance2_prompt_inputs_stale("h3:abc", "def")
     assert seedance2_prompt_inputs_stale("abc", "def")
     assert not seedance2_prompt_inputs_stale("", "def")
+
+
+def test_soft_issues_flag_a_bare_speaker_name_but_accept_the_subject_form():
+    bare = h3_prompt.h3_prompt_soft_issues(
+        _described('Maya (S1) says, <d>[English] Hello?</d> ' + GOOD_BODY)
+    )
+    assert any('"<Subject N> (Sx) says"' in issue for issue in bare)
+
+    proper = h3_prompt.h3_prompt_soft_issues(
+        _described('<Subject 1> (S1) says, <d>[English] Hello?</d> ' + GOOD_BODY)
+    )
+    assert proper == []
+
+
+def test_system_prompt_ties_directions_to_the_beat_and_scene():
+    assert "never \"up\" or \"down\" by guess" in h3_prompt.H3_COMPOSER_SYSTEM_PROMPT

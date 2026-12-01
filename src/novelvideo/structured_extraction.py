@@ -340,6 +340,18 @@ def is_generic_appellation(name: str) -> bool:
     return normalized in GENERIC_APPELLATIONS_EN or stripped in GENERIC_APPELLATIONS_EN
 
 
+def _without_generic_aliases(items: list["MergedCharacter"]) -> list["MergedCharacter"]:
+    """Drop forms of address from every alias set.
+
+    Merges fold a candidate's name in as an alias, and English screenplays cast
+    ``MOM`` or ``DOCTOR`` as speakers, so those names reach the merge. As an
+    alias they would resolve "Mom" to whichever character absorbed them.
+    """
+    for item in items:
+        item.aliases = {a for a in item.aliases if not is_generic_appellation(a)}
+    return items
+
+
 def title_qualified_of(long_name: str, short_name: str) -> bool:
     """Whether ``long_name`` is ``short_name`` plus only job titles.
 
@@ -790,7 +802,9 @@ def merge_character_candidates(
     _apply_appellation_claims(merged, appellation_claims)
     _apply_explicit_alias_merges(merged, alias_pairs)
     _apply_title_qualified_merges(merged)
-    return sorted(merged.values(), key=lambda item: (-len(item.evidence), item.name))
+    return _without_generic_aliases(
+        sorted(merged.values(), key=lambda item: (-len(item.evidence), item.name))
+    )
 
 
 def _apply_appellation_claims(
@@ -1233,7 +1247,9 @@ async def adjudicate_characters(
 
     survivors = [item for item in merged if item.name not in removed]
     log(f"裁决完成: {len(merged)} → {len(survivors)} 个角色")
-    return sorted(survivors, key=lambda item: (-len(item.evidence), item.name))
+    return _without_generic_aliases(
+        sorted(survivors, key=lambda item: (-len(item.evidence), item.name))
+    )
 
 
 # ── character appearance ────────────────────────────────────────────────────
@@ -1418,6 +1434,18 @@ CHARACTER_APPEARANCE_CACHE_TYPE = "character_appearance"
 
 AGE_GROUPS = ("child", "youth", "middle", "elder")
 
+# English answers the model gives for the four bands; anything else is "youth".
+_AGE_GROUP_SYNONYMS = {
+    "kid": "child", "children": "child", "boy": "child", "girl": "child",
+    "toddler": "child", "infant": "child", "baby": "child", "preteen": "child",
+    "young": "youth", "teen": "youth", "teenager": "youth", "teenage": "youth",
+    "adolescent": "youth", "young-adult": "youth", "adult": "youth",
+    "middle-aged": "middle", "middle-age": "middle", "midlife": "middle",
+    "mature": "middle",
+    "elderly": "elder", "old": "elder", "senior": "elder", "aged": "elder",
+    "old-age": "elder",
+}
+
 _APPEARANCE_BATCH_SIZE = 5
 
 # How many evidence quotes one character contributes to the prompt. Enough to
@@ -1432,8 +1460,10 @@ def normalize_age_group(value: str) -> str:
     and identity planning derives per-identity bands from it, so an unknown
     value would silently disable both rather than fail loudly.
     """
-    cleaned = str(value or "").strip().lower()
-    return cleaned if cleaned in AGE_GROUPS else "youth"
+    cleaned = str(value or "").strip().lower().replace("_", "-").replace(" ", "-")
+    if cleaned in AGE_GROUPS:
+        return cleaned
+    return _AGE_GROUP_SYNONYMS.get(cleaned, "youth")
 
 
 def character_appearance_cache_key(

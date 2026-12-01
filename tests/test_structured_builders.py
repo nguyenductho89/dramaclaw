@@ -2211,7 +2211,7 @@ async def test_an_unusable_age_band_falls_back_instead_of_reaching_the_column():
     """The band drives voice selection, so an unknown value would silently disable it."""
     from novelvideo.structured_extraction import enrich_character_appearances
 
-    agent = FakeAppearanceAgent({"郑家悦": _appearance("郑家悦", age_group="middle-aged")})
+    agent = FakeAppearanceAgent({"郑家悦": _appearance("郑家悦", age_group="ageless")})
     result = await enrich_character_appearances([_cast_member("郑家悦")], agent=agent)
 
     assert result["郑家悦"].age_group == "youth"
@@ -3329,3 +3329,27 @@ async def test_adjudication_failure_is_reported_to_the_caller():
 
     assert result == merged
     assert len(failures) == 1
+
+
+async def test_adjudication_does_not_record_a_generic_name_as_an_alias():
+    """``MOM`` is a legitimate English speaker name but never anyone's alias."""
+    from novelvideo.structured_extraction import adjudicate_characters
+
+    merged = [_merged("Maya", 40), _merged("MOM", 1)]
+    agent = AdjudicatorAgent(groups=[("Maya", ["MOM"])])
+
+    result = await adjudicate_characters(merged, agent=agent, language="en")
+
+    assert [item.name for item in result] == ["Maya"]
+    assert "MOM" not in result[0].aliases
+
+
+def test_normalize_age_group_understands_english_answers():
+    from novelvideo.structured_extraction import normalize_age_group
+
+    assert normalize_age_group("Elderly") == "elder"
+    assert normalize_age_group("middle-aged") == "middle"
+    assert normalize_age_group("Middle aged") == "middle"
+    assert normalize_age_group("teen") == "youth"
+    assert normalize_age_group("toddler") == "child"
+    assert normalize_age_group("something odd") == "youth"

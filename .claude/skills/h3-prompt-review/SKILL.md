@@ -30,6 +30,7 @@ Lấy prompt từ `GET /projects/{p}/episodes/{n}/beats/{b}/seedance2-status` (t
    - Mỗi `<Subject N>` nêu đặc điểm của ảnh, và đặc điểm đó **khớp văn bản đã sinh ảnh** (mô tả identity, `environment_prompt` của scene) **và khớp ảnh nhìn thấy**.
    - Ảnh identity và prop là sheet nhiều ô (identity: cận mặt, toàn thân chính diện, 3/4, từ sau; prop: chính diện, nghiêng, từ sau): có dòng `<Picture N> is the reference sheet of <Subject M>, with …panels…`.
    - Ảnh scene không có dòng riêng và không bị tả vật liệu, màu, ánh sáng trái với ảnh.
+   - Scene có ảnh reverse (`scene_reverse:*`, cùng vị trí camera xoay 180°, góc nhìn phía sau camera của ảnh scene): `<Subject>` của scene trích **cả hai ảnh** (xuôi và ngược), không có dòng riêng cho ảnh reverse, và mỗi shot chọn camera theo một trong hai góc.
 4. **`summary`:** mở bằng `[reference generation]` (thêm ` + audio reference` nếu dùng audio), một đoạn ngắn, không nhãn mới.
 5. **`retention_analysis`:** mỗi `<Subject N>` và `<Audio N>` một dòng, marker hợp lệ (`fully_preserved`, `partially_preserved`, `attribute_transfer`, `weak_reference`).
 6. **`detailed_description`:**
@@ -37,7 +38,7 @@ Lấy prompt từ `GET /projects/{p}/episodes/{n}/beats/{b}/seedance2-status` (t
    - 350–500 từ (cảnh dày thoại thì theo mốc thời gian của lời thoại).
    - Mỗi câu về khung hình có từ chuyển động camera hoặc "static shot".
    - Tả cái **xuất hiện**, không có câu phủ định hay danh sách cấm (H3 không có nhánh negative).
-   - Hướng và bố cục không gian khớp ảnh scene và beat text; không bịa sự kiện, địa điểm, nguồn sáng hay thời tiết mà beat không nêu.
+   - Hướng và bố cục không gian khớp ảnh scene (và ảnh reverse nếu có) và beat text; không bịa phần không gian mà cả hai ảnh đều không có; không bịa sự kiện, địa điểm, nguồn sáng hay thời tiết mà beat không nêu.
    - Ánh sáng khớp `time_of_day` của beat.
 7. **Thoại:** `<Subject N> (Sx) says, <d>[Language] …</d>` giữ nguyên văn lời thoại; beat im lặng không có thẻ `(Sx)` hay câu "says"; thoại cuối câu có `.`, `?` hoặc `!`.
 8. **`overall_soundscape`:** 1–4 câu, không lặp thoại. **`non_diegetic_music`:** `N/A` nếu beat không có nhạc.

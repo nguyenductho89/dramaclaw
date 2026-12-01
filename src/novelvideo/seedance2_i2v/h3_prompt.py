@@ -78,7 +78,7 @@ Reference labels:
 - A picture used as a concrete frame (first_frame_label) gets its own line in subject_definitions, e.g. "<Picture 1> is the first frame of [Shot 1], showing ...".
 - Do not force every manifest asset into the prompt; define only what the shot needs. Audio labels you use must start at <Audio 1> and not skip numbers.
 - asset_fallbacks are text-only constraints and never receive picture numbers.
-- Asset roles by manifest key: identity:*, prop:* and scene:* pictures define a person, prop or environment through a <Subject N> that cites them ("<Subject 1> is the woman in <Picture 2>, ..."). An identity:* or prop:* picture is a multi-panel reference sheet (see sheet_panels): besides its Subject definition, give it one standalone line "<Picture N> is the reference sheet of <Subject M>, with panels from left to right: ...", and when a view matters point the shot at that panel ("seen from behind, following the back view in <Picture N>"). A scene:* picture gets no standalone line. When first_frame_label is empty, the picture with key first_frame is the current storyboard render: give it a standalone line "<Picture N> is a storyboard reference for [Shot 1], defining viewpoint, subject placement and shot order." and use it for composition only, never as a first frame. voice:* audio is a timbre reference for that speaker.
+- Asset roles by manifest key: identity:*, prop:* and scene:* pictures define a person, prop or environment through a <Subject N> that cites them ("<Subject 1> is the woman in <Picture 2>, ..."). An identity:* or prop:* picture is a multi-panel reference sheet (see sheet_panels): besides its Subject definition, give it one standalone line "<Picture N> is the reference sheet of <Subject M>, with panels from left to right: ...", and when a view matters point the shot at that panel ("seen from behind, following the back view in <Picture N>"). A scene:* picture gets no standalone line. A scene_reverse:* picture shows the same location from the same camera position turned 180 degrees (the space behind the scene:* picture's camera): cite it in the same <Subject N> as the scene:* picture ("<Subject 2> is the stairwell seen forward in <Picture 2> and backward in <Picture 3>"), give it no standalone line, choose each shot's camera from one of the two views, and never invent space that neither picture shows. When first_frame_label is empty, the picture with key first_frame is the current storyboard render: give it a standalone line "<Picture N> is a storyboard reference for [Shot 1], defining viewpoint, subject placement and shot order." and use it for composition only, never as a first frame. voice:* audio is a timbre reference for that speaker.
 - A manifest item may carry a description: it is the text that generated that picture, so it is authoritative. Write the matching <Subject N> definition and its first appearance in detailed_description from it (face, hair, outfit, materials, colours, lighting, layout) in the same words in every prompt, and add no feature that neither the description nor the picture give. An item without a description is defined only as "as shown in <Picture N>", with no invented materials, colours or layout.
 - When has_storyboard_render is false there is no storyboard picture: write no storyboard-reference line and give no picture that role, including <Picture 1>. Every picture only defines a Subject; take viewpoint, subject placement, movement and shot order from the beat text and user guidance.
 
@@ -88,7 +88,7 @@ Sections:
 - detailed_description opens with one or two sentences of overall style, then one paragraph per shot, each starting a line: "[Shot 1] ..." (no timestamp) and "[Shot 2] At 00:03.500, the camera cuts to ..." for later shots. Cut times strictly increase, stay below duration_seconds, and are at least 1.2 seconds apart. Describe composition, subject appearance and position, environment and lighting, actions, camera, and sound for every shot, and cite labels where referenced content appears. Target 350-500 words; dialogue-heavy shots may run longer.
 - Camera motion is natural English: type plus amplitude and speed when they matter ("The camera pushes in with small amplitude at slow speed toward ..."). Every framing sentence needs a motion word or "static shot".
 - storyboard_frame_observation, when present, describes <Picture 1> as seen by a vision model. It is ground truth for camera position, direction of travel, framing and screen placement: follow it and never contradict it.
-- scene_view_observation, when present, describes the scene picture as seen by a vision model. It is ground truth for where the camera stands and where stairs, openings, gates and walls lie relative to the camera. Stage the camera and the character's movement so they agree with it (when the picture looks up a staircase, a character who descends walks toward the camera and a character seen from behind walks up), and never contradict it.
+- scene_view_observation, when present, describes each scene picture (forward view, and backward view when a scene_reverse:* picture is sent) as seen by a vision model, one line per picture label. It is ground truth for where the camera stands and where stairs, openings, gates and walls lie relative to the camera. Stage the camera and the character's movement so they agree with it (when the picture looks up a staircase, a character who descends walks toward the camera and a character seen from behind walks up), and never contradict it.
 - Speakers get stable IDs: "<Subject 2> (S1) says, <d>[Chinese] ...</d>". Write the Subject label before (Sx), never the character's name ("<Subject 1> (S1) says", not "Maya (S1) says"). Inside <d> put only the language tag and the spoken words, copied verbatim. For voiceover write "says in an off-screen voiceover" and state the lips remain closed. Visible on-screen text goes in double quotes, verbatim.
 - overall_soundscape: 1-4 sentences of ambience and physical sounds; do not repeat dialogue or sound already described in a shot.
 - non_diegetic_music: 1-3 sentences on instrumentation, tempo, and dynamics, or N/A.
@@ -497,6 +497,7 @@ def build_h3_prompt_draft(
     definitions: list[str] = []
     retention: list[str] = []
     subjects: list[str] = []
+    scene_subject = ""
     for item in pictures:
         label, title = item["h3_label"], item["title"] or "reference image"
         if label == first_frame:
@@ -512,8 +513,15 @@ def build_h3_prompt_draft(
                 f"{label} (anchors [Shot 1]): partially_preserved - composition is followed."
             )
             continue
+        if item["key"].startswith("scene_reverse:") and scene_subject:
+            definitions.append(
+                f"{label} shows {scene_subject} from the same camera position turned 180 degrees."
+            )
+            continue
         subject = f"<Subject {len(subjects) + 1}>"
         subjects.append(subject)
+        if item["key"].startswith("scene:"):
+            scene_subject = subject
         definitions.append(f"{subject} is {title}, taken from {label}.")
         if panels := _sheet_panels(item["key"]):
             definitions.append(f"{label} is the reference sheet of {subject}, with {panels}.")
@@ -594,24 +602,7 @@ SCENE_VIEW_PROMPT = (
 _scene_view_cache: dict[tuple[str, int, int], str] = {}
 
 
-async def observe_scene_view(assets: list[Any] | None) -> str:
-    """What a vision model sees in the sent scene picture, or "" when it cannot be read.
-
-    The composer is a text model: without this it stages the camera by guess, and the
-    video model, which does see the picture, then walks the character the other way.
-    The answer is cached per picture file, so the beats of one scene share one call.
-    """
-
-    asset = next(
-        (
-            a
-            for a in _prompt_available_assets(assets)
-            if _text(_asset_value(a, "key")).startswith("scene:") and _asset_value(a, "exists")
-        ),
-        None,
-    )
-    if asset is None:
-        return ""
+async def _observe_scene_picture(asset: Any) -> str:
     path = Path(_text(_asset_value(asset, "path")))
     try:
         stat = path.stat()
@@ -637,6 +628,31 @@ async def observe_scene_view(assets: list[Any] | None) -> str:
         return ""
     _scene_view_cache[cache_key] = text
     return text
+
+
+async def observe_scene_view(assets: list[Any] | None) -> str:
+    """What a vision model sees in each sent scene picture, one labelled line per picture.
+
+    The composer is a text model: without this it stages the camera by guess, and the
+    video model, which does see the pictures, then walks the character the other way.
+    Each answer is cached per picture file, so the beats of one scene share the calls.
+    """
+
+    lines: list[str] = []
+    for asset in _prompt_available_assets(assets):
+        key = _text(_asset_value(asset, "key"))
+        if not _asset_value(asset, "exists"):
+            continue
+        if key.startswith("scene_reverse:"):
+            view = "backward view, the same camera position turned 180 degrees"
+        elif key.startswith("scene:"):
+            view = "forward view"
+        else:
+            continue
+        if observation := await _observe_scene_picture(asset):
+            label = h3_reference_label(_asset_value(asset, "reference_label"))
+            lines.append(f"{label} ({view}): {observation}")
+    return "\n".join(lines)
 
 
 async def compose_h3_prompt_with_agent(

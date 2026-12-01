@@ -860,7 +860,8 @@ async def test_scene_view_is_observed_once_per_picture_and_only_for_a_scene(monk
     second = await h3_prompt.observe_scene_view([scene])
     none = await h3_prompt.observe_scene_view([_identity_image(1)])
 
-    assert first == second == '{"viewing_direction": "looking up a staircase"}'
+    expected = '<Picture 2> (forward view): {"viewing_direction": "looking up a staircase"}'
+    assert first == second == expected
     assert none == ""
     assert len(calls) == 1
     assert calls[0]["image_path"] == picture
@@ -879,3 +880,131 @@ async def test_scene_view_failure_leaves_the_composer_running(monkeypatch, tmp_p
     monkeypatch.setattr(scene_analysis_gateway, "analyze_scene_references", boom)
 
     assert await h3_prompt.observe_scene_view([replace(_image(1, "scene:s"), path=picture)]) == ""
+
+
+def _scene_pair(tmp_path):
+    forward = tmp_path / "master.png"
+    backward = tmp_path / "reverse_master.png"
+    forward.write_bytes(b"forward")
+    backward.write_bytes(b"backward")
+    return [
+        replace(_image(2, "scene:stairs"), path=forward),
+        replace(_image(3, "scene_reverse:stairs"), path=backward),
+    ]
+
+
+async def test_both_scene_views_are_observed_and_labelled(monkeypatch, tmp_path):
+    from novelvideo.director_world import scene_analysis_gateway
+
+    seen = []
+
+    async def fake_analyze(**kwargs):
+        seen.append(kwargs["image_path"].name)
+        return f"view of {kwargs['image_path'].name}"
+
+    monkeypatch.setattr(scene_analysis_gateway, "analyze_scene_references", fake_analyze)
+
+    text = await h3_prompt.observe_scene_view(_scene_pair(tmp_path))
+
+    assert seen == ["master.png", "reverse_master.png"]
+    assert text.splitlines() == [
+        "<Picture 2> (forward view): view of master.png",
+        "<Picture 3> (backward view, the same camera position turned 180 degrees): view of reverse_master.png",
+    ]
+
+
+def test_reverse_picture_joins_the_scene_subject_in_the_manifest_and_the_draft():
+    assets = [_identity_image(1), _image(2, "scene:stairs"), _image(3, "scene_reverse:stairs")]
+
+    draft = h3_prompt.build_h3_prompt_draft(
+        mode=Seedance2I2VMode.MULTIMODAL_REFERENCE,
+        beat={"visual_description": "Maya walks."},
+        assets=assets,
+        text_overlay={},
+    )
+
+    _validate(draft, n_pictures=3)
+    assert [i["key"] for i in h3_prompt.build_h3_asset_manifest(assets)][-1] == "scene_reverse:stairs"
+    assert "<Subject 2> is " in draft and "taken from <Picture 2>" in draft
+    assert "<Picture 3> shows <Subject 2> from the same camera position turned 180 degrees." in draft
+    assert "<Subject 3>" not in draft
+
+
+def test_system_prompt_cites_the_reverse_picture_in_the_scene_subject():
+    prompt = h3_prompt.H3_COMPOSER_SYSTEM_PROMPT
+
+    assert "scene_reverse:* picture shows the same location from the same camera position turned 180 degrees" in prompt
+    assert "in the same <Subject N> as the scene:* picture" in prompt
+
+
+def test_prepare_asks_for_the_scene_reverse_picture(monkeypatch):
+    _prepare(
+        monkeypatch,
+        [_image(1, "first_frame", "image_url")],
+        {"mode": "first_frame", "final_prompt": "<Picture 1> prompt"},
+    )
+
+    assert _prepare.build_kwargs["include_scene_reverse"] is True
+
+
+async def test_prompt_generation_asks_for_the_scene_reverse_picture_only_for_h3(monkeypatch, tmp_path):
+    import json
+
+    from novelvideo.seedance2_i2v import panel_service
+
+    seen = []
+
+    def fake_build(**kwargs):
+        seen.append(kwargs["include_scene_reverse"])
+        return [_image(1, "first_frame")]
+
+    async def fake_generate(**_kwargs):
+        from novelvideo.seedance2_i2v.prompt import Seedance2PromptGeneration
+
+        return Seedance2PromptGeneration(prompt="p", used_ai=True, draft_prompt="p", error="")
+
+    class _Store:
+        async def get_scene(self, _name):
+            return None
+
+        async def update_beat_asset(self, **_kwargs):
+            return None
+
+    monkeypatch.setattr(panel_service, "build_seedance2_project_assets", fake_build)
+    monkeypatch.setattr(panel_service, "generate_h3_prompt", fake_generate)
+    monkeypatch.setattr(panel_service, "generate_seedance2_prompt", fake_generate)
+    monkeypatch.setattr(panel_service, "project_asset_language", lambda _state_dir: "en")
+    monkeypatch.setattr(panel_service, "_append_seedance2_user_reference_assets", lambda _a, _c: None)
+
+    for backend in ("newapi_MiniMax-H3-local", None):
+        await panel_service.generate_seedance2_prompt_for_panel(
+            store=_Store(),
+            state_dir=tmp_path,
+            episode=1,
+            beat={"beat_number": 1, "seedance2_config_json": json.dumps({"mode": "multimodal_reference"})},
+            project_dir=tmp_path,
+            video_backend=backend,
+        )
+
+    assert seen == [True, False]
+
+
+def test_the_h3_shots_status_lists_the_scene_reverse_picture(monkeypatch, tmp_path):
+    from novelvideo.seedance2_i2v import panel_service
+
+    seen = []
+
+    def fake_build(**kwargs):
+        seen.append(kwargs["include_scene_reverse"])
+        return []
+
+    monkeypatch.setattr(panel_service, "build_seedance2_project_assets", fake_build)
+    monkeypatch.setattr(panel_service, "project_asset_language", lambda _state_dir: "en")
+    monkeypatch.setattr(panel_service, "_append_seedance2_user_reference_assets", lambda _a, _c: None)
+
+    for assets_only in (True, False):
+        panel_service.build_seedance2_video_panel_state(
+            project_dir=tmp_path, episode=1, beat={"beat_number": 1}, state_dir=tmp_path, assets_only=assets_only
+        )
+
+    assert seen == [True, False]

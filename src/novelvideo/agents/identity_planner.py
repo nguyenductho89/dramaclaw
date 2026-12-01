@@ -593,10 +593,10 @@ OTHER_IDENTITY_PROMPT = """# 你是影视视觉身份分析师
 _EN_AGE_LABEL_PATTERNS = (
     (
         "child",
-        re.compile(r"\b(?:child(?:hood|ren)?|kid|boyhood|girlhood|toddler|infant|baby)\b"),
+        re.compile(r"\b(?:child(?:hood|ren)?|boyhood|girlhood|toddler|infant)\b"),
     ),
     ("middle", re.compile(r"\b(?:middle[- ]?age[d]?|midlife)\b")),
-    ("elder", re.compile(r"\b(?:elderly|old age|senior)\b")),
+    ("elder", re.compile(r"\b(?:elderly|old age|senior citizen)\b")),
     (
         "youth",
         re.compile(r"\b(?:teen(?:age|ager|agers|s)?|youth|student years|adolescen\w*)\b"),

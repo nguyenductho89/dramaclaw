@@ -367,3 +367,13 @@ async def test_refresh_rewrites_auto_props_and_prunes_unreferenced_ones():
     assert store.props["locket"].visual_prompt == "new silver locket"
     assert "ghost" not in store.props
     assert store.props["heirloom"].visual_prompt == "mine"
+
+
+def test_latin_names_still_match_next_to_chinese_text():
+    from novelvideo.workflows.literal_script_writing import LiteralScriptWritingWorkflow
+
+    contains = LiteralScriptWritingWorkflow._contains_text
+    assert contains("Tom拿起杯子", "Tom")
+    assert contains("桌上放着A4纸", "A4")
+    assert contains("Mary Jane smiled", "Mary-Jane")
+    assert not contains("Tommy left", "Tom")

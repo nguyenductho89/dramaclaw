@@ -3368,3 +3368,19 @@ def test_a_name_cued_in_capitals_is_still_attested():
     from novelvideo.structured_extraction import name_is_attested
 
     assert name_is_attested("Maya", "MAYA\nI am here.")
+
+
+def test_english_alias_sides_resolve_on_word_boundaries_only():
+    from novelvideo.structured_extraction import find_explicit_aliases
+
+    # "Susanna" must not resolve to the known "Anna", nor "Dana" to "Ana".
+    assert not find_explicit_aliases("Susanna aka Sue", ["Anna", "Sue"])
+    # A relation is not an alias: "Mom" is generic.
+    assert not find_explicit_aliases("Mom, aka Maya, waved.", ["Mom", "Maya"])
+
+
+def test_a_short_name_is_not_attested_by_a_longer_word():
+    from novelvideo.structured_extraction import name_is_attested
+
+    assert not name_is_attested("Eve", "It was an even night.")
+    assert name_is_attested("Eve", "EVE: hello")

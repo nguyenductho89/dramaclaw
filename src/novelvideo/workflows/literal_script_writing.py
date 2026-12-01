@@ -23,6 +23,7 @@ from novelvideo.config import (
 )
 from novelvideo.cognee.screenplay_normalizer import clean_scene_name_and_time
 from novelvideo.model_gateway_runtime import model_gateway_output_retries
+from novelvideo.utils.word_match import has_han, word_match
 from novelvideo.models import (
     NarrationScript,
     SceneRef,
@@ -1306,15 +1307,10 @@ Fill in the beat metadata for the current script line of episode {episode_num}.
         normalized_needle = cls._normalize_match_text(needle)
         if not normalized_needle:
             return False
-        if not re.search(r"[\u3400-\u9fff]", str(needle or "")):
+        if not has_han(needle):
             # Spaces are what separate English words, and normalising them away
             # finds "ring" inside "bring in". Match whole words instead.
-            words = " ".join(str(needle).casefold().split())
-            pattern = r"(?<!\w)" + re.escape(words) + r"(?!\w)"
-            return (
-                re.search(pattern, " ".join(str(haystack or "").casefold().split()))
-                is not None
-            )
+            return word_match(needle, haystack)
         return normalized_needle in cls._normalize_match_text(haystack)
 
     def _build_identity_metadata(

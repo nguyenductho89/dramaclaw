@@ -420,3 +420,19 @@ async def test_identity_rename_carries_into_default_map_colors_and_props(store, 
     assert refs["sketch_colors"] == {"林小满_formal": "#ff0000"}
     assert refs["detected_identities"] == ["林小满_formal"]
     assert refs["prop_menu"][0]["owner_identity_id"] == "林小满_formal"
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_character_leaves_a_longer_named_one_alone(store, tmp_path):
+    """Deleting ``林`` must not drop references of the character ``林_小满``."""
+    project_dir = tmp_path / "user" / "project"
+    await store.add_character(NovelCharacter(name="林"))
+    await store.add_character(NovelCharacter(name="林_小满"))
+    _seed_episode_and_beat(project_dir, "林_小满")
+    await store.load_graph_state()
+
+    await store.delete_character("林")
+
+    refs = _read_refs(project_dir)
+    assert refs["character_names"] == ["林_小满"]
+    assert refs["identity_ids"] == ["林_小满_casual"]

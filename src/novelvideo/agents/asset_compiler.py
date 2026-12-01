@@ -12,6 +12,8 @@ from pydantic import ConfigDict, BaseModel, Field, ValidationError, ValidationIn
 from pydantic_ai import Agent
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 
+from novelvideo.utils.word_match import has_han, word_match
+
 from novelvideo.brainclaw_contract import BrainClawProfile
 from novelvideo.config import (
     get_newapi_structured_output_model_settings,
@@ -709,21 +711,6 @@ INTERACTION_VERBS_EN = (
     "push", "pull", "press", "carry", "clutch", "grip", "point", "stare",
     "look at", "read", "use", "swing", "wield", "slam", "smash", "break",
 )
-
-_HAN_RE = re.compile(r"[\u3400-\u9fff]")
-
-
-def _has_han(text: str) -> bool:
-    return bool(_HAN_RE.search(text))
-
-
-def _word_match(needle: str, haystack: str) -> bool:
-    """Whole-word, case-insensitive containment for non-Han text."""
-    needle = " ".join(str(needle or "").casefold().split())
-    if not needle:
-        return False
-    pattern = r"(?<!\w)" + re.escape(needle) + r"(?!\w)"
-    return re.search(pattern, " ".join(str(haystack or "").casefold().split())) is not None
 
 
 class AssetCompiler:
@@ -1905,9 +1892,9 @@ Analyze the key props in the current scene block.
             for line in block_text.splitlines()
             if str(line or "").strip()
         ]
-        if not _has_han(name):
+        if not has_han(name):
             for line in lines:
-                if not _word_match(name, line):
+                if not word_match(name, line):
                     continue
                 lowered = line.casefold()
                 if any(
@@ -1938,12 +1925,12 @@ Analyze the key props in the current scene block.
             if not name:
                 continue
             if any(
-                (token in name) if _has_han(token) else _word_match(token, name)
+                (token in name) if has_han(token) else word_match(token, name)
                 for token in NON_PROP_KEYWORDS
             ):
                 continue
             is_background = name in BACKGROUND_PROP_DENYLIST or (
-                not _has_han(name) and name.casefold() in BACKGROUND_PROP_DENYLIST
+                not has_han(name) and name.casefold() in BACKGROUND_PROP_DENYLIST
             )
             if is_background and not cls._has_interaction_evidence(name, block_text):
                 continue
@@ -2336,10 +2323,10 @@ Analyze the key props in the current scene block.
             # Substring matching is for Han names, where a short name really is
             # part of a longer one. In English it merges "key" into "Monkey
             # Wrench"; there only whole words count.
-            if _has_han(name) or _has_han(item.name):
+            if has_han(name) or has_han(item.name):
                 if name in item.name or item.name in name:
                     return item
-            elif _word_match(name, item.name) or _word_match(item.name, name):
+            elif word_match(name, item.name) or word_match(item.name, name):
                 return item
 
         return None

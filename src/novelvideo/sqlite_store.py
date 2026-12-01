@@ -1079,7 +1079,9 @@ class SQLiteStore:
             return
         db = await self._ensure_db()
         await db.execute("DELETE FROM characters WHERE name = ?", (name,))
-        await self._cascade_character_delete(name)
+        await self._cascade_character_delete(
+            name, other_names=[c.name for c in self._characters.values() if c.name != name]
+        )
         await db.commit()
         self._characters.pop(name, None)
         remove_keys = [k for k, v in self._alias_index.items() if v == name]
@@ -1089,7 +1091,9 @@ class SQLiteStore:
         await self.load_graph_state()
         console.print(f"[green]已删除角色: {name}[/green]")
 
-    async def _cascade_character_delete(self, name: str) -> None:
+    async def _cascade_character_delete(
+        self, name: str, other_names: Iterable[str] = ()
+    ) -> None:
         """删除角色后，去掉各集里指向它的引用，免得同名重建后 identity_id 悬空。
 
         列清单见 ``novelvideo.utils.identity_refs``。只清「身份引用」类的列：分镜台词
@@ -1107,19 +1111,21 @@ class SQLiteStore:
         for row in episodes:
             updates: Dict[str, str] = {}
             for column, value in (
-                ("character_names", drop_id_list(row["character_names"], name)),
-                ("identity_ids", drop_id_list(row["identity_ids"], name)),
+                ("character_names", drop_id_list(row["character_names"], name, other_names)),
+                ("identity_ids", drop_id_list(row["identity_ids"], name, other_names)),
                 (
                     "identity_default_map_json",
                     drop_default_map(row["identity_default_map_json"], name),
                 ),
                 (
                     "sketch_colors_json",
-                    drop_keyed_by_identity(row["sketch_colors_json"], name),
+                    drop_keyed_by_identity(row["sketch_colors_json"], name, other_names),
                 ),
                 (
                     "prop_menu_json",
-                    clear_object_field(row["prop_menu_json"], "owner_identity_id", name),
+                    clear_object_field(
+                        row["prop_menu_json"], "owner_identity_id", name, other_names
+                    ),
                 ),
             ):
                 if value is not None:
@@ -1138,7 +1144,7 @@ class SQLiteStore:
         ) as cursor:
             beats = await cursor.fetchall()
         for row in beats:
-            detected = drop_id_list(row["detected_identities_json"], name)
+            detected = drop_id_list(row["detected_identities_json"], name, other_names)
             if detected is None:
                 continue
             await db.execute(

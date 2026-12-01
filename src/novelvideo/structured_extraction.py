@@ -415,9 +415,25 @@ def _resolve_side(capture: str, known: dict[str, str], *, suffix: bool) -> str:
     for candidate in known:
         key = candidate.casefold()
         matches = folded.endswith(key) if suffix else folded.startswith(key)
+        if matches and not _on_word_boundary(folded, key, suffix=suffix):
+            continue
         if matches and len(candidate) > len(best):
             best = candidate
     return known.get(best, "")
+
+
+def _on_word_boundary(text: str, key: str, *, suffix: bool) -> bool:
+    """Whether ``key`` at one end of ``text`` is a whole word, not part of one.
+
+    Only ASCII letters and digits count as word characters, so this leaves Han
+    names alone: "Susanna" must not resolve to a known "Anna", but "家都知道林默"
+    still resolves to "林默".
+    """
+    if len(text) == len(key):
+        return True
+    neighbour = text[-len(key) - 1] if suffix else text[len(key)]
+    edge = key[0] if suffix else key[-1]
+    return not (neighbour.isascii() and neighbour.isalnum() and edge.isascii() and edge.isalnum())
 
 
 def find_explicit_aliases(
@@ -454,6 +470,11 @@ def find_explicit_aliases(
             first = _resolve_side(match.group("a"), known, suffix=True)
             second = _resolve_side(match.group("b"), known, suffix=False)
             if first and second and first != second:
+                if any(
+                    side.isascii() and is_generic_appellation(side)
+                    for side in (first, second)
+                ):
+                    continue  # "Mom, aka Maya" names a relation, not an alias
                 pairs.add((first, second))
     return pairs
 
@@ -627,6 +648,9 @@ def name_is_attested(name: str, source: str) -> bool:
         return True
     # A screenplay cues speakers as MAYA and writes Maya in the action lines;
     # the model's spelling is attested by either.
+    if normalized.isascii():
+        pattern = r"(?<![A-Za-z0-9_])" + re.escape(normalized) + r"(?![A-Za-z0-9_])"
+        return re.search(pattern, source, re.IGNORECASE) is not None
     return normalized.casefold() in source.casefold()
 
 

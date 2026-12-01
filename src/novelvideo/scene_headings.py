@@ -13,8 +13,10 @@ import re
 
 from novelvideo.utils.source_language import AssetLanguage
 
-# Contract order. The English set is upper case so that ordinary prose such as
-# "back:" is not mistaken for a section marker.
+# Contract order. The English set is written upper case, but a marker is read
+# case-insensitively (see SCENE_HEADING_RE); what keeps ordinary prose such as
+# "back:" from being taken for a section is that a marker must open the text or
+# follow a newline or sentence break.
 SCENE_HEADINGS_EN = {
     "正面": "FRONT",
     "左侧": "LEFT",

@@ -205,6 +205,9 @@ def get_claude_wrapper_model_name(
     )
 
 
+CLAUDE_WRAPPER_HTTP_RETRIES = 2
+
+
 def _claude_wrapper_model_profile():
     """The wrapper has no tool calling or response_format: force prompted JSON."""
     from pydantic_ai.profiles.openai import OpenAIModelProfile
@@ -368,6 +371,7 @@ def _newapi_text_openai_provider(
     base_url: str,
     timeout_seconds: float,
     default_headers: dict[str, str] | None = None,
+    max_retries: int = 0,
 ):
     from openai import AsyncOpenAI
     from pydantic_ai.providers.openai import OpenAIProvider
@@ -383,7 +387,7 @@ def _newapi_text_openai_provider(
                     api_key=api_key,
                     base_url=base_url,
                     timeout=timeout_seconds,
-                    max_retries=0,
+                    max_retries=max_retries,
                     http_client=http_client,
                     default_headers=default_headers,
                 ),
@@ -475,12 +479,17 @@ def _newapi_text_openai_model(
     timeout_seconds: float,
     profile: Any,
     default_headers: dict[str, str] | None = None,
+    max_retries: int = 0,
+    repair_prompted_json: bool = False,
 ):
     from contextlib import asynccontextmanager
 
     from pydantic_ai.models.openai import OpenAIChatModel
     from novelvideo.utils.model_context_budget import TextContextBudget
-    from novelvideo.utils.tool_call_json import repair_tool_call_arguments
+    from novelvideo.utils.tool_call_json import (
+        repair_prompted_json_answer,
+        repair_tool_call_arguments,
+    )
 
     context_budget = TextContextBudget.from_env()
 
@@ -543,6 +552,8 @@ def _newapi_text_openai_model(
                         messages, checked, model_request_parameters
                     )
                     repair_tool_call_arguments(result)
+                    if repair_prompted_json:
+                        repair_prompted_json_answer(result)
                 report_request_outcomes(passed=True)
                 await _log_pydantic_ai_call(
                     self.model_name, messages, checked, model_request_parameters,
@@ -615,6 +626,7 @@ def _newapi_text_openai_model(
             base_url=base_url,
             timeout_seconds=timeout_seconds,
             default_headers=default_headers,
+            max_retries=max_retries,
         ),
         profile=profile,
     )
@@ -656,6 +668,12 @@ def get_newapi_text_pydantic_model(
             base_url=wrapper_base_url,
             timeout_seconds=timeout_seconds,
             profile=_claude_wrapper_model_profile(),
+            # The wrapper answers 502 when Claude is overloaded or rate limited
+            # (it no longer hides that as an answer), so a transient failure is
+            # retried here; the gateway route keeps its own policy.
+            max_retries=CLAUDE_WRAPPER_HTTP_RETRIES,
+            # Prompted JSON is plain text, and Claude sometimes puts a raw line break in a string.
+            repair_prompted_json=True,
         )
 
     llm_config = get_effective_llm_config()

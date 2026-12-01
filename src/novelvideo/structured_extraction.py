@@ -995,6 +995,7 @@ def _create_adjudication_agent(
         get_newapi_structured_output_model_settings,
         get_newapi_text_pydantic_model,
     )
+    from novelvideo.model_gateway_runtime import model_gateway_output_retries
 
     return Agent(
         get_newapi_text_pydantic_model(
@@ -1007,6 +1008,7 @@ def _create_adjudication_agent(
         ),
         model_settings=get_newapi_structured_output_model_settings(),
         output_type=CharacterAdjudicationEN if language == "en" else CharacterAdjudication,
+        retries={"output": model_gateway_output_retries(2)},
         name="Structured Character Adjudicator",
     )
 
@@ -1910,6 +1912,7 @@ def _create_scene_adjudication_agent(
         get_newapi_structured_output_model_settings,
         get_newapi_text_pydantic_model,
     )
+    from novelvideo.model_gateway_runtime import model_gateway_output_retries
 
     return Agent(
         get_newapi_text_pydantic_model(
@@ -1924,6 +1927,7 @@ def _create_scene_adjudication_agent(
         ),
         model_settings=get_newapi_structured_output_model_settings(),
         output_type=SceneAdjudicationEN if language == "en" else SceneAdjudication,
+        retries={"output": model_gateway_output_retries(2)},
         name="Structured Scene Adjudicator",
     )
 

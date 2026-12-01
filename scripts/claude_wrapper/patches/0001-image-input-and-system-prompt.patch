@@ -67,6 +67,39 @@ index f03bbb5..1d30e5d 100644
                  stream=False,
              ):
                  chunks.append(chunk)
+diff --git a/src/message_adapter.py b/src/message_adapter.py
+index 1c9d732..6316c4f 100644
+--- a/src/message_adapter.py
++++ b/src/message_adapter.py
+@@ -12,13 +12,17 @@ class MessageAdapter:
+         Convert OpenAI messages to Claude Code prompt format.
+         Returns (prompt, system_prompt)
+         """
+-        system_prompt = None
++        system_parts = []
+         conversation_parts = []
+ 
+         for message in messages:
+             if message.role == "system":
+-                # Use the last system message as the system prompt
+-                system_prompt = message.content
++                # Every system message applies. Clients such as pydantic-ai send
++                # the agent's own instructions and, in prompted-JSON mode, a
++                # second system message with the output schema; keeping only the
++                # last one silently drops the agent's instructions.
++                if message.content:
++                    system_parts.append(message.content)
+             elif message.role == "user":
+                 conversation_parts.append(f"Human: {message.content}")
+             elif message.role == "assistant":
+@@ -31,6 +35,7 @@ class MessageAdapter:
+         if messages and messages[-1].role != "user":
+             prompt += "\n\nHuman: Please continue."
+ 
++        system_prompt = "\n\n".join(system_parts) if system_parts else None
+         return prompt, system_prompt
+ 
+     @staticmethod
 diff --git a/src/models.py b/src/models.py
 index 0642a47..a2d0563 100644
 --- a/src/models.py

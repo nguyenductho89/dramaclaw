@@ -3261,3 +3261,18 @@ async def test_scene_adjudication_counts_headings_regardless_of_case():
     )
     assert [s.name for s in result] == ["Chicago L Platform", "Chicago L Platform Edge"]
     assert "(appears in 5 scenes)" in agent.prompt
+
+
+def test_the_adjudicators_get_more_than_one_output_retry(monkeypatch):
+    """Prompted JSON on the Claude route is occasionally malformed; one retry is too thin."""
+    from pydantic_ai.models.test import TestModel
+
+    from novelvideo import config, structured_extraction
+
+    monkeypatch.setattr(
+        config, "get_newapi_text_pydantic_model", lambda *a, **k: TestModel()
+    )
+    character = structured_extraction._create_adjudication_agent(None, "en")
+    scene = structured_extraction._create_scene_adjudication_agent(None, "en")
+    assert character._max_output_retries == 2
+    assert scene._max_output_retries == 2

@@ -25,11 +25,13 @@ from novelvideo.seedance2_i2v.prompt import (
     _prompt_available_assets,
     _sentence_text,
     _text,
+    _text_with_asset_references,
     build_seedance2_asset_fallback_manifest,
     build_seedance2_asset_manifest,
     build_text_overlay_prompt_fragment,
     normalize_seedance2_editor_prompt,
 )
+from novelvideo.time_of_day import time_of_day_label
 from novelvideo.utils.source_language import DEFAULT_ASSET_LANGUAGE, AssetLanguage
 
 H3_FPS = 24
@@ -38,6 +40,7 @@ H3_MAX_SECONDS = 15
 H3_MAX_IMAGES = 9
 H3_MAX_AUDIOS = 3
 H3_MIN_CUT_GAP_SECONDS = 1.2
+H3_COMPOSE_ATTEMPTS = 3
 H3_RATIO_OPTIONS = ("21:9", "16:9", "4:3", "1:1", "3:4", "9:16")
 H3_SUPPORTED_MODES = frozenset(
     {Seedance2I2VMode.FIRST_FRAME, Seedance2I2VMode.MULTIMODAL_REFERENCE}
@@ -64,11 +67,12 @@ Reference labels:
 - Do not force every manifest asset into the prompt; define only what the shot needs. Audio labels you use must start at <Audio 1> and not skip numbers.
 - asset_fallbacks are text-only constraints and never receive picture numbers.
 - Asset roles by manifest key: identity:*, prop:* and scene:* pictures only define a person, prop or environment, so cite them inside the matching <Subject N> definition ("<Subject 1> is the woman in <Picture 2>, ...") and give them no standalone line. When first_frame_label is empty, the picture with key first_frame is the current storyboard render: give it a standalone line "<Picture N> is a storyboard reference for [Shot 1], defining viewpoint, subject placement and shot order." and use it for composition only, never as a first frame. voice:* audio is a timbre reference for that speaker.
+- A manifest item may carry a description: it is the authoritative look of that person or prop. Write the matching <Subject N> definition from it (face, hair, outfit) in the same words in every prompt, and add no clothing, accessories or features that neither the description nor the picture give.
 - When has_storyboard_render is false there is no storyboard picture: write no storyboard-reference line and give no picture that role, including <Picture 1>. Every picture only defines a Subject; take viewpoint, subject placement, movement and shot order from the beat text and user guidance.
 
 Sections:
 - summary starts with a bracketed task type: [keyframe completion + reference generation] when first_frame_label is set, otherwise [reference generation] with " + audio reference" when audio is used. One short paragraph; no new labels.
-- retention_analysis has one line per label: "<Subject 1> (appears in [Shot 1], [Shot 2]): fully_preserved - ...". Pictures and subjects use fully_preserved, partially_preserved, attribute_transfer, or weak_reference. Audio uses fully_copy, partially_copy, reference, or weak_reference.
+- retention_analysis has one line per <Subject N> and per <Audio N>; a picture cited inside a Subject definition gets no line of its own: "<Subject 1> (appears in [Shot 1], [Shot 2]): fully_preserved - ...". Pictures and subjects use fully_preserved, partially_preserved, attribute_transfer, or weak_reference. Audio uses fully_copy, partially_copy, reference, or weak_reference.
 - detailed_description opens with one or two sentences of overall style, then one paragraph per shot, each starting a line: "[Shot 1] ..." (no timestamp) and "[Shot 2] At 00:03.500, the camera cuts to ..." for later shots. Cut times strictly increase, stay below duration_seconds, and are at least 1.2 seconds apart. Describe composition, subject appearance and position, environment and lighting, actions, camera, and sound for every shot, and cite labels where referenced content appears. Target 350-500 words; dialogue-heavy shots may run longer.
 - Camera motion is natural English: type plus amplitude and speed when they matter ("The camera pushes in with small amplitude at slow speed toward ..."). Every framing sentence needs a motion word or "static shot".
 - storyboard_frame_observation, when present, describes <Picture 1> as seen by a vision model. It is ground truth for camera position, direction of travel, framing and screen placement: follow it and never contradict it.
@@ -78,6 +82,10 @@ Sections:
 
 Write every section in English; keep only dialogue, lyrics, and visible text in their original language.
 Describe what should appear; never write negative or ban lists.
+Show only the action, place and lighting that the beat text, beat.time_of_day and the manifest support: add no events, props, weather or light sources of your own, and match the lighting to beat.time_of_day.
+Speaker tags (S1) appear only when the beat carries dialogue or narration; a silent beat has no speaker tag and no "says" sentence.
+Name one concrete material or colour per surface; never write "A or B" alternatives.
+non_diegetic_music is N/A unless the beat or the user guidance asks for music.
 Duration, resolution, and ratio are API parameters: use duration_seconds only to place cuts.
 Output the final prompt directly without explanation."""
 
@@ -108,6 +116,10 @@ def build_h3_asset_manifest(assets: list[Any] | None) -> list[dict[str, str]]:
     manifest: list[dict[str, str]] = []
     counts = {"image": 0, "audio": 0}
     limits = {"image": H3_MAX_IMAGES, "audio": H3_MAX_AUDIOS}
+    descriptions = {
+        _text(_asset_value(asset, "key")): _text(_asset_value(asset, "fallback_text"))
+        for asset in _prompt_available_assets(assets)
+    }
     for item in build_seedance2_asset_manifest(assets):
         h3_label = h3_reference_label(item.get("label"))
         media_type = item.get("media_type") or ""
@@ -116,17 +128,18 @@ def build_h3_asset_manifest(assets: list[Any] | None) -> list[dict[str, str]]:
         if counts[media_type] >= limits[media_type]:
             continue
         counts[media_type] += 1
-        manifest.append(
-            {
-                "h3_label": h3_label,
-                "title": item.get("title", ""),
-                "media_type": media_type,
-                "identity_id": item.get("identity_id", ""),
-                "prop_id": item.get("prop_id", ""),
-                "prop_scope": item.get("prop_scope", ""),
-                "key": item.get("key", ""),
-            }
-        )
+        entry = {
+            "h3_label": h3_label,
+            "title": item.get("title", ""),
+            "media_type": media_type,
+            "identity_id": item.get("identity_id", ""),
+            "prop_id": item.get("prop_id", ""),
+            "prop_scope": item.get("prop_scope", ""),
+            "key": item.get("key", ""),
+        }
+        if description := descriptions.get(entry["key"]):
+            entry["description"] = description
+        manifest.append(entry)
     return manifest
 
 
@@ -159,6 +172,12 @@ def select_h3_reference_assets(
         sorted(images, key=number)[:H3_MAX_IMAGES],
         sorted(audios, key=number)[:H3_MAX_AUDIOS],
     )
+
+
+def _h3_beat_text(value: Any, assets: list[Any] | None) -> str:
+    """Beat text with ``{{identity}}`` / ``[[prop]]`` markers resolved to H3 picture labels."""
+
+    return re.sub(r"图片(\d+)", r"<Picture \1>", _text_with_asset_references(value, assets, "en"))
 
 
 def _first_frame_label(mode: Seedance2I2VMode | str, manifest: list[dict[str, str]]) -> str:
@@ -205,12 +224,13 @@ def build_h3_prompt_composer_task(
         "has_storyboard_render": _has_storyboard_render(manifest),
         "asset_manifest": manifest,
         "beat": {
-            "visual_description": beat.get("visual_description") or "",
+            "visual_description": _h3_beat_text(beat.get("visual_description"), assets),
             "scene_ref": beat.get("scene_ref") or {},
-            "scene_description": beat.get("scene_description") or "",
-            "props_description": beat.get("props_description") or "",
-            "video_prompt": beat.get("video_prompt") or "",
-            "keyframe_prompt": beat.get("keyframe_prompt") or "",
+            "scene_description": _h3_beat_text(beat.get("scene_description"), assets),
+            "time_of_day": time_of_day_label(beat.get("time_of_day"), "en"),
+            "props_description": _h3_beat_text(beat.get("props_description"), assets),
+            "video_prompt": _h3_beat_text(beat.get("video_prompt"), assets),
+            "keyframe_prompt": _h3_beat_text(beat.get("keyframe_prompt"), assets),
             "dialogue": beat.get("dialogue") or "",
             "narration_segment": beat.get("narration_segment") or "",
             "detected_identities": real_detected_identities(
@@ -388,9 +408,13 @@ def build_h3_prompt_draft(
     first_frame = _first_frame_label(mode, manifest)
     pictures = [i for i in manifest if i["media_type"] == "image"]
     audios = [i for i in manifest if i["media_type"] == "audio"]
-    visual = _sentence_text(beat.get("visual_description") or beat.get("synopsis"))
-    scene = _sentence_text(beat.get("scene_description"))
-    motion = _sentence_text(beat.get("video_prompt") or beat.get("keyframe_prompt"))
+    visual = _sentence_text(
+        _h3_beat_text(beat.get("visual_description") or beat.get("synopsis"), assets)
+    )
+    scene = _sentence_text(_h3_beat_text(beat.get("scene_description"), assets))
+    motion = _sentence_text(
+        _h3_beat_text(beat.get("video_prompt") or beat.get("keyframe_prompt"), assets)
+    )
     spoken = _beat_spoken_text(beat)
     overlay = build_text_overlay_prompt_fragment(text_overlay, "en")
 
@@ -542,30 +566,42 @@ async def generate_h3_prompt(
         manual_prompt_reference = ""
     try:
         compose = composer or partial(compose_h3_prompt_with_agent, language=language)
-        prompt = await compose(
-            mode=mode,
-            beat=beat,
-            assets=assets,
-            text_overlay=text_overlay,
-            prompt_guidance=_localized_prompt_guidance(
-                prompt_guidance, prompt_guidance_template_keys, "en"
-            ),
-            draft_prompt=draft_prompt,
-            duration=duration,
-            request_params=request_params or {},
-            manual_prompt_reference=manual_prompt_reference,
-        )
-        prompt = validate_h3_prompt(
-            prompt,
-            n_pictures=sum(i["media_type"] == "image" for i in manifest),
-            n_audios=sum(i["media_type"] == "audio" for i in manifest),
-            duration=h3_effective_duration(duration),
-            require_picture_1=bool(_first_frame_label(mode, manifest)),
-            allow_storyboard_line=has_render,
-        )
-        return Seedance2PromptGeneration(
-            prompt=prompt, used_ai=True, draft_prompt=draft_prompt, error=""
-        )
+        guidance = _localized_prompt_guidance(prompt_guidance, prompt_guidance_template_keys, "en")
+        retry_note = ""
+        attempt = 0
+        while True:
+            attempt += 1
+            prompt = await compose(
+                mode=mode,
+                beat=beat,
+                assets=assets,
+                text_overlay=text_overlay,
+                prompt_guidance="\n".join(part for part in (guidance, retry_note) if part),
+                draft_prompt=draft_prompt,
+                duration=duration,
+                request_params=request_params or {},
+                manual_prompt_reference=manual_prompt_reference,
+            )
+            try:
+                prompt = validate_h3_prompt(
+                    prompt,
+                    n_pictures=sum(i["media_type"] == "image" for i in manifest),
+                    n_audios=sum(i["media_type"] == "audio" for i in manifest),
+                    duration=h3_effective_duration(duration),
+                    require_picture_1=bool(_first_frame_label(mode, manifest)),
+                    allow_storyboard_line=has_render,
+                )
+            except ValueError as exc:
+                if attempt == H3_COMPOSE_ATTEMPTS:
+                    raise
+                retry_note = (
+                    f"Your previous answer was rejected: {exc}. "
+                    "Write the whole prompt again and fix exactly that problem."
+                )
+                continue
+            return Seedance2PromptGeneration(
+                prompt=prompt, used_ai=True, draft_prompt=draft_prompt, error=""
+            )
     except Exception as exc:
         return Seedance2PromptGeneration(
             prompt=draft_prompt, used_ai=False, draft_prompt=draft_prompt, error=str(exc)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -546,3 +547,90 @@ def test_composer_dialogue_tag_follows_the_project_language():
 
     assert "<d>[English] ...</d>" in english and "[Chinese]" not in english
     assert "<d>[Chinese] ...</d>" in chinese
+
+
+def _identity_image(n: int) -> Seedance2ResolvedAsset:
+    return replace(
+        _image(n, "identity:Maya_Youth"),
+        identity_id="Maya_Youth",
+        fallback_text="dark-gray athletic jacket, black running sneakers",
+    )
+
+
+def test_manifest_carries_the_description_of_a_sent_identity():
+    manifest = h3_prompt.build_h3_asset_manifest([_identity_image(1), _image(2, "scene:a")])
+
+    assert manifest[0]["description"] == "dark-gray athletic jacket, black running sneakers"
+    assert "description" not in manifest[1]
+
+
+def test_composer_task_resolves_markers_and_states_the_time_of_day():
+    task = h3_prompt.build_h3_prompt_composer_task(
+        mode=Seedance2I2VMode.MULTIMODAL_REFERENCE,
+        beat={"visual_description": "{{Maya_Youth}} runs down the stairs.", "time_of_day": "夜晚"},
+        assets=[_identity_image(1)],
+        text_overlay={},
+        prompt_guidance="",
+        draft_prompt="draft",
+        duration=5,
+    )
+
+    payload = task.split("\n\n", 2)[2]
+    assert "Maya from <Picture 1> runs down the stairs." in payload
+    assert '"time_of_day": "night"' in payload
+    assert "{{" not in payload and "图片" not in payload and "夜晚" not in payload
+
+
+def test_draft_resolves_identity_markers():
+    draft = h3_prompt.build_h3_prompt_draft(
+        mode=Seedance2I2VMode.MULTIMODAL_REFERENCE,
+        beat={"visual_description": "{{Maya_Youth}} waits."},
+        assets=[_identity_image(1)],
+        text_overlay={},
+    )
+
+    assert "{{" not in draft and "Maya from <Picture 1> waits." in draft
+
+
+async def test_generate_retries_a_rejected_answer_with_the_reason():
+    guidance_seen: list[str] = []
+
+    async def composer(**kwargs):
+        guidance_seen.append(kwargs["prompt_guidance"])
+        return "just some prose" if len(guidance_seen) == 1 else VALID_PROMPT
+
+    result = await h3_prompt.generate_h3_prompt(
+        mode=Seedance2I2VMode.FIRST_FRAME,
+        beat={"visual_description": "A woman."},
+        assets=[_image(1, "first_frame", "image_url"), _image(2, "scene:a", "reference_images")],
+        text_overlay={},
+        prompt_guidance="keep it calm",
+        duration=5,
+        composer=composer,
+    )
+
+    assert result.used_ai and result.prompt == VALID_PROMPT
+    assert guidance_seen[0] == "keep it calm"
+    assert "six sections" in guidance_seen[1] and guidance_seen[1].startswith("keep it calm")
+
+
+async def test_generate_falls_back_after_the_last_rejected_attempt():
+    calls = 0
+
+    async def composer(**_kwargs):
+        nonlocal calls
+        calls += 1
+        return "just some prose"
+
+    result = await h3_prompt.generate_h3_prompt(
+        mode=Seedance2I2VMode.MULTIMODAL_REFERENCE,
+        beat={"visual_description": "A woman."},
+        assets=[_image(1, "first_frame")],
+        text_overlay={},
+        prompt_guidance="",
+        duration=5,
+        composer=composer,
+    )
+
+    assert calls == h3_prompt.H3_COMPOSE_ATTEMPTS
+    assert not result.used_ai and result.prompt == result.draft_prompt

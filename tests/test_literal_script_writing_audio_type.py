@@ -664,3 +664,15 @@ async def test_literal_workflow_does_not_degrade_malformed_gateway_response(
 
     assert agent.calls == 1
     assert store.persisted is None
+
+
+def test_both_annotator_prompts_keep_the_picture_in_the_current_location():
+    from novelvideo.workflows.literal_script_writing import (
+        LITERAL_SCRIPT_PROMPT,
+        LITERAL_SCRIPT_PROMPT_EN,
+    )
+
+    assert "current scene's location only" in LITERAL_SCRIPT_PROMPT_EN
+    assert "non-event" in LITERAL_SCRIPT_PROMPT_EN
+    assert "画面只发生在当前场次的地点" in LITERAL_SCRIPT_PROMPT
+    assert "无人回应" in LITERAL_SCRIPT_PROMPT

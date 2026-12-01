@@ -380,6 +380,8 @@ Your task is not to rewrite the episode but to fill in the 2.0 beat metadata str
 - If the line itself contains a composite picture device or composite expression, you may keep that nature directly; do not force it into a single shot
 - visual_description must be one definite picture; never write alternatives such as "or / optional / either-or / A or B"
 - Do not squeeze several lines into this beat, and do not add a new time cut, new space cut or new camera arrangement the line does not have
+- The picture is set in the current scene's location only. A place that a nearby line merely looks toward, mentions or heads to (for example "looks toward the platform") is not visible here: never make it where the character stands or what the picture shows
+- A line that only states an absence or a non-event ("No one answers", "Nothing happens") becomes the character's visible reaction in place, such as listening or looking around; add no new action, place or object
 - Do not write a prop or asset into the current beat early just because it is in the candidate menu; write it only when the current line's text mentions it or it is plainly visible
 - For asymmetric interactions such as grab / pin / force-feed / hand over / throttle / support / restrain, state clearly who is active and who is passive, and the geometry of the hands
 - If a field should be empty, leave it empty; do not write explanatory text such as "should theoretically be" or "the line gives none, left blank"
@@ -451,6 +453,8 @@ LITERAL_SCRIPT_PROMPT = """# 你是短剧剧本逐行分镜标注师
 - 如果原行本身包含复合画面装置或复合表达，可以直接保留这种画面性质，不要强行压成单一镜头
 - visual_description 必须是唯一确定画面；不要写“或者 / 可选 / 二选一 / A 或 B”这类备选表达
 - 不要把多行内容压进这一拍，不要主动补出原行没有的新时间切换、新空间切换或新的镜头编排
+- 画面只发生在当前场次的地点。相邻行里只是“看向/提到/前往”的地方（例如“看向站台”）在这里并不可见，不能写成人物所在位置或画面内容
+- 只陈述“无人回应/什么也没发生”这类缺失或无事件的行，写成人物原地可见的反应（如倾听、环顾）；不要新增动作、地点或物体
 - 不要因为候选菜单里有某个道具/资产，就提前把它写进当前 beat；只有当前行文本明确出现或明确可见时才能写入
 - 对 `抓住/按住/强喂/递交/掐住/扶住/压制` 这类非对称互动，必须写清主动方/被动方和手部几何
 - 如果字段应留空，就直接留空；不要写“理论上应为”“原行未注，留空”这类解释性文字

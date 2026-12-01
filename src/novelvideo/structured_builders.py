@@ -174,6 +174,7 @@ async def build_characters_structured(
             await store.mark_analysis_chunk_failed(run_id, chunk.chunk_id, str(exc))
 
     report(0.2, lmsg("tasks.progress.characters.extracting", "逐片段抽取角色..."))
+    adjudication_failures: list[BaseException] = []
     merged, failures = await extract_characters_from_chunks(
         pending,
         on_log=log,
@@ -185,6 +186,7 @@ async def build_characters_structured(
         on_chunk_done=persist_done,
         on_chunk_failed=persist_failed,
         output_language=output_language,
+        adjudication_failures=adjudication_failures,
     )
     async def finish(status_error: tuple[str, str]) -> None:
         if run_id:
@@ -192,9 +194,12 @@ async def build_characters_structured(
                 run_id, status=status_error[0], error=status_error[1]
             )
 
-    outcome = (
-        ("partial", f"{len(failures)} chunks failed") if failures else ("completed", "")
-    )
+    if failures:
+        outcome = ("partial", f"{len(failures)} chunks failed")
+    elif adjudication_failures:
+        outcome = ("partial", f"adjudication failed: {adjudication_failures[0]}")
+    else:
+        outcome = ("completed", "")
 
     if not merged:
         # Nothing to publish, but the run still has to be closed out, or the
@@ -222,7 +227,7 @@ async def build_characters_structured(
     # failed chunks succeed on a later attempt, a stale artifact written here
     # would be replayed instead — publishing a cast that is missing exactly the
     # characters those chunks were carrying.
-    if run_id and not failures:
+    if run_id and not failures and not adjudication_failures:
         await store.save_analysis_artifact(
             run_id,
             "characters",

@@ -293,7 +293,7 @@ async def test_a_narrated_build_never_reaches_the_queue(tmp_path, monkeypatch):
         lambda: SimpleNamespace(list_tasks_for_project=lambda _ctx: []),
     )
 
-    response = await scenes_routes.build_scenes("demo", {"username": "alice"})
+    response = await scenes_routes.build_scenes("demo", user={"username": "alice"})
 
     assert enqueued == []
     assert response["ok"] is False
@@ -354,7 +354,7 @@ async def test_a_drama_build_still_reaches_the_queue(tmp_path, monkeypatch):
         lambda: SimpleNamespace(list_tasks_for_project=lambda _ctx: []),
     )
 
-    response = await scenes_routes.build_scenes("demo", {"username": "alice"})
+    response = await scenes_routes.build_scenes("demo", user={"username": "alice"})
 
     assert len(enqueued) == 1
     assert enqueued[0]["task_type"] == "build_scenes"

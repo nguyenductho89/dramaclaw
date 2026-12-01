@@ -3311,3 +3311,21 @@ def test_the_adjudicators_get_more_than_one_output_retry(monkeypatch):
     scene = structured_extraction._create_scene_adjudication_agent(None, "en")
     assert character._max_output_retries == 2
     assert scene._max_output_retries == 2
+
+
+async def test_adjudication_failure_is_reported_to_the_caller():
+    """A failed adjudication must not look like a finished one.
+
+    The caller stores the cast as the run's final answer only when nothing
+    failed; otherwise one 502 would freeze the rule-only merge for good.
+    """
+    from novelvideo.structured_extraction import adjudicate_characters
+
+    merged = [_merged("郑玉琴", 96), _merged("郑太", 3)]
+    failures: list[BaseException] = []
+    agent = AdjudicatorAgent(explode=True)
+
+    result = await adjudicate_characters(merged, agent=agent, failures=failures)
+
+    assert result == merged
+    assert len(failures) == 1

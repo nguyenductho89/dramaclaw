@@ -474,6 +474,7 @@ async def extract_characters_from_chunks(
     on_chunk_done: Optional[Callable[[SourceChunk, ChunkCharacterOutput], Any]] = None,
     on_chunk_failed: Optional[Callable[[SourceChunk, BaseException], Any]] = None,
     output_language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
+    adjudication_failures: Optional[list[BaseException]] = None,
 ) -> tuple[list[MergedCharacter], list[tuple[SourceChunk, BaseException]]]:
     """Extract and merge characters across chunks.
 
@@ -496,6 +497,7 @@ async def extract_characters_from_chunks(
             merged = await adjudicate_characters(
                 merged, source_text=source_text, roster=roster,
                 agent=adjudication_agent, on_log=log, language=language,
+                failures=adjudication_failures,
             )
         return merged, []
 
@@ -546,6 +548,7 @@ async def extract_characters_from_chunks(
         merged = await adjudicate_characters(
             merged, source_text=source_text, roster=roster,
             agent=adjudication_agent, on_log=log, language=language,
+                failures=adjudication_failures,
         )
     return merged, failures
 
@@ -1121,6 +1124,7 @@ async def adjudicate_characters(
     agent: Any = None,
     on_log: Optional[Callable[[str], None]] = None,
     language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
+    failures: Optional[list[BaseException]] = None,
 ) -> list[MergedCharacter]:
     """Resolve cross-chunk identity that per-chunk extraction cannot see.
 
@@ -1156,6 +1160,10 @@ async def adjudicate_characters(
             )).output
     except Exception as exc:  # noqa: BLE001 - degrade to the rule-only result
         log(f"⚠️ 归一裁决失败，保留规则归一结果: {exc}")
+        # The caller must know the cast is only rule-merged, or it would store
+        # it as the run's final answer and never ask the model again.
+        if failures is not None:
+            failures.append(exc)
         return merged
 
     cast = roster or set()

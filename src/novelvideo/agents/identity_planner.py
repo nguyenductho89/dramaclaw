@@ -1551,9 +1551,12 @@ List the other, non-default identities that have strong textual evidence in this
                     )
             return result.output
         except Exception as e:
+            # Pass A re-raises. Returning an empty result here would let the
+            # caller overwrite the episode's earlier identities (flashback and
+            # age variants) with the default-only set and report success.
             if on_log:
                 on_log(f"[EP{episode.number:03d}] Pass B 其他身份分析失败: {e}")
-            return EpisodeIdentityRequirements()
+            raise
 
     @staticmethod
     def _is_pending_planner_identity(identity: CharacterIdentity) -> bool:

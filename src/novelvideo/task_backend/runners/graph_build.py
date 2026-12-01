@@ -149,6 +149,10 @@ async def _run_build_scenes(
                 store, on_progress=on_progress, on_log=on_log
             )
 
+        if fresh:
+            # The graph path keeps no stored model answers, so there is nothing to
+            # forget; say so rather than let the button look like it did something.
+            on_log("fresh has no effect on a graph-built project: no cached scene results are kept")
         scenes = await store.build_scenes_from_graph(
             on_progress=on_progress,
             on_log=on_log,

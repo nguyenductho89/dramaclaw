@@ -1482,6 +1482,7 @@ Decide one default identity for each character who appears (the stable form that
                 lambda output: [item.visual_state for item in output.defaults]
                 + [item.reason for item in output.defaults],
                 fields_hint="visual_state",
+                strict=True,
             )
             self._attach_default_requirements_check(agent, cast_names, english=english)
             with language_scope(
@@ -1616,6 +1617,7 @@ List the other, non-default identities that have strong textual evidence in this
                 lambda output: [item.visual_state for item in output.requirements]
                 + [item.reason for item in output.requirements],
                 fields_hint="visual_state",
+                strict=True,
             )
             with language_scope(
                 content_language,

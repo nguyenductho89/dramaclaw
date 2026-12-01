@@ -106,12 +106,17 @@ def attach_language_guard(
     fields: Callable[[Any], Iterable[Any]],
     *,
     fields_hint: str = "The labels and descriptions",
+    strict: bool = False,
 ) -> Any:
     """Make an English project's agent rewrite Chinese output instead of storing it.
 
     ``fields`` returns every output string that must be English. Build the agent
     with output retries (``model_gateway_output_retries``) or the guard has
     nothing to retry with. Chinese projects are left alone.
+
+    Out of retries, the output is returned with a warning. ``strict`` raises
+    instead, for fields that become identifiers or file names: a Chinese label
+    stored there is worse than a failed run, which can simply be repeated.
     """
     if language != "en":
         return agent
@@ -123,6 +128,11 @@ def attach_language_guard(
         if not leaked:
             return output
         if getattr(ctx, "retry", 0) >= getattr(ctx, "max_retries", 0):
+            if strict:
+                raise ValueError(
+                    "English output still contains Chinese after retries: "
+                    + ", ".join(leaked[:5])
+                )
             logger.warning(
                 "English output still contains Chinese after retries: %s",
                 ", ".join(leaked[:5]),

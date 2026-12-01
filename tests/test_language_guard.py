@@ -428,3 +428,40 @@ def test_direct_transports_get_the_same_request_check(monkeypatch):
     monkeypatch.setenv("LLM_LANGUAGE_GUARD", "warn")
     with language_scope("en"):
         enforce_text_request(site="t", system="描述画面。")
+
+
+def test_strict_guard_raises_when_retries_run_out_instead_of_storing_chinese():
+    """Identity labels become ids and file names; a failed run beats a Chinese id."""
+    from types import SimpleNamespace
+
+    from pydantic_ai import ModelRetry
+
+    from novelvideo.utils.language_guard import attach_language_guard
+
+    registered = []
+
+    class _Agent:
+        def output_validator(self, fn):
+            registered.append(fn)
+
+    attach_language_guard(
+        _Agent(), "en", lambda output: [output], fields_hint="visual_state", strict=True
+    )
+    check = registered[0]
+
+    try:
+        check(SimpleNamespace(retry=0, max_retries=2, prompt=""), "青年时期")
+    except ModelRetry:
+        pass
+    else:
+        raise AssertionError("first attempt should ask the model to retry")
+
+    try:
+        check(SimpleNamespace(retry=2, max_retries=2, prompt=""), "青年时期")
+    except ValueError as exc:
+        assert "still contains Chinese" in str(exc)
+    else:
+        raise AssertionError("strict guard should raise when retries are exhausted")
+
+    # Carried text is allowed, strict or not.
+    assert check(SimpleNamespace(retry=2, max_retries=2, prompt="青年时期"), "青年时期") == "青年时期"

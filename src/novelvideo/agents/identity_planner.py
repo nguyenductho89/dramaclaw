@@ -632,12 +632,14 @@ class DefaultIdentityContractError(ValueError):
 class IdentityAppearanceMissingError(ValueError):
     """The plan was saved, but some identities still have no appearance."""
 
-    def __init__(self, identity_ids: list[str]):
+    def __init__(self, identity_ids: list[str], language: str = "zh"):
         self.identity_ids = list(identity_ids)
+        names = ", ".join(self.identity_ids)
         super().__init__(
-            "以下身份自动重试后仍未生成外观描述: "
-            + ", ".join(self.identity_ids)
-            + "。其余结果已保存，请重新执行身份规划。"
+            f"These identities still have no appearance after an automatic retry: {names}. "
+            "Everything else was saved; run identity planning again."
+            if language == "en"
+            else f"以下身份自动重试后仍未生成外观描述: {names}。其余结果已保存，请重新执行身份规划。"
         )
 
 
@@ -901,7 +903,7 @@ class IdentityPlanner:
         # Reporting success here would hide identities that image generation
         # then refuses.
         if still_missing:
-            raise IdentityAppearanceMissingError(still_missing)
+            raise IdentityAppearanceMissingError(still_missing, output_language or "zh")
 
         return new_count, len(resolved_ids)
 

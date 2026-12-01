@@ -224,3 +224,37 @@ async def test_resolve_threads_screenplay_language_into_appearance_recovery(monk
     )
 
     assert seen["output_language"] == "en"
+
+
+def test_pass_a_contract_breaks_become_model_retries_in_the_project_language():
+    """One bad default must be corrected by the model, not abort the episode."""
+    from pydantic_ai import ModelRetry
+
+    planner = IdentityPlanner(cognee_store=_Store())
+    registered = []
+
+    class _Agent:
+        def output_validator(self, fn):
+            registered.append(fn)
+
+    planner._attach_default_requirements_check(_Agent(), ["Han Ji-won"], english=True)
+    check = registered[0]
+    ctx = SimpleNamespace(retry=0, max_retries=2)
+
+    two_defaults = SimpleNamespace(
+        defaults=[
+            DefaultIdentityRequirement(
+                character_name="Han Ji-won", visual_state="Youth", reason="a"
+            ),
+            DefaultIdentityRequirement(
+                character_name="Han Ji-won", visual_state="Elderly", reason="b"
+            ),
+        ]
+    )
+    with pytest.raises(ModelRetry) as caught:
+        check(ctx, two_defaults)
+    assert not foreign_han_runs(str(caught.value))
+    assert "Han Ji-won" in str(caught.value)
+
+    # Out of retries: hand the answer back; the caller raises with its own message.
+    assert check(SimpleNamespace(retry=2, max_retries=2), two_defaults) is two_defaults

@@ -590,6 +590,31 @@ OTHER_IDENTITY_PROMPT = """# 你是影视视觉身份分析师
 # =============================================================================
 
 
+class DefaultIdentityContractError(ValueError):
+    """Pass A broke the one-default-identity-per-character contract.
+
+    Carries the offending names separately so a retry message can be written in
+    the project's language; the exception text itself stays Chinese.
+    """
+
+    def __init__(self, message, *, kind, characters, labels=()):
+        super().__init__(message)
+        self.kind = kind
+        self.characters = list(characters)
+        self.labels = list(labels)
+
+    def retry_message(self, english: bool) -> str:
+        if not english:
+            return str(self)
+        names = ", ".join(self.characters)
+        if self.kind == "multiple":
+            return (
+                f"Give {names} exactly one default identity; you returned several: "
+                + ", ".join(self.labels)
+            )
+        return f"Every cast character needs exactly one default identity; missing: {names}"
+
+
 class IdentityAppearanceMissingError(ValueError):
     """The plan was saved, but some identities still have no appearance."""
 
@@ -1190,6 +1215,34 @@ Source text:
             seen.add(resolved)
         return normalized
 
+    def _attach_default_requirements_check(
+        self, agent, cast_names: list[str], *, english: bool = False
+    ) -> None:
+        """Let the model fix a Pass A answer that breaks the default-identity contract.
+
+        Two defaults for one character, or a cast member left out, are mistakes
+        the model can correct when told. Checked only after the run, they
+        aborted the whole episode with nothing saved.
+        """
+        register = getattr(agent, "output_validator", None)
+        if register is None:  # test doubles have no validator hook
+            return
+
+        from pydantic_ai import ModelRetry
+
+        def require_valid_defaults(ctx, output):
+            try:
+                self._validate_default_requirements(
+                    list(output.defaults), cast_names, on_log=None
+                )
+            except DefaultIdentityContractError as exc:
+                if getattr(ctx, "retry", 0) >= getattr(ctx, "max_retries", 0):
+                    return output  # the caller raises with the same message
+                raise ModelRetry(exc.retry_message(english)) from exc
+            return output
+
+        register(require_valid_defaults)
+
     def _validate_default_requirements(
         self,
         defaults: list[DefaultIdentityRequirement],
@@ -1216,8 +1269,11 @@ Source text:
                 continue
             existing_item = seen_char_to_item.get(char_name)
             if existing_item and existing_item.visual_state != visual_state:
-                raise ValueError(
-                    f"Pass A 为角色 {char_name} 输出了多个默认身份: {existing_item.visual_state}, {visual_state}"
+                raise DefaultIdentityContractError(
+                    f"Pass A 为角色 {char_name} 输出了多个默认身份: {existing_item.visual_state}, {visual_state}",
+                    kind="multiple",
+                    characters=[char_name],
+                    labels=[existing_item.visual_state, visual_state],
                 )
             if existing_item:
                 try:
@@ -1247,7 +1303,11 @@ Source text:
             if char_name not in seen_char_to_item
         ]
         if missing_chars:
-            raise ValueError("Pass A 默认身份覆盖不完整: " + ", ".join(missing_chars))
+            raise DefaultIdentityContractError(
+                "Pass A 默认身份覆盖不完整: " + ", ".join(missing_chars),
+                kind="missing",
+                characters=list(missing_chars),
+            )
         return list(seen_char_to_item.values())
 
     def _normalize_other_requirements(
@@ -1401,6 +1461,7 @@ Decide one default identity for each character who appears (the stable form that
                 + [item.reason for item in output.defaults],
                 fields_hint="visual_state",
             )
+            self._attach_default_requirements_check(agent, cast_names, english=english)
             with language_scope(
                 content_language,
                 supplied=[content_text, graph_context or "", identity_info, episode.title, *cast_names],

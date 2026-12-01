@@ -1964,6 +1964,51 @@ async def test_a_user_written_prompt_is_never_replaced(tmp_path, monkeypatch):
         await store.close()
 
 
+async def test_rebuild_reuses_a_scene_built_with_capitals_and_relabels_its_notes(
+    tmp_path, monkeypatch
+):
+    """Same place, different case: never inserted twice, name kept, notes in English."""
+    from novelvideo import structured_builders
+    from novelvideo.models import NovelScene
+
+    store = await _drama_project(tmp_path, DRAMA_SCRIPT)
+    try:
+        monkeypatch.setattr(structured_builders, "store_asset_language", lambda _s: "en")
+        mine = "FRONT: my own text\nLEFT: mine\nRIGHT: mine\nBACK: mine"
+        await store.add_scene(
+            NovelScene(
+                name="CHICAGO L PLATFORM",
+                environment_prompt=mine,
+                notes="keep this\nobserved_times: 夜晚×1",
+            )
+        )
+
+        async def fake_extract(text, **kwargs):
+            scene = _fresh_scene("Chicago L Platform")
+            scene.notes = "observed_times: night×1"
+            return [scene]
+
+        monkeypatch.setattr(
+            "novelvideo.cognee.pipeline.extract_scenes_from_script", fake_extract
+        )
+        monkeypatch.setattr(
+            "novelvideo.structured_extraction.adjudicate_scenes",
+            lambda scenes, **kwargs: _async_value(scenes),
+        )
+
+        result = await structured_builders.build_scenes_structured(store)
+        assert result["added_scenes"] == 0
+        assert result["repaired_scenes"] == 1
+
+        assert [s.name for s in await store.list_scenes()] == ["CHICAGO L PLATFORM"]
+        stored = await store.get_scene("CHICAGO L PLATFORM")
+        assert stored.notes == "keep this\nobserved_times: night×1"
+        # The prompt is the user's own and is not replaced.
+        assert "my own text" in stored.environment_prompt
+    finally:
+        await store.close()
+
+
 def _async_value(value):
     async def _call():
         return value
@@ -3197,3 +3242,22 @@ def test_a_cast_list_protects_a_name_written_in_another_case():
 
     assert _roster_protects("Old Woman", {"OLD WOMAN"})
     assert not _roster_protects("Old Woman", {"OLD MAN"})
+
+
+async def test_scene_adjudication_counts_headings_regardless_of_case():
+    """Headings are counted as written in capitals; stored names may be title case."""
+    from novelvideo.structured_extraction import adjudicate_scenes
+
+    scenes = [_scene("Chicago L Platform"), _scene("Chicago L Platform Edge")]
+    agent = SceneAdjudicatorAgent(
+        groups=[("Chicago L Platform", ["Chicago L Platform Edge"])]
+    )
+    # The scene the script keeps returning to is a real place, not a spelling variant.
+    result = await adjudicate_scenes(
+        scenes,
+        occurrences={"CHICAGO L PLATFORM": 5, "CHICAGO L PLATFORM EDGE": 3},
+        agent=agent,
+        language="en",
+    )
+    assert [s.name for s in result] == ["Chicago L Platform", "Chicago L Platform Edge"]
+    assert "(appears in 5 scenes)" in agent.prompt

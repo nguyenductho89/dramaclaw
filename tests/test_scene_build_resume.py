@@ -757,3 +757,46 @@ async def test_an_empty_normalization_is_not_cached(monkeypatch):
     await pipeline._normalized_scene_blocks_cached("剧本正文", cache, output_language="zh")
     await pipeline._normalized_scene_blocks_cached("剧本正文", cache, output_language="zh")
     assert calls["n"] == 2
+
+
+# ── readable names and notes for English headings ───────────────────────────
+
+
+def test_a_heading_in_capitals_becomes_a_readable_scene_name():
+    from novelvideo.cognee.pipeline import _candidate_from_parsed_block, readable_scene_name
+
+    assert readable_scene_name("CHICAGO L STATION STAIRWELL") == "Chicago L Station Stairwell"
+    assert readable_scene_name("BETWEEN HERE AND THERE STREET") == "Between Here and There Street"
+    assert readable_scene_name("MAYA'S HOUSE") == "Maya's House"
+    assert readable_scene_name("U.S. EMBASSY") == "U.S. Embassy"
+    # Already cased, or Chinese: left alone.
+    assert readable_scene_name("Chicago L Platform") == "Chicago L Platform"
+    assert readable_scene_name("郑家别墅") == "郑家别墅"
+    assert readable_scene_name("ABC办公室") == "ABC办公室"
+
+    candidate = _candidate_from_parsed_block(_parsed("CHICAGO L PLATFORM", interior=True))
+    assert candidate["name"] == "Chicago L Platform"
+    # The heading as written stays reachable.
+    assert "CHICAGO L PLATFORM" in candidate["aliases"]
+
+
+def test_observed_times_note_follows_the_project_language():
+    from novelvideo.cognee.pipeline import _format_observed_times_note
+
+    counts = {"夜晚": 2, "清晨": 1}
+    assert _format_observed_times_note(counts, "zh") == "observed_times: 夜晚×2 / 清晨×1"
+    note = _format_observed_times_note(counts, "en")
+    assert note == "observed_times: night×2 / dawn×1"
+
+
+def test_normalized_blocks_name_a_capitalised_heading_readably():
+    from novelvideo.cognee.pipeline import _scene_candidates_from_normalized_blocks
+    from novelvideo.cognee.screenplay_normalizer import NormalizedSceneBlock
+
+    blocks = [
+        NormalizedSceneBlock(location="CHICAGO L TRAIN CAR", time_of_day="夜晚"),
+        NormalizedSceneBlock(location="CHICAGO L TRAIN CAR", time_of_day="清晨"),
+    ]
+    candidates = _scene_candidates_from_normalized_blocks(blocks)
+    assert [c["name"] for c in candidates] == ["Chicago L Train Car"]
+    assert "CHICAGO L TRAIN CAR" in candidates[0]["aliases"]

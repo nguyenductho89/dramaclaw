@@ -1960,17 +1960,26 @@ async def adjudicate_scenes(
     if len(scenes) < 2:
         return scenes
 
-    counts = occurrences or {}
+    # Headings are counted as written ("CHICAGO L PLATFORM") while stored names
+    # may be read-friendly ("Chicago L Platform"), so look counts up by case-folded key.
+    folded_counts: dict[str, int] = {}
+    for location, total in (occurrences or {}).items():
+        key = " ".join(str(location or "").casefold().split())
+        folded_counts[key] = folded_counts.get(key, 0) + int(total or 0)
+
+    def occurrences_of(name: str) -> int:
+        return folded_counts.get(" ".join(str(name or "").casefold().split()), 0)
+
     by_name = {scene.name: scene for scene in scenes}
     if language == "en":
         listing = "\n".join(
-            f"- {scene.name} (appears in {counts.get(scene.name, 0)} scenes)"
+            f"- {scene.name} (appears in {occurrences_of(scene.name)} scenes)"
             f"{', aliases ' + ', '.join(scene.aliases) if scene.aliases else ''}"
             for scene in scenes
         )
     else:
         listing = "\n".join(
-            f"- {scene.name}（出现 {counts.get(scene.name, 0)} 场）"
+            f"- {scene.name}（出现 {occurrences_of(scene.name)} 场）"
             f"{'，别名 ' + '、'.join(scene.aliases) if scene.aliases else ''}"
             for scene in scenes
         )
@@ -2052,17 +2061,17 @@ async def adjudicate_scenes(
 
         # Decided here rather than by the model: the spelling the script uses
         # most is the canonical one.
-        primary = max(members, key=lambda s: counts.get(s.name, 0))
+        primary = max(members, key=lambda s: occurrences_of(s.name))
         for secondary in members:
             if secondary is primary or secondary.name in removed:
                 continue
             # A location the script keeps returning to is a real place, not a
             # spelling variant. Folding one away would leave those scenes
             # pointing at another room's art.
-            if counts.get(secondary.name, 0) > _MERGEABLE_SCENE_OCCURRENCES:
+            if occurrences_of(secondary.name) > _MERGEABLE_SCENE_OCCURRENCES:
                 log(
                     f"  拒绝归并场景 {secondary.name} → {primary.name}："
-                    f"出现 {counts.get(secondary.name, 0)} 场"
+                    f"出现 {occurrences_of(secondary.name)} 场"
                 )
                 continue
             merged_aliases = list(primary.aliases)

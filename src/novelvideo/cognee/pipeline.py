@@ -1101,7 +1101,10 @@ SCENE_ENRICHMENT_CACHE_TYPE = "scene_environment"
 
 # Bump alongside the screenplay normalizer or the way its blocks are folded
 # into candidates.
-SCENE_BLOCKS_CACHE_VERSION = 2
+#
+# 3: names written in capitals are title-cased, so stored candidates still named
+#    "CHICAGO L PLATFORM" are retired.
+SCENE_BLOCKS_CACHE_VERSION = 3
 
 SCENE_BLOCKS_CACHE_TYPE = "scene_blocks"
 
@@ -1381,16 +1384,19 @@ def _scene_candidates_from_normalized_blocks(
 ) -> list[dict[str, Any]]:
     merged: dict[str, dict[str, Any]] = {}
     for block in blocks:
-        scene_name = str(block.location or "").strip()
+        heading_name = str(block.location or "").strip()
+        scene_name = readable_scene_name(heading_name)
         if not scene_name:
             continue
+        # The heading as written stays reachable as an alias.
+        block_aliases = [heading_name, *block.aliases]
         existing = merged.get(scene_name)
         episode = _episode_number_from_normalized_block(block)
         normalized_time = normalize_time_of_day(block.time_of_day)
         if not existing:
             merged[scene_name] = {
                 "name": scene_name,
-                "aliases": _clean_aliases(scene_name, block.aliases),
+                "aliases": _clean_aliases(scene_name, block_aliases),
                 "scene_type": block.scene_type or "interior",
                 "time_of_day": normalized_time,
                 "time_counts": {normalized_time: 1} if normalized_time else {},
@@ -1405,7 +1411,7 @@ def _scene_candidates_from_normalized_blocks(
         existing["episodes"] = sorted(existing["episodes"])
         existing["aliases"] = _clean_aliases(
             scene_name,
-            list(existing["aliases"]) + list(block.aliases),
+            list(existing["aliases"]) + block_aliases,
         )
         existing["characters"] = list(
             dict.fromkeys(list(existing["characters"]) + list(block.characters))
@@ -1424,7 +1430,10 @@ def _scene_candidates_from_normalized_blocks(
     return list(merged.values())
 
 
-def _format_observed_times_note(time_counts: dict[str, int] | None) -> str:
+def _format_observed_times_note(
+    time_counts: dict[str, int] | None,
+    language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
+) -> str:
     counts = {
         str(key or "").strip(): int(value or 0)
         for key, value in (time_counts or {}).items()
@@ -1432,8 +1441,33 @@ def _format_observed_times_note(time_counts: dict[str, int] | None) -> str:
     }
     if not counts:
         return ""
-    parts = [f"{time}×{counts[time]}" for time in sorted(counts)]
+    # The counts are keyed by the stored Chinese time token; only the wording
+    # shown to the user follows the project's language.
+    parts = [
+        f"{time_of_day_label(time, language)}×{counts[time]}" for time in sorted(counts)
+    ]
     return "observed_times: " + " / ".join(parts)
+
+
+_OBSERVED_TIMES_LINE_RE = re.compile(r"^observed_times:[^\n]*$", re.MULTILINE)
+_HAN_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def relabel_observed_times_note(existing: str, fresh: str) -> str | None:
+    """Replace an ``observed_times`` line written in Chinese with the fresh one.
+
+    Notes written before the line followed the project's language carry
+    "夜晚×2" in an English project. The line is generated, not typed, so it is
+    rewritten from the current build; anything else in the notes is kept. Returns
+    None when there is nothing to change.
+    """
+    current = _OBSERVED_TIMES_LINE_RE.search(str(existing or ""))
+    replacement = _OBSERVED_TIMES_LINE_RE.search(str(fresh or ""))
+    if not current or not replacement or not _HAN_RE.search(current.group(0)):
+        return None
+    if _HAN_RE.search(replacement.group(0)):
+        return None
+    return existing[: current.start()] + replacement.group(0) + existing[current.end():]
 
 
 def _append_scene_note(existing: str, note: str) -> str:
@@ -1674,6 +1708,52 @@ def strip_scene_heading_suffix(name: str) -> str:
     return cleaned or str(name or "").strip()
 
 
+# Words a title keeps lower case unless they open it.
+_LOWERCASE_NAME_WORDS = frozenset(
+    {"a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"}
+)
+
+
+def readable_scene_name(name: str) -> str:
+    """Title-case a scene name written in capitals, as screenplay headings are.
+
+    Capitals are how a heading is typeset, not part of the place's name:
+    "CHICAGO L STATION STAIRWELL" and "Chicago L Station Stairwell" are one
+    location, and the first reads as shouting in every list, label and image
+    prompt that carries the name. Only a name that is entirely upper case Latin
+    is touched, so a name someone cased on purpose is kept, and so is anything
+    containing Chinese. A token with a digit or a dot ("U.S.", "B2") stays as
+    written. Initialisms such as "FBI" come out as "Fbi"; the heading is kept
+    as an alias, and the cost is cosmetic.
+    """
+    text = str(name or "").strip()
+    if (
+        not text
+        or not text.isupper()
+        or re.search(r"[\u4e00-\u9fff]", text)
+    ):
+        return text
+
+    def word(token: str, first: bool) -> str:
+        if re.search(r"[\d.]", token):
+            return token
+        lowered = token.lower()
+        if not first and lowered in _LOWERCASE_NAME_WORDS:
+            return lowered
+        return lowered.capitalize()
+
+    pieces = re.split(r"(\s+|-)", text)
+    out: list[str] = []
+    seen_word = False
+    for piece in pieces:
+        if not piece or piece.isspace() or piece == "-":
+            out.append(piece)
+            continue
+        out.append(word(piece, not seen_word))
+        seen_word = True
+    return "".join(out)
+
+
 def _candidate_from_parsed_block(candidate: Any) -> dict[str, Any]:
     """Turn one parser-located block into a candidate, without a model call.
 
@@ -1690,11 +1770,14 @@ def _candidate_from_parsed_block(candidate: Any) -> dict[str, Any]:
     view at once and occurrence counts to choose the canonical spelling, which
     a per-block call looking at one heading in isolation cannot have.
     """
-    name = strip_scene_heading_suffix(candidate.name)
+    heading_name = strip_scene_heading_suffix(candidate.name)
+    name = readable_scene_name(heading_name)
     normalized_time = normalize_time_of_day(candidate.time_of_day)
     return {
         "name": name,
-        "aliases": _clean_aliases(name, [candidate.name]),
+        # The heading as written stays reachable, so the recall check and a
+        # later lookup by the script's own spelling both still resolve.
+        "aliases": _clean_aliases(name, [heading_name, candidate.name]),
         "scene_type": "interior" if candidate.interior else "exterior",
         "time_of_day": normalized_time,
         "time_counts": {normalized_time: 1} if normalized_time else {},
@@ -1908,7 +1991,7 @@ async def extract_scenes_from_script(
         scene.time_of_day = ""
         scene.notes = _append_scene_note(
             scene.notes,
-            _format_observed_times_note(cand.get("time_counts")),
+            _format_observed_times_note(cand.get("time_counts"), output_language),
         )
         completed += 1
         report(

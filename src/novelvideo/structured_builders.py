@@ -484,6 +484,7 @@ async def build_scenes_structured(
     from novelvideo.cognee.pipeline import (
         StoreSceneBuildCache,
         extract_scenes_from_script,
+        relabel_observed_times_note,
         should_repair_scene_placeholder,
     )
     from novelvideo.structured_extraction import adjudicate_scenes
@@ -544,14 +545,26 @@ async def build_scenes_structured(
     added = 0
     skipped = 0
     repaired = 0
+    language = store_asset_language(store)
     for scene in scenes:
         # Existing base scenes and their derived plates are asset facts; a
         # rebuild adds what is missing and leaves the rest alone.
-        existing = await store.get_scene(scene.name)
+        existing = await store.get_scene(scene.name) or await _scene_differing_in_case(
+            store, scene.name
+        )
         if existing is None:
             await store.add_scene(scene)
             added += 1
             continue
+        # A scene built while headings kept their capitals is the same place as
+        # "Chicago L Platform"; it stays under its own name, because the name keys
+        # its assets and the shots that point at it, and is never inserted twice.
+        fixed = False
+        if language == "en":
+            relabelled = relabel_observed_times_note(existing.notes, scene.notes)
+            if relabelled is not None:
+                await store.update_scene(existing.name, notes=relabelled)
+                fixed = True
         # One exception: a prompt this code generated because it could not use
         # the model's is not an asset fact, it is a placeholder. Those were
         # written for every scene while the contract validator rejected valid
@@ -565,9 +578,11 @@ async def build_scenes_structured(
             await store.update_scene(
                 existing.name, environment_prompt=scene.environment_prompt
             )
+            fixed = True
+        if fixed:
             repaired += 1
-            continue
-        skipped += 1
+        else:
+            skipped += 1
     log(
         lmsg(
             "tasks.log.scenes.published",
@@ -625,6 +640,19 @@ def _scene_heading_counts(novel_text: str) -> dict[str, int]:
         if location:
             counts[location] = counts.get(location, 0) + 1
     return counts
+
+
+async def _scene_differing_in_case(store: Any, name: str) -> Any:
+    """The stored base scene whose name is ``name`` apart from letter case."""
+    wanted = " ".join(str(name or "").casefold().split())
+    if not wanted:
+        return None
+    for item in await store.list_scenes():
+        if getattr(item, "base_scene_id", "") or getattr(item, "variant_id", ""):
+            continue
+        if " ".join(str(item.name or "").casefold().split()) == wanted:
+            return item
+    return None
 
 
 async def _current_run(store: Any, novel_text: str, spine_template: str) -> dict | None:

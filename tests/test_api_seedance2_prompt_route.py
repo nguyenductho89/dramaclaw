@@ -17,14 +17,21 @@ pytestmark = pytest.mark.m09
 
 @dataclass
 class DummySqliteStore:
-    async def list_h3_takes(self, episode: int):
-        return []
-
     beats: list[dict]
     updates: list[dict] = field(default_factory=list)
     characters: list[dict] = field(default_factory=list)
     sketch_colors: dict[str, str] = field(default_factory=dict)
     source_text: str = ""
+    takes: list[dict] = field(default_factory=list)
+
+    async def list_h3_takes(self, episode: int):
+        return list(self.takes)
+
+    async def replace_h3_takes(self, episode: int, takes: list[dict]):
+        self.takes = list(takes)
+
+    async def get_beats_as_dicts(self, episode: int):
+        return [dict(beat) for beat in self.beats]
 
     async def get_script_as_dict(self, episode: int):
         return {"episode": episode, "beats": [dict(beat) for beat in self.beats]}
@@ -1018,3 +1025,47 @@ def test_generate_prompt_assets_only_requires_h3_backend(monkeypatch, tmp_path):
     assert body["ok"] is False and "MiniMax H3" in body["error"]
     assert seen == {}
     assert usage_meter.reserve_calls == []
+
+
+def _scene_beats(count: int) -> list[dict]:
+    return [
+        {
+            "beat_number": n,
+            "scene_ref": {"scene_id": "Platform", "variant_id": ""},
+            "time_of_day": "night",
+            "narration_segment": "",
+            "audio_type": "silence",
+            "visual_description": f"Maya does thing {n}.",
+            "detected_identities": ["Maya"],
+            "detected_props": [],
+            "seedance2_config_json": json.dumps({"mode": "multimodal_reference"}),
+        }
+        for n in range(1, count + 1)
+    ]
+
+
+def test_h3_takes_are_planned_and_listed_through_the_api(monkeypatch, tmp_path):
+    client, store = _client(monkeypatch, tmp_path, _scene_beats(8), ctx=_project_ctx(tmp_path))
+
+    assert client.get("/projects/demo/episodes/1/h3-takes").json()["data"]["takes"] == []
+    planned = client.post("/projects/demo/episodes/1/h3-takes/plan").json()["data"]["takes"]
+    assert [t["beats"] for t in planned] == [[1, 2, 3, 4, 5, 6, 7, 8]]
+    assert planned[0]["engine"] == "multishot" and planned[0]["split_reason"] == "start"
+    assert client.get("/projects/demo/episodes/1/h3-takes").json()["data"]["takes"] == planned
+    assert store.takes == planned
+
+
+def test_h3_prompt_for_a_beat_in_a_take_runs_on_the_anchor_beat(monkeypatch, tmp_path):
+    seen: dict = {}
+    _h3_panel_stub(monkeypatch, seen)
+    client, _store = _client(monkeypatch, tmp_path, _scene_beats(4), ctx=_project_ctx(tmp_path), usage_meter=DummyUsageMeter())
+    client.post("/projects/demo/episodes/1/h3-takes/plan")
+
+    response = client.post(
+        "/projects/demo/episodes/1/beats/3/seedance2-prompt/generate",
+        json={"video_backend": "newapi_MiniMax-H3", "assets_only": True},
+    )
+
+    assert response.json()["ok"] is True
+    assert seen["beat"]["beat_number"] == 1
+    assert seen["beat"]["take"]["beats"] == [1, 2, 3, 4] and seen["next_beat"] is None

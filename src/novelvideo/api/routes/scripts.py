@@ -558,6 +558,35 @@ async def generate_beat_video_prompt(
     }
 
 
+async def _take_store(project: str, user: dict, role: str):
+    resolved = await resolve_project_scope(project, user, required_role=role)
+    store = (
+        await make_sqlite_store_for_context(resolved.ctx)
+        if resolved.ctx
+        else await make_sqlite_store(resolved.username, resolved.project_name)
+    )
+    return store
+
+
+@router.get("/projects/{project}/episodes/{episode_num}/h3-takes")
+async def list_h3_takes(project: str, episode_num: int, user: dict = Depends(get_api_user)):
+    """The episode's H3 takes: runs of beats rendered as one clip, with kind, note and why each one starts."""
+    store = await _take_store(project, user, "viewer")
+    return {"ok": True, "data": {"takes": await store.list_h3_takes(episode_num)}}
+
+
+@router.post("/projects/{project}/episodes/{episode_num}/h3-takes/plan")
+async def plan_h3_takes_for_episode(project: str, episode_num: int, user: dict = Depends(get_api_user)):
+    """Plan the takes again from the stored beats (the script run does this too)."""
+    from novelvideo.seedance2_i2v.h3_takes import refresh_h3_takes
+
+    store = await _take_store(project, user, "editor")
+    if not await store.get_beats_as_dicts(episode_num):
+        raise HTTPException(status_code=404, detail="Script not found")
+    takes = await refresh_h3_takes(store, episode_num, store_asset_language(store))
+    return {"ok": True, "data": {"takes": [take.to_dict() for take in takes]}}
+
+
 @router.post("/projects/{project}/episodes/{episode_num}/beats/{beat_num}/seedance2-prompt/generate")
 async def generate_seedance2_prompt(
     project: str,

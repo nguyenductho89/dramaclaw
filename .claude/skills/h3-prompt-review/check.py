@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import urllib.request
 
@@ -32,7 +33,7 @@ def review(project: str, episode: int, beat_number: int, beats: list[dict]) -> d
     status = get(f"/projects/{project}/episodes/{episode}/beats/{beat_number}/seedance2-status?assets_only=true")
     config = json.loads(status["seedance2_config_json"] or "{}")
     prompt = str(config.get("final_prompt") or "")
-    beat = beats[beat_number - 1]
+    beat = next(b for b in beats if b["beat_number"] == beat_number)
     items = [i for i in status["assets"]["items"] if i["selected"] and i["exists"]]
     pictures = [i for i in items if i["media_type"] == "image"]
     result = {
@@ -48,15 +49,25 @@ def review(project: str, episode: int, beat_number: int, beats: list[dict]) -> d
         "hard_error": "",
         "soft_issues": [],
     }
+    take = status.get("take")
+    if take:
+        # A take: the saved prompt is one prompt per segment, split by a `---` line; every segment is a whole prompt.
+        result["take"] = {k: take[k] for k in ("beats", "segments", "seconds", "engine", "kind", "split_reason", "note")}
+        result["duration"] = result["duration_needed"] = take["seconds"]
+    segments = [p for p in re.split(r"(?m)^---\s*$", prompt) if p.strip()] if take else [prompt]
     try:
-        validate_h3_prompt(
-            prompt,
-            n_pictures=len(pictures),
-            n_audios=len([i for i in items if i["media_type"] == "audio"]),
-            duration=h3_effective_duration(config.get("duration")),
-            allow_storyboard_line=any(i["key"] == "first_frame" for i in pictures),
-        )
-        result["soft_issues"] = h3_prompt_soft_issues(prompt)
+        for index, segment in enumerate(segments, 1):
+            validate_h3_prompt(
+                segment,
+                n_pictures=len(pictures),
+                n_audios=len([i for i in items if i["media_type"] == "audio"]),
+                duration=h3_effective_duration(result["duration"]),
+                allow_storyboard_line=any(i["key"] == "first_frame" for i in pictures),
+            )
+            issues = h3_prompt_soft_issues(segment, h3_effective_duration(result["duration"]) if take else None)
+            result["soft_issues"] += [f"segment {index}: {i}" if take else i for i in issues]
+        if take and len(segments) != len(take["segments"]):
+            result["hard_error"] = f"{len(segments)} prompts for {len(take['segments'])} segments"
     except ValueError as exc:
         result["hard_error"] = str(exc)
     return result

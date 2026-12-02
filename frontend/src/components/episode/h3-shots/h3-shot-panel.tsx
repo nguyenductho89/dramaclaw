@@ -86,6 +86,7 @@ export function H3ShotPanel({ project, episode, beat, backends }: H3ShotPanelPro
   }, [beatNum]);
 
   const statusData = status.data && status.data.ok ? status.data.data : null;
+  const take = statusData?.take ?? null;
   const assetItems = useMemo(() => statusData?.assets.items ?? [], [statusData]);
   const imageByNumber = useMemo(() => {
     const map = new Map<number, (typeof assetItems)[number]>();
@@ -156,7 +157,10 @@ export function H3ShotPanel({ project, episode, beat, backends }: H3ShotPanelPro
 
   const handleGenerateVideo = async () => {
     if (!backend || !hasPrompt) return;
-    const next = { ...config, duration: clampH3Duration(config.duration, minDuration, maxDuration) };
+    const next = {
+      ...config,
+      duration: take ? take.seconds : clampH3Duration(config.duration, minDuration, maxDuration),
+    };
     if (!(await save(next))) return;
     try {
       const res = await regenerate.mutateAsync({
@@ -415,6 +419,21 @@ export function H3ShotPanel({ project, episode, beat, backends }: H3ShotPanelPro
         )}
       </section>
 
+      {take ? (
+        <section
+          className="space-y-1 rounded-lg border border-border/60 bg-card/30 p-3 text-xs"
+          data-testid="h3-take-info"
+        >
+          <p className="font-medium">{`#${take.beats[0]}-${take.beats[take.beats.length - 1]} · ${take.seconds * take.segments.length}s`}</p>
+          <p className="text-muted-foreground">{take.note}</p>
+          <p className="text-muted-foreground">
+            {take.engine === "multishot"
+              ? t("episode.h3Shots.takeMultishotHint", { n: take.segments.length, seconds: take.seconds })
+              : t("episode.h3Shots.takeSingleHint", { seconds: take.seconds })}
+          </p>
+        </section>
+      ) : null}
+
       <section className="flex flex-wrap items-end gap-3">
         <div className="space-y-1">
           <Label className="text-[11px] text-muted-foreground">{t("episode.h3Shots.backend")}</Label>
@@ -440,7 +459,8 @@ export function H3ShotPanel({ project, episode, beat, backends }: H3ShotPanelPro
             type="number"
             min={minDuration}
             max={maxDuration}
-            value={config.duration}
+            value={take ? take.seconds : config.duration}
+            disabled={Boolean(take)}
             className="h-8 w-20 text-xs"
             onChange={(e) => patch({ duration: clampH3Duration(e.target.value, minDuration, maxDuration) })}
           />

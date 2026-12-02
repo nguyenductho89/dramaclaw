@@ -4856,7 +4856,30 @@
         "storyboard_without_render": "提示词引用了分镜图，但本次不会发送 render。请重新生成或修改提示词。",
         "unknown_picture": "以下图片不会发送：{{refs}}。请重新生成或修改提示词。",
         "unknown_audio": "以下音频不会发送：{{refs}}。请重新生成或修改提示词。"
-      }
+      },
+      "filterLabel": "按类型筛选",
+      "kind": {
+        "all": "全部",
+        "dialogue": "对白",
+        "continuous": "同一地点",
+        "long_move": "长镜头",
+        "montage": "蒙太奇"
+      },
+      "multishot": "多镜头 ×{{n}}",
+      "singleClip": "单个片段",
+      "splitReason": "新片段：{{reason}}",
+      "split": {
+        "start": "第一个片段",
+        "scene": "场景切换",
+        "time_of_day": "时间变化",
+        "references": "参考图过多",
+        "length": "时长已满",
+        "long_move": "长镜头运镜",
+        "montage": "蒙太奇插入",
+        "camera": "镜头类型变化"
+      },
+      "takeMultishotHint": "{{n}} 段，每段 {{seconds}} 秒，依次生成；上一段的最后一帧作为下一段的首帧。",
+      "takeSingleHint": "一个 {{seconds}} 秒的片段涵盖这些节拍。"
     }
   },
   "audioType": {

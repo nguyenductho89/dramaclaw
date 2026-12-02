@@ -4856,7 +4856,30 @@
         "storyboard_without_render": "The prompt refers to a storyboard image, but no render is sent. Press Generate prompt or edit it.",
         "unknown_picture": "These pictures are not sent: {{refs}}. Press Generate prompt or edit the prompt.",
         "unknown_audio": "These audio references are not sent: {{refs}}. Press Generate prompt or edit the prompt."
-      }
+      },
+      "filterLabel": "Filter by kind",
+      "kind": {
+        "all": "All",
+        "dialogue": "Dialogue",
+        "continuous": "Same place",
+        "long_move": "Long move",
+        "montage": "Montage"
+      },
+      "multishot": "Multishot ×{{n}}",
+      "singleClip": "One clip",
+      "splitReason": "New clip: {{reason}}",
+      "split": {
+        "start": "first clip",
+        "scene": "scene changes",
+        "time_of_day": "time of day changes",
+        "references": "too many reference pictures",
+        "length": "take is long enough",
+        "long_move": "long camera move",
+        "montage": "montage inserts",
+        "camera": "camera work changes"
+      },
+      "takeMultishotHint": "{{n}} segments of {{seconds}} s rendered one after the other; the last frame of a segment starts the next.",
+      "takeSingleHint": "One clip of {{seconds}} s covers all these beats."
     }
   },
   "audioType": {

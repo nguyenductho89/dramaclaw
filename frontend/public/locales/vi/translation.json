@@ -4739,7 +4739,30 @@
         "storyboard_without_render": "Prompt đang nhắc tới ảnh storyboard nhưng render không được gửi. Hãy bấm Tạo prompt hoặc tự sửa.",
         "unknown_picture": "Các ảnh này không được gửi: {{refs}}. Hãy bấm Tạo prompt hoặc sửa prompt.",
         "unknown_audio": "Các tham chiếu âm thanh này không được gửi: {{refs}}. Hãy bấm Tạo prompt hoặc sửa prompt."
-      }
+      },
+      "filterLabel": "Lọc theo loại",
+      "kind": {
+        "all": "Tất cả",
+        "dialogue": "Lời thoại",
+        "continuous": "Cùng chỗ",
+        "long_move": "Cú máy dài",
+        "montage": "Montage"
+      },
+      "multishot": "Multishot ×{{n}}",
+      "singleClip": "Một clip",
+      "splitReason": "Clip mới: {{reason}}",
+      "split": {
+        "start": "clip đầu",
+        "scene": "đổi scene",
+        "time_of_day": "đổi thời điểm",
+        "references": "quá nhiều ảnh tham chiếu",
+        "length": "đã đủ dài",
+        "long_move": "cú máy dài",
+        "montage": "cảnh montage",
+        "camera": "đổi kiểu máy"
+      },
+      "takeMultishotHint": "{{n}} đoạn, mỗi đoạn {{seconds}} giây, tạo nối tiếp nhau; frame cuối của đoạn trước là frame đầu của đoạn sau.",
+      "takeSingleHint": "Một clip {{seconds}} giây bao trọn các beat này."
     }
   },
   "audioType": {

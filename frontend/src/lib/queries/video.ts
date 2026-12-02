@@ -375,6 +375,8 @@ export function useGlobalOptimizeBillingQuote(
 
 export interface Seedance2BeatStatus {
   beat_number: number;
+  /** Present for a beat that stands for a whole H3 take (H3 Shots only). */
+  take?: Omit<H3Take, "references" | "segments"> & { segments: number[][]; shots?: never };
   audio_type: string;
   seedance2_config_json: string;
   media: {
@@ -770,5 +772,46 @@ export function useRegenerateBeatVideo(project: string, episode: number) {
           },
         ),
       ),
+  });
+}
+
+export type H3TakeKind = "dialogue" | "continuous" | "long_move" | "montage";
+
+/** A run of beats that H3 renders as one clip, planned on the server (seedance2_i2v/h3_takes.py). */
+export interface H3Take {
+  anchor: number;
+  beats: number[];
+  segments: number[][];
+  /** Length of every segment, in seconds. */
+  seconds: number;
+  engine: "v16" | "multishot";
+  kind: H3TakeKind;
+  split_reason: string;
+  note: string;
+  references: string[];
+}
+
+export function useH3Takes(project: string, episode: number) {
+  return useQuery({
+    queryKey: queryKeys.h3Takes(project, episode),
+    queryFn: ({ signal }) =>
+      api
+        .get(p`api/v1/projects/${project}/episodes/${episode}/h3-takes`, { signal })
+        .json<OkResponse<{ takes: H3Take[] }>>(),
+    enabled: !!project && episode > 0,
+  });
+}
+
+export function usePlanH3Takes(project: string, episode: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api
+        .post(p`api/v1/projects/${project}/episodes/${episode}/h3-takes/plan`)
+        .json<OkResponse<{ takes: H3Take[] }>>(),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.h3Takes(project, episode) });
+      void qc.invalidateQueries({ queryKey: queryKeys.beats(project, episode) });
+    },
   });
 }

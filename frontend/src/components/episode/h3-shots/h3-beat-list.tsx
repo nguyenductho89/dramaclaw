@@ -3,15 +3,19 @@
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/utils";
-import type { Beat } from "@/types/episode";
 
 import { parseH3ShotConfig } from "./h3-shot-config";
+import { filterItems, takeSeconds, takeSpan, type H3ListItem, type H3TakeFilter } from "./h3-takes";
 
 interface H3BeatListProps {
-  beats: Beat[];
+  items: H3ListItem[];
   selected: number | null;
+  filter: H3TakeFilter;
+  onFilter: (filter: H3TakeFilter) => void;
   onSelect: (beatNum: number) => void;
 }
+
+const FILTERS: H3TakeFilter[] = ["all", "dialogue", "continuous", "long_move", "montage"];
 
 function Chip({ active, children }: { active: boolean; children: React.ReactNode }) {
   return (
@@ -28,40 +32,81 @@ function Chip({ active, children }: { active: boolean; children: React.ReactNode
   );
 }
 
-export function H3BeatList({ beats, selected, onSelect }: H3BeatListProps) {
+export function H3BeatList({ items, selected, filter, onFilter, onSelect }: H3BeatListProps) {
   const { t } = useTranslation();
+  const visible = filterItems(items, filter);
   return (
-    <ul className="flex flex-col gap-1.5" aria-label={t("episode.h3Shots.listLabel")}>
-      {beats.map((beat) => {
-        const config = parseH3ShotConfig(beat.seedance2_config_json);
-        const hasPrompt = config.assetsOnly && config.finalPrompt.trim().length > 0;
-        return (
-          <li key={beat.beat_number}>
-            <button
-              type="button"
-              onClick={() => onSelect(beat.beat_number)}
-              data-testid={`h3-beat-${beat.beat_number}`}
-              className={cn(
-                "flex w-full flex-col gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors",
-                selected === beat.beat_number
-                  ? "border-primary/50 bg-primary/10"
-                  : "border-border/50 hover:bg-muted/40",
-              )}
-            >
-              <span className="text-xs font-medium">{`#${beat.beat_number}`}</span>
-              <span className="line-clamp-2 text-[11px] text-muted-foreground">
-                {beat.narration_segment || beat.visual_description}
-              </span>
-              <span className="flex flex-wrap gap-1">
-                <Chip active={hasPrompt}>
-                  {hasPrompt ? t("episode.h3Shots.promptReady") : t("episode.h3Shots.promptEmpty")}
-                </Chip>
-                <Chip active={Boolean(beat.video_url)}>{t("episode.h3Shots.videoReady")}</Chip>
-              </span>
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap gap-1" role="group" aria-label={t("episode.h3Shots.filterLabel")}>
+        {FILTERS.map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={filter === value}
+            onClick={() => onFilter(value)}
+            data-testid={`h3-filter-${value}`}
+            className={cn(
+              "rounded-full border px-2 py-0.5 text-[10px]",
+              filter === value ? "border-primary/50 bg-primary/10" : "border-border/60 text-muted-foreground",
+            )}
+          >
+            {t(`episode.h3Shots.kind.${value}`)}
+          </button>
+        ))}
+      </div>
+      <ul className="flex flex-col gap-1.5" aria-label={t("episode.h3Shots.listLabel")}>
+        {visible.map((item) => {
+          const anchorBeat = item.beats[0];
+          const config = parseH3ShotConfig(anchorBeat.seedance2_config_json);
+          const hasPrompt = config.assetsOnly && config.finalPrompt.trim().length > 0;
+          const take = item.take;
+          return (
+            <li key={item.anchor}>
+              <button
+                type="button"
+                onClick={() => onSelect(item.anchor)}
+                data-testid={`h3-beat-${item.anchor}`}
+                className={cn(
+                  "flex w-full flex-col gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors",
+                  selected === item.anchor
+                    ? "border-primary/50 bg-primary/10"
+                    : "border-border/50 hover:bg-muted/40",
+                )}
+              >
+                <span className="text-xs font-medium">
+                  {take ? `${takeSpan(take)} · ${takeSeconds(take)}s` : `#${item.anchor}`}
+                </span>
+                <span className="line-clamp-2 text-[11px] text-muted-foreground">
+                  {take?.note || anchorBeat.narration_segment || anchorBeat.visual_description}
+                </span>
+                <span className="flex flex-wrap gap-1">
+                  {take ? (
+                    <>
+                      <Chip active>{t(`episode.h3Shots.kind.${take.kind}`)}</Chip>
+                      <Chip active={take.engine === "multishot"}>
+                        {take.engine === "multishot"
+                          ? t("episode.h3Shots.multishot", { n: take.segments.length })
+                          : t("episode.h3Shots.singleClip")}
+                      </Chip>
+                    </>
+                  ) : null}
+                  <Chip active={hasPrompt}>
+                    {hasPrompt ? t("episode.h3Shots.promptReady") : t("episode.h3Shots.promptEmpty")}
+                  </Chip>
+                  <Chip active={Boolean(anchorBeat.video_url)}>{t("episode.h3Shots.videoReady")}</Chip>
+                </span>
+                {take && take.split_reason !== "start" ? (
+                  <span className="text-[10px] text-muted-foreground">
+                    {t("episode.h3Shots.splitReason", {
+                      reason: t(`episode.h3Shots.split.${take.split_reason}`),
+                    })}
+                  </span>
+                ) : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

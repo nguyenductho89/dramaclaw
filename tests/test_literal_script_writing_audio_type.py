@@ -876,3 +876,9 @@ def test_camera_kind_is_in_both_schemas_and_prompts():
     assert LiteralBeatMetaOutput.model_fields["camera_kind"].default == "continuous"
     assert "long_move" in LiteralBeatMetaOutputEN.model_fields["camera_kind"].description
     assert "camera_kind" in LITERAL_SCRIPT_PROMPT and "camera_kind" in LITERAL_SCRIPT_PROMPT_EN
+
+
+def test_script_rules_say_which_way_a_held_screen_faces():
+    from novelvideo.workflows.literal_script_writing import LITERAL_SCRIPT_PROMPT, LITERAL_SCRIPT_PROMPT_EN
+
+    assert "screen or page faces" in LITERAL_SCRIPT_PROMPT_EN and "屏幕或书页朝向" in LITERAL_SCRIPT_PROMPT

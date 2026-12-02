@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createLazyFileRoute } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { Layers, Loader2 } from "lucide-react";
@@ -9,14 +9,15 @@ import { EpisodeEmptyState } from "@/components/episode/episode-empty-state";
 import { useHideHeaderOnScroll } from "@/components/episode/header-collapse";
 import { H3BeatList } from "@/components/episode/h3-shots/h3-beat-list";
 import { H3ShotPanel } from "@/components/episode/h3-shots/h3-shot-panel";
+import { anchorOf, groupBeatsByTake, type H3ListItem, type H3TakeFilter } from "@/components/episode/h3-shots/h3-takes";
 import { useEpisodeBeats } from "@/lib/queries/episodes";
-import { useVideoBackends, type VideoBackendOption } from "@/lib/queries/video";
+import { useH3Takes, useVideoBackends, type VideoBackendOption } from "@/lib/queries/video";
 import type { Beat } from "@/types/episode";
 
 interface H3ShotsWorkbenchProps {
   project: string;
   episode: number;
-  beats: Beat[];
+  items: H3ListItem[];
   beat: Beat;
   backends: VideoBackendOption[];
   onSelect: (beatNum: number) => void;
@@ -24,8 +25,9 @@ interface H3ShotsWorkbenchProps {
 
 // A separate component because useHideHeaderOnScroll attaches its listeners once, on mount:
 // the scroll root has to exist by then, so this mounts only after the data has loaded.
-function H3ShotsWorkbench({ project, episode, beats, beat, backends, onSelect }: H3ShotsWorkbenchProps) {
+function H3ShotsWorkbench({ project, episode, items, beat, backends, onSelect }: H3ShotsWorkbenchProps) {
   const scrollHideRef = useHideHeaderOnScroll<HTMLDivElement>();
+  const [filter, setFilter] = useState<H3TakeFilter>("all");
 
   return (
     // The episode layout wraps this tab in a plain block, so the height comes from h-full.
@@ -33,7 +35,7 @@ function H3ShotsWorkbench({ project, episode, beats, beat, backends, onSelect }:
     // keeps a short scroll box and the app's <main> scrolls the page.
     <div ref={scrollHideRef} className="flex h-full min-h-0 flex-col gap-4 p-4 max-lg:h-auto lg:flex-row lg:overflow-hidden">
       <aside className="ui-scrollbar w-full shrink-0 overflow-y-auto max-lg:max-h-[45dvh] lg:w-64">
-        <H3BeatList beats={beats} selected={beat.beat_number} onSelect={onSelect} />
+        <H3BeatList items={items} selected={beat.beat_number} filter={filter} onFilter={setFilter} onSelect={onSelect} />
       </aside>
       <main className="ui-scrollbar min-w-0 flex-1 lg:overflow-y-auto">
         <H3ShotPanel
@@ -54,17 +56,24 @@ export function H3ShotsTabContent() {
   const epNum = parseInt(episode, 10);
   const { data: beatsRes, isLoading } = useEpisodeBeats(project, epNum);
   const backendsRes = useVideoBackends(project);
+  const takesRes = useH3Takes(project, epNum);
   const beats = beatsRes?.data ?? [];
+  const items = useMemo(
+    () => groupBeatsByTake(beats, takesRes.data?.data.takes ?? []),
+    [beats, takesRes.data],
+  );
   const h3Backends = (backendsRes.data?.data ?? []).filter((b) => b.is_minimax_h3 === true);
   const [selected, setSelected] = useState<number | null>(null);
 
   useEffect(() => {
     if (selected === null || !beats.some((b) => b.beat_number === selected)) {
-      setSelected(beats[0]?.beat_number ?? null);
+      setSelected(items[0]?.anchor ?? null);
+    } else if (anchorOf(items, selected) !== selected) {
+      setSelected(anchorOf(items, selected));
     }
-  }, [beats, selected]);
+  }, [beats, items, selected]);
 
-  if (isLoading || backendsRes.isLoading) {
+  if (isLoading || backendsRes.isLoading || takesRes.isLoading) {
     return (
       <div className="flex h-full items-center justify-center">
         <Loader2 className="size-5 animate-spin text-muted-foreground" />
@@ -89,7 +98,7 @@ export function H3ShotsTabContent() {
     <H3ShotsWorkbench
       project={project}
       episode={epNum}
-      beats={beats}
+      items={items}
       beat={beat}
       backends={h3Backends}
       onSelect={setSelected}

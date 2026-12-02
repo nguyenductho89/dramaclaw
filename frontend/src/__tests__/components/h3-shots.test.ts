@@ -57,3 +57,53 @@ describe("h3 shots", () => {
     });
   });
 });
+
+import { anchorOf, filterItems, groupBeatsByTake, takeSeconds, takeSpan } from "@/components/episode/h3-shots/h3-takes";
+import type { H3Take } from "@/lib/queries/video";
+import type { Beat } from "@/types/episode";
+
+const beat = (n: number): Beat => ({ beat_number: n, narration_segment: "", visual_description: `b${n}` }) as Beat;
+const take = (anchor: number, beats: number[], kind: H3Take["kind"] = "continuous"): H3Take => ({
+  anchor,
+  beats,
+  segments: [beats],
+  seconds: 12,
+  engine: "v16",
+  kind,
+  split_reason: "start",
+  note: "",
+  references: [],
+});
+
+describe("h3 takes", () => {
+  const beats = [1, 2, 3, 4, 5].map(beat);
+  const takes = [take(1, [1, 2, 3]), take(4, [4], "long_move")];
+
+  it("makes one list item per take and keeps unplanned beats single", () => {
+    const items = groupBeatsByTake(beats, takes);
+    expect(items.map((i) => [i.anchor, i.beats.length, i.take?.kind ?? null])).toEqual([
+      [1, 3, "continuous"],
+      [4, 1, "long_move"],
+      [5, 1, null],
+    ]);
+  });
+
+  it("selects the take when any of its beats is selected", () => {
+    const items = groupBeatsByTake(beats, takes);
+    expect(anchorOf(items, 3)).toBe(1);
+    expect(anchorOf(items, 5)).toBe(5);
+    expect(anchorOf(items, null)).toBeNull();
+  });
+
+  it("filters by kind, leaving unplanned beats out of a kind filter", () => {
+    const items = groupBeatsByTake(beats, takes);
+    expect(filterItems(items, "long_move").map((i) => i.anchor)).toEqual([4]);
+    expect(filterItems(items, "all")).toHaveLength(3);
+  });
+
+  it("describes a take by its beat range and total length", () => {
+    expect(takeSpan(takes[0])).toBe("#1-3");
+    expect(takeSpan(takes[1])).toBe("#4");
+    expect(takeSeconds({ ...takes[0], segments: [[1], [2], [3]] })).toBe(36);
+  });
+});

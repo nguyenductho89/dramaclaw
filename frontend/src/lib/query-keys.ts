@@ -99,6 +99,8 @@ export const queryKeys = {
     ["projects", p, "episodes", ep, "script"] as const,
   beats: (p: string, ep: number) =>
     ["projects", p, "episodes", ep, "beats"] as const,
+  h3Takes: (p: string, ep: number) =>
+    ["projects", p, "episodes", ep, "h3-takes"] as const,
   grids: (p: string, ep: number) =>
     ["projects", p, "episodes", ep, "grids"] as const,
   sketchRegenQueue: (p: string, ep: number) =>

@@ -1066,3 +1066,8 @@ def test_prepare_multishot_returns_segments_and_refuses_a_stale_prompt(monkeypat
                  beat={**beat, "seedance2_config_json": json.dumps({**config, "final_prompt": "<Picture 1> only one"})})
 
 
+
+
+def test_composer_rule_keeps_a_held_phone_screen_toward_its_holder():
+    rule = h3_prompt.H3_COMPOSER_SYSTEM_PROMPT
+    assert "screen or page toward the person holding it" in rule and "shown to the camera" in rule

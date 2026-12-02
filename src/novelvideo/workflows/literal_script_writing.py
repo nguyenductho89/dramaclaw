@@ -438,6 +438,7 @@ Your task is not to rewrite the episode but to fill in the 2.0 beat metadata str
 - Keep adds_picture true for the first line of a scene, for dialogue and narration lines themselves, and for any line that passes the test above. If a line that fails the test cannot be attached, show the character's visible reaction in place (listening, looking around) and never repeat the movement the previous beat already shows
 - Every beat must look different from the previous beat of this scene: change the framing, the shot size, who is in frame, the gaze or the gesture. For a dialogue line name who is in frame, the speaker's expression or gesture and where the character looks, and differ from the previous beat's; never write only "speaks". Keep the character's position and pose (standing, sitting, where) as the previous beat left them unless the line changes them
 - A line attached to the previous beat (adds_picture false) states only its new sound or absence in a few words and never restates what the previous beat already shows
+- When a character uses a handheld phone, tablet or book, say which way its screen or page faces: toward the character's own face unless the line shows it to someone or to the viewer; never describe the screen facing outward by default
 - Set camera_kind to long_move only when the line is one continuous camera movement that must not be cut (a character walking down a staircase and the camera following, a long pan across the place); set montage only for a short insert inside a quick run of such inserts (a flash of details, objects, glimpses); otherwise leave continuous. Most lines are continuous
 - The scene is locked, but when the line itself puts the character or the whole picture inside another location of this episode's scene list (for example the character is inside the train carriage while the locked scene is a street), choose that scene_id in the scene_id field; otherwise leave the locked scene. A place the line merely looks toward or mentions is not such a case
 - Do not write a prop or asset into the current beat early just because it is in the candidate menu; write it only when the current line's text mentions it or it is plainly visible
@@ -517,6 +518,7 @@ LITERAL_SCRIPT_PROMPT = """# 你是短剧剧本逐行分镜标注师
 - 场次的第一行、台词行和解说行本身，以及通过上述标准的行，adds_picture 保持 true。若不通过标准的行无法并入，写成人物原地可见的反应（倾听、环顾），不要重复上一拍已有的动作
 - 每一拍都必须与本场次上一拍看起来不同：换景别、构图、入画的人、视线或动作。台词行要写清谁在画面里、说话人的表情或手势、视线朝向，并与上一拍不同，不能只写“说话”。人物的位置和姿态（站/坐、在哪里）沿用上一拍，除非当前行改变了它们
 - 并入上一拍的行（adds_picture 为 false）只用几个词写出新的声音或缺失，不要复述上一拍已有的画面
+- 人物使用手持手机、平板或书本时，写明屏幕或书页朝向：默认朝向人物自己的脸，除非台词明确把它展示给别人或观众；不要默认写成屏幕朝外
 - camera_kind 只在这一行是一次不可切断的连续运镜（人物走下楼梯、镜头跟随，或横扫整个场地的长摇镜头）时填 long_move；只在一连串快速切换的短插入镜头（细节、物件、一瞥）里填 montage；其余一律 continuous。绝大多数行是 continuous
 - 场次已锁定，但当前行本身把人物或整个画面放进本集场景列表里的另一个地点时（例如场次锁定为街道，而人物在列车车厢内），请在 scene_id 字段选择那个 scene_id；否则保持锁定场次。当前行只是“看向/提到”的地方不算
 - 不要因为候选菜单里有某个道具/资产，就提前把它写进当前 beat；只有当前行文本明确出现或明确可见时才能写入

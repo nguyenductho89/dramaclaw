@@ -212,3 +212,27 @@ async def test_srt_times_the_beats_of_a_take_inside_its_clip(tmp_path):
     last_end = srt.strip().split("\n")[-2].split(" --> ")[1]
     assert last_end.startswith("00:00:") and abs(float(last_end[6:].replace(",", ".")) - clip) < 0.01
     assert srt.count(" --> ") == 3
+
+
+@pytest.mark.asyncio
+async def test_a_project_database_from_before_takes_gets_the_table_and_camera_kind(tmp_path):
+    import sqlite3
+
+    args = dict(output_dir=str(tmp_path / "o"), state_dir=str(tmp_path / "s"))
+    first = SQLiteStore("alice/demo", **args)
+    await first.initialize()
+    await first.close()
+    conn = sqlite3.connect(tmp_path / "s" / "data.db")
+    conn.execute("DROP TABLE h3_takes")
+    conn.execute("ALTER TABLE beats DROP COLUMN camera_kind")
+    conn.execute("UPDATE novelvideo_schema_components SET version = 5 WHERE component = 'project_store'")
+    conn.commit()
+    conn.close()
+
+    second = SQLiteStore("alice/demo", **args)
+    await second.initialize()
+    try:
+        assert await second.list_h3_takes(1) == []
+        assert "camera_kind" in [r[1] for r in sqlite3.connect(tmp_path / "s" / "data.db").execute("PRAGMA table_info(beats)")]
+    finally:
+        await second.close()

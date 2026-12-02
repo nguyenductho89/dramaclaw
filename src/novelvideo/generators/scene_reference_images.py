@@ -36,6 +36,7 @@ from novelvideo.generators.nanobanana_grid import (
     _prepare_organization_image_egress,
 )
 from novelvideo.egress_context import TrustedEgressContext
+from novelvideo.generators.scene_back_view import describe_space_behind_master
 from novelvideo.models import NovelScene, build_scene_effective_prompt
 from novelvideo.scene_headings import SCENE_HEADINGS_EN, localize_scene_headings, scene_heading_body
 from novelvideo.time_of_day import CANONICAL_TIME_OF_DAY_VALUES, time_of_day_label
@@ -445,6 +446,7 @@ def _reverse_master_prompt(
     has_master_reference: bool = False,
     base_scene: NovelScene | None = None,
     terms: _Terms = _ZH_TERMS,
+    view_behind: str = "",
 ) -> str:
     # 有 master 参考图时不注入 PROJECT STYLE PRESET 文本：master 已经按项目风格生成，
     # reverse 直接 match master 的实际像素（STRICT STYLE LOCK 段）。两个风格通道
@@ -498,7 +500,7 @@ def _reverse_master_prompt(
         # every scene came back as the master or its mirror image); roles, the turn and what the back shows
         # are what produced a real opposite view.
         header, _, description = scene_block.partition("SCENE DESCRIPTION:")
-        shows = back_text or description.strip()
+        shows = view_behind.strip() or back_text or description.strip()
         return f"""Generate ONE reverse-angle establishing image of the SAME {location_word}.
 
 {header.strip()}
@@ -623,6 +625,7 @@ def build_scene_reference_prompt(
     has_master_reference: bool = False,
     base_scene: NovelScene | None = None,
     language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
+    view_behind: str = "",
 ) -> str:
     terms = _terms_for(language)
     return _build_scene_reference_prompt(
@@ -636,6 +639,7 @@ def build_scene_reference_prompt(
         has_master_reference=has_master_reference,
         base_scene=base_scene,
         terms=terms,
+        view_behind=view_behind,
     )
 
 
@@ -649,6 +653,7 @@ def _build_scene_reference_prompt(
     has_master_reference: bool = False,
     base_scene: NovelScene | None = None,
     terms: _Terms = _ZH_TERMS,
+    view_behind: str = "",
 ) -> str:
     if kind == "master":
         return _master_prompt(
@@ -675,6 +680,7 @@ def _build_scene_reference_prompt(
             has_master_reference=has_master_reference,
             base_scene=base_scene,
             terms=terms,
+            view_behind=view_behind,
         )
     raise ValueError(f"Unsupported scene reference kind: {kind}")
 
@@ -827,6 +833,12 @@ async def _generate_scene_reference_image_once(
             scene=scene,
         )
 
+    view_behind = ""
+    if kind == "reverse_master" and references:
+        view_behind = await describe_space_behind_master(
+            _scene_dir(project_dir, scene.name) / "master.png",
+            build_scene_effective_prompt(scene, base_scene, language=language),
+        )
     prompt = build_scene_reference_prompt(
         kind,
         scene,
@@ -836,6 +848,7 @@ async def _generate_scene_reference_image_once(
         has_master_reference=has_master_reference,
         base_scene=base_scene,
         language=language,
+        view_behind=view_behind,
     )
     provider = _scene_image_provider(kind, provider)
     selected_model = _scene_image_model(kind, provider, model)

@@ -109,3 +109,45 @@ def test_reverse_master_retries_until_the_view_differs(monkeypatch, tmp_path):
     path = asyncio.run(scene_reference_images.generate_scene_reference_image(
         project_dir=tmp_path, scene=scene, kind="reverse_master", language="en"))
     assert path.read_bytes() == other.read_bytes() and not answers
+
+
+def test_reverse_prompt_prefers_the_vision_description_of_the_back():
+    scene = NovelScene(name="Stairwell", scene_type="interior", environment_prompt="BACK: a gate at the top of the stairs.")
+    prompt = build_scene_reference_prompt(
+        "reverse_master", scene, has_master_reference=True, language="en",
+        view_behind="A landing at the foot of the stairs and a tiled archway.",
+    )
+    assert "tiled archway" in prompt and "a gate at the top" not in prompt
+
+
+def test_back_view_answer_is_read_from_json():
+    from novelvideo.generators.scene_back_view import _behind_text
+
+    assert _behind_text('{"behind": " A landing. "}') == "A landing."
+    assert _behind_text("plain text") == "plain text"
+    assert _behind_text('{"other": 1}') == ""
+
+
+def test_back_view_is_cached_per_master_and_survives_a_vision_failure(monkeypatch, tmp_path):
+    from novelvideo.director_world import scene_analysis_gateway
+    from novelvideo.generators import scene_back_view
+
+    master = _picture(tmp_path / "m.png", 1)
+    calls = []
+
+    async def fake(**kwargs):
+        calls.append(kwargs["prompt"])
+        return '{"behind": "A landing at the foot of the stairs."}'
+
+    monkeypatch.setattr(scene_analysis_gateway, "analyze_scene_references", fake)
+    scene_back_view._cache.clear()
+    first = asyncio.run(scene_back_view.describe_space_behind_master(master, "FRONT: stairs."))
+    again = asyncio.run(scene_back_view.describe_space_behind_master(master, "FRONT: stairs."))
+    assert first == again == "A landing at the foot of the stairs." and len(calls) == 1
+    assert "FRONT: stairs." in calls[0]
+
+    async def boom(**kwargs):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(scene_analysis_gateway, "analyze_scene_references", boom)
+    assert asyncio.run(scene_back_view.describe_space_behind_master(master, "other facts")) == ""

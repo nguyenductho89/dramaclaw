@@ -676,3 +676,87 @@ def test_both_annotator_prompts_keep_the_picture_in_the_current_location():
     assert "non-event" in LITERAL_SCRIPT_PROMPT_EN
     assert "画面只发生在当前场次的地点" in LITERAL_SCRIPT_PROMPT
     assert "无人回应" in LITERAL_SCRIPT_PROMPT
+
+
+def _literal_output(text: str, *, adds_picture: bool = True, dialogue_speaker: str = "") -> LiteralBeatMetaOutput:
+    return LiteralBeatMetaOutput(
+        audio_type="dialogue" if dialogue_speaker else "silence",
+        speaker=dialogue_speaker,
+        speaker_kind="character",
+        visual_description=text,
+        scene_id="",
+        adds_picture=adds_picture,
+    )
+
+
+async def _run_literal(monkeypatch, outputs, lines):
+    store = _LiteralRunStore()
+    agent = _SequencedLiteralAgent(outputs)
+    monkeypatch.setattr(LiteralScriptWritingWorkflow, "agent", property(lambda _workflow: agent))
+    workflow = LiteralScriptWritingWorkflow(cognee_store=store, sqlite_store=store)
+    script = await workflow.run(
+        episode_num=1,
+        source_text="SCENE 1 - ROOM\nLocation: Room\n" + "\n".join(lines),
+    )
+    return script, agent
+
+
+@pytest.mark.asyncio
+async def test_a_line_with_no_new_picture_is_attached_to_the_previous_beat(monkeypatch):
+    script, agent = await _run_literal(
+        monkeypatch,
+        [
+            _literal_output("Maya runs down the stairs."),
+            _literal_output("Her footsteps echo through the stairwell.", adds_picture=False),
+            _literal_output("Maya calls out into the stairwell.", dialogue_speaker="Maya"),
+            _literal_output("No one answers.", adds_picture=False),
+        ],
+        [
+            "Maya runs down the stairs.",
+            "Her footsteps echo through the stairwell.",
+            "MAYA: Hello? Is anyone here?",
+            "No one answers.",
+        ],
+    )
+
+    assert [beat.beat_number for beat in script.beats] == [1, 2]
+    assert script.beats[0].visual_description == (
+        "Maya runs down the stairs. Her footsteps echo through the stairwell."
+    )
+    assert script.beats[1].audio_type == "dialogue"
+    assert script.beats[1].visual_description.endswith("No one answers.")
+    # the model is shown what the previous beat already pictures
+    assert "The previous beat of this scene shows: Maya runs down the stairs." in agent.prompts[1]
+
+
+@pytest.mark.asyncio
+async def test_the_first_line_of_a_scene_and_a_third_quiet_line_still_get_a_beat(monkeypatch):
+    script, _ = await _run_literal(
+        monkeypatch,
+        [
+            _literal_output("A cold draft moves through the room.", adds_picture=False),
+            _literal_output("Maya waits.", adds_picture=True),
+            _literal_output("A pipe knocks.", adds_picture=False),
+            _literal_output("The lights hum.", adds_picture=False),
+            _literal_output("Silence settles.", adds_picture=False),
+        ],
+        ["A cold draft.", "Maya waits.", "A pipe knocks.", "The lights hum.", "Silence settles."],
+    )
+
+    assert [beat.visual_description for beat in script.beats] == [
+        "A cold draft moves through the room.",
+        "Maya waits. A pipe knocks. The lights hum.",
+        "Silence settles.",
+    ]
+
+
+def test_adds_picture_is_described_in_both_schemas_and_rules():
+    from novelvideo.workflows.literal_script_writing import (
+        LITERAL_SCRIPT_PROMPT,
+        LITERAL_SCRIPT_PROMPT_EN,
+        LiteralBeatMetaOutputEN,
+    )
+
+    assert LiteralBeatMetaOutput.model_fields["adds_picture"].default is True
+    assert "attaches it to the previous beat" in LiteralBeatMetaOutputEN.model_fields["adds_picture"].description
+    assert "adds_picture" in LITERAL_SCRIPT_PROMPT and "adds_picture" in LITERAL_SCRIPT_PROMPT_EN

@@ -190,6 +190,8 @@ class SceneLineContext:
     source_line_number: int = 0
 
 
+# Lines that only add a sound or an absence ride on the previous beat, but not forever: a beat has to stay one moment.
+MAX_LINES_MERGED_INTO_A_BEAT = 2
 _ENGLISH_ALTERNATIVE_RE = re.compile(r"\beither\b.{0,80}\bor\b|\balternatively\b", re.IGNORECASE)
 
 
@@ -215,6 +217,10 @@ class LiteralBeatMetaOutput(BaseModel):
     scene_id: str = Field(
         default="",
         description="兜底 scene_id：仅在系统未锁定当前场次 scene_id 时使用。必须从本集场景菜单中精确选择（字符串完全相等），否则留空。",
+    )
+    adds_picture: bool = Field(
+        default=True,
+        description="当前行是否带来新的可见画面；只有声音、静默、无人回应/什么也没发生、情绪氛围或画外事件的行填 false，系统会把它并入上一拍而不单独成拍",
     )
 
     @field_validator("scene_id")
@@ -356,6 +362,10 @@ class LiteralBeatMetaOutputEN(LiteralBeatMetaOutput):
         default="",
         description="Fallback scene_id: use it only when the system has not locked the scene_id of the current scene heading. It must be chosen exactly (string-equal) from this episode's scene menu; otherwise leave it empty.",
     )
+    adds_picture: bool = Field(
+        default=True,
+        description="Whether the current line brings something new to see; false for a line that only states a sound, a silence, an absence or non-event, a mood or something off screen: the system attaches it to the previous beat instead of making a beat of its own",
+    )
 
 
 LITERAL_SCRIPT_PROMPT_EN = """# You are a line-by-line storyboard annotator for short-drama scripts
@@ -381,7 +391,8 @@ Your task is not to rewrite the episode but to fill in the 2.0 beat metadata str
 - visual_description must be one definite picture; never write alternatives such as "or / optional / either-or / A or B"
 - Do not squeeze several lines into this beat, and do not add a new time cut, new space cut or new camera arrangement the line does not have
 - The picture is set in the current scene's location only. A place that a nearby line merely looks toward, mentions or heads to (for example "looks toward the platform") is not visible here: never make it where the character stands or what the picture shows
-- A line that only states an absence or a non-event ("No one answers", "Nothing happens") becomes the character's visible reaction in place, such as listening or looking around; add no new action, place or object
+- Set adds_picture to false when the line adds nothing new to see: it only states a sound, a silence, an absence or non-event ("Her footsteps echo", "No one answers", "Nothing happens"), a mood or something off screen. Then visual_description is one short sentence stating just that, and the system attaches it to the previous beat of the same scene instead of giving it a clip of its own
+- Keep adds_picture true for the first line of a scene, for dialogue and narration, and for any line that shows a visible action, object, screen or place. When such a line is an absence or sound that has to stand alone, show the character's visible reaction in place (listening, looking around) and never repeat the movement the previous beat already shows
 - Do not write a prop or asset into the current beat early just because it is in the candidate menu; write it only when the current line's text mentions it or it is plainly visible
 - For asymmetric interactions such as grab / pin / force-feed / hand over / throttle / support / restrain, state clearly who is active and who is passive, and the geometry of the hands
 - If a field should be empty, leave it empty; do not write explanatory text such as "should theoretically be" or "the line gives none, left blank"
@@ -454,7 +465,8 @@ LITERAL_SCRIPT_PROMPT = """# 你是短剧剧本逐行分镜标注师
 - visual_description 必须是唯一确定画面；不要写“或者 / 可选 / 二选一 / A 或 B”这类备选表达
 - 不要把多行内容压进这一拍，不要主动补出原行没有的新时间切换、新空间切换或新的镜头编排
 - 画面只发生在当前场次的地点。相邻行里只是“看向/提到/前往”的地方（例如“看向站台”）在这里并不可见，不能写成人物所在位置或画面内容
-- 只陈述“无人回应/什么也没发生”这类缺失或无事件的行，写成人物原地可见的反应（如倾听、环顾）；不要新增动作、地点或物体
+- 当前行没有带来新的可见内容时 adds_picture 填 false：只有声音（如脚步回响）、静默、无人回应/什么也没发生、情绪氛围或画外事件。此时 visual_description 只用一句短话写出这一点，系统会把它并入同一场次的上一拍，不单独成拍
+- 场次的第一行、台词、解说，以及任何带来可见动作、物体、屏幕或地点的行，adds_picture 保持 true。若这样的缺失/声音行必须单独成拍，写成人物原地可见的反应（倾听、环顾），不要重复上一拍已有的动作
 - 不要因为候选菜单里有某个道具/资产，就提前把它写进当前 beat；只有当前行文本明确出现或明确可见时才能写入
 - 对 `抓住/按住/强喂/递交/掐住/扶住/压制` 这类非对称互动，必须写清主动方/被动方和手部几何
 - 如果字段应留空，就直接留空；不要写“理论上应为”“原行未注，留空”这类解释性文字
@@ -694,6 +706,8 @@ class LiteralScriptWritingWorkflow:
         beats: list[VisualBeat] = []
         total = max(1, len(line_contexts))
         current_block: SceneBlock | None = None
+        last_beat_block: SceneBlock | None = None
+        merged_into_last = 0
         episode_sticky_identities: dict[str, str] = dict(episode_identity_default_map)
         block_sticky_identities: dict[str, str] = {}
         safe_prompt_history: list[str] = []
@@ -795,6 +809,7 @@ class LiteralScriptWritingWorkflow:
                 )
 
             prev_beat_anchor = ""
+            prev_beat_picture = beats[-1].visual_description if beats and last_beat_block is block else ""
             if beats:
                 last = beats[-1]
                 prev_identities = re.findall(
@@ -852,6 +867,7 @@ Fill in the beat metadata for the current script line of episode {episode_num}.
 - Earlier lines of the current scene (at most 2):
 {chr(10).join(f"  - {item}" for item in safe_prompt_history) if safe_prompt_history else "  - none"}
 {prev_beat_anchor or "- Chosen in the previous beat: none"}
+- The previous beat of this scene shows: {prev_beat_picture or "none"}
 {sticky_section or "- Results locked for the current scene: none"}
 ## Current line
 - Line number: {content_index}/{total}
@@ -890,6 +906,7 @@ Fill in the beat metadata for the current script line of episode {episode_num}.
 - 当前场次前文（最多 2 行）:
 {chr(10).join(f"  - {item}" for item in safe_prompt_history) if safe_prompt_history else "  - 无"}
 {prev_beat_anchor or "- 上一 beat 已选: 无"}
+- 本场次上一拍的画面: {prev_beat_picture or "无"}
 {sticky_section or "- 当前场次已锁定结果: 无"}
 ## 当前行
 - 行序号: {content_index}/{total}
@@ -992,22 +1009,39 @@ Fill in the beat metadata for the current script line of episode {episode_num}.
                 else self._derive_narration_segment(raw_line, audio_type)
             )
 
-            beats.append(
-                VisualBeat(
-                    beat_number=len(beats) + 1,
-                    narration_segment=narration_segment,
-                    visual_description=visual_description,
-                    source_text_sha256=source_text_sha256,
-                    time_of_day=time_of_day,
-                    scene_ref=self._canonical_scene_ref_for_menu_choice(
-                        resolved_scene_id
-                    ),
-                    audio_type=audio_type,
-                    speaker=speaker,
-                    speaker_kind=speaker_kind,
-                    estimated_duration=0.0,
+            if (
+                not output.adds_picture
+                and not degraded
+                and not content_filtered
+                and audio_type == "silence"
+                and beats
+                and last_beat_block is block
+                and merged_into_last < MAX_LINES_MERGED_INTO_A_BEAT
+            ):
+                # A line that only adds a sound, a silence or an absence rides on the beat before it:
+                # a clip of its own repeated that beat's picture (measured on Maya ep 1 beats 1-2).
+                beats[-1].visual_description = f"{beats[-1].visual_description} {visual_description}".strip()
+                merged_into_last += 1
+                log(f"[Literal] 行 {content_index}/{total} 并入 beat {len(beats)}（无新画面）")  # i18n-exempt
+            else:
+                beats.append(
+                    VisualBeat(
+                        beat_number=len(beats) + 1,
+                        narration_segment=narration_segment,
+                        visual_description=visual_description,
+                        source_text_sha256=source_text_sha256,
+                        time_of_day=time_of_day,
+                        scene_ref=self._canonical_scene_ref_for_menu_choice(
+                            resolved_scene_id
+                        ),
+                        audio_type=audio_type,
+                        speaker=speaker,
+                        speaker_kind=speaker_kind,
+                        estimated_duration=0.0,
+                    )
                 )
-            )
+                last_beat_block = block
+                merged_into_last = 0
 
             identities_in_beat = re.findall(r"\{\{(.+?)\}\}", visual_description)
             for identity_id in identities_in_beat:

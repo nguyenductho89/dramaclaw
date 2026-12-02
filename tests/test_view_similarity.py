@@ -73,7 +73,39 @@ def test_reverse_master_that_repeats_the_master_is_discarded(monkeypatch, tmp_pa
 
     _isolate_settings_db(monkeypatch, tmp_path)
     _patch_scene_newapi_gateway(monkeypatch)
+    calls = []
+    real = fake_call
+
+    async def counting(**kwargs):
+        calls.append(1)
+        return await real(**kwargs)
+
+    monkeypatch.setattr(scene_reference_images, "_call_newapi_image_api", counting)
     with pytest.raises(RuntimeError, match="repeats the master"):
         asyncio.run(scene_reference_images.generate_scene_reference_image(
             project_dir=tmp_path, scene=scene, kind="reverse_master", language="en"))
     assert not (scene_dir / "reverse_master.png").exists()
+    assert len(calls) == scene_reference_images.REVERSE_MASTER_ATTEMPTS
+
+
+def test_reverse_master_retries_until_the_view_differs(monkeypatch, tmp_path):
+    scene_dir = tmp_path / "assets" / "scenes" / "Stairwell"
+    scene_dir.mkdir(parents=True)
+    master = _picture(scene_dir / "master.png", 1)
+    other = _picture(tmp_path / "other.png", 2)
+    answers = [master.read_bytes(), other.read_bytes()]
+    scene = NovelScene(name="Stairwell", scene_type="interior", environment_prompt="BACK: an archway.")
+
+    async def fake_call(**kwargs):
+        return answers.pop(0), "", ""
+
+    monkeypatch.setattr(scene_reference_images, "_call_newapi_image_api", fake_call)
+    monkeypatch.setattr(scene_reference_images, "SCENE_REVERSE_MASTER_IMAGE_PROVIDER", "newapi")
+    monkeypatch.setattr(scene_reference_images, "SCENE_REVERSE_MASTER_IMAGE_MODEL", "m")
+    from test_newapi_image_gateway import _isolate_settings_db, _patch_scene_newapi_gateway
+
+    _isolate_settings_db(monkeypatch, tmp_path)
+    _patch_scene_newapi_gateway(monkeypatch)
+    path = asyncio.run(scene_reference_images.generate_scene_reference_image(
+        project_dir=tmp_path, scene=scene, kind="reverse_master", language="en"))
+    assert path.read_bytes() == other.read_bytes() and not answers

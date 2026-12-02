@@ -757,7 +757,28 @@ def _scene_image_config(model: str) -> dict[str, str]:
     return image_config
 
 
-async def generate_scene_reference_image(
+class ReverseRepeatsMasterError(RuntimeError):
+    """The generated reverse view repeats the master (copy or mirror image) and was discarded."""
+
+
+# A seed that only repeats the master is common (measured: about half the attempts); a new seed usually does not.
+REVERSE_MASTER_ATTEMPTS = 3
+
+
+async def generate_scene_reference_image(**kwargs) -> Path:
+    """Generate one canonical scene reference image and return its path; a reverse view that repeats the master is retried."""
+
+    attempts = REVERSE_MASTER_ATTEMPTS if kwargs.get("kind") == "reverse_master" else 1
+    for attempt in range(1, attempts + 1):
+        try:
+            return await _generate_scene_reference_image_once(**kwargs)
+        except ReverseRepeatsMasterError:
+            if attempt == attempts:
+                raise
+    raise AssertionError("unreachable")
+
+
+async def _generate_scene_reference_image_once(
     *,
     project_dir: Path,
     scene: NovelScene,
@@ -908,7 +929,7 @@ async def generate_scene_reference_image(
         master_path = _scene_dir(project_dir, scene.name) / "master.png"
         if master_path.exists() and view_repeats_source(master_path, output_path):
             output_path.unlink(missing_ok=True)
-            raise RuntimeError(
+            raise ReverseRepeatsMasterError(
                 f"reverse_master of scene {scene.name!r} repeats the master (copy or mirror image) "
                 "instead of showing the opposite side; it was discarded."
             )

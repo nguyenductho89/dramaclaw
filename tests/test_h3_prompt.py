@@ -1008,3 +1008,10 @@ def test_the_h3_shots_status_lists_the_scene_reverse_picture(monkeypatch, tmp_pa
         )
 
     assert seen == [True, False]
+
+
+def test_composer_is_told_not_to_pad_with_absence():
+    from novelvideo.seedance2_i2v.h3_prompt import H3_COMPOSER_SYSTEM_PROMPT
+
+    assert "never with what is absent" in H3_COMPOSER_SYSTEM_PROMPT
+    assert '"no dialogue is spoken in this shot"' in H3_COMPOSER_SYSTEM_PROMPT

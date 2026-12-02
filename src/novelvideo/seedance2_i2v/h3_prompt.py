@@ -95,6 +95,7 @@ Sections:
 
 Write every section in English; keep only dialogue, lyrics, and visible text in their original language.
 Describe what should appear; never write negative or ban lists.
+Fill the word target with visible detail (light and shadow, surface texture, depth, the character's posture, camera movement, ambient sound), never with what is absent: no sentences such as "no dialogue is spoken in this shot", "no other figures appear", "nothing else moves", "without any sound". A beat with little to show may end below the target; a padded negative sentence is worse than a short answer.
 Show only the action, place and lighting that the beat text, beat.time_of_day and the manifest support: add no events, props, weather or light sources of your own, and match the lighting to beat.time_of_day.
 Take the direction of looks and movement from the beat text and the scene description: when the beat says "toward the platform", the character faces the platform where the scene description places it, never "up" or "down" by guess.
 Speaker tags (S1) appear only when the beat carries dialogue or narration; a silent beat has no speaker tag and no "says" sentence.

@@ -29,7 +29,7 @@ def get(path: str) -> dict:
 
 
 def review(project: str, episode: int, beat_number: int, beats: list[dict]) -> dict:
-    status = get(f"/projects/{project}/episodes/{episode}/beats/{beat_number}/seedance2-status")
+    status = get(f"/projects/{project}/episodes/{episode}/beats/{beat_number}/seedance2-status?assets_only=true")
     config = json.loads(status["seedance2_config_json"] or "{}")
     prompt = str(config.get("final_prompt") or "")
     beat = beats[beat_number - 1]

@@ -121,7 +121,7 @@ def _wait(client: TestClient, task_id: str) -> dict:
 
 def test_frames_and_resolution():
     assert h3_graph.frames_for(4) == 107
-    assert h3_graph.frames_for(15) == 362
+    assert h3_graph.frames_for(15) == 345  # 362 frames is 15.08 s, over the model's limit
     assert all((h3_graph.frames_for(s) - 5) % 17 == 0 for s in range(4, 16))
     assert h3_graph.resolution("16:9") == (1376, 768)
     for ratio in ("21:9", "16:9", "4:3", "1:1", "3:4", "9:16"):
@@ -172,6 +172,72 @@ def test_video_lifecycle(client, stub):
     assert unified["duration"] == round(h3_graph.frames_for(6) / 24, 4)
     assert (unified["width"], unified["height"]) == h3_graph.resolution("9:16")
     assert "mode.ref_images.ref_image_1" in unified and "mode.ref_images.ref_image_2" not in unified
+
+
+MULTISHOT_NODES = ["H3ModelLoaderAny", "H3ClipLoaderAny", "H3LoraStack", "H3MultishotSampler", "ImageBatch"]
+
+
+def _enable_multishot(stub):
+    for n in MULTISHOT_NODES:
+        stub.object_info[n] = {}
+    stub.object_info["H3MultishotSampler"] = {"input": [
+        "script", "frames_per_shot", "reference_images", "voice_ref", "save_every_shot", "seed_per_shot"]}
+    stub.object_info["H3LoraStack"] = {"input": ["lora_1", "strength_1"]}
+
+
+def _segments(n, seconds=10):
+    return [{"prompt": f"[Shot 1] segment {k}", "seconds": seconds} for k in range(n)]
+
+
+def test_segments_render_one_multishot_graph(client, stub):
+    _enable_multishot(stub)
+    refs = [f"{stub.url}/{k}.png" for k in range(3)]
+    created = client.post("/video/generations", json={
+        "model": "MiniMax-H3", "duration": 10, "metadata": {"reference_images": refs, "segments": _segments(3)}})
+    assert created.status_code == 200, created.text
+    done = _wait(client, created.json()["task_id"])
+    assert done["status"] == "completed", done
+    graph = stub.prompts[0]
+    sampler = graph["10"]["inputs"]
+    assert json.loads(sampler["script"])["prompts"] == [f"[Shot 1] segment {k}" for k in range(3)]
+    assert sampler["shot_count"] == 3 and sampler["frames_per_shot"] == h3_graph.frames_for(10)
+    assert sampler["save_every_shot"] is True and sampler["seed_per_shot"] is True
+    assert graph["7"]["inputs"]["lora_1"].startswith("lightx2v") and graph["7"]["inputs"]["lora_2"].startswith("h3-realism")
+    assert "reference_images" in sampler and "122" in graph  # three images folded by two ImageBatch nodes
+    assert graph["31"]["inputs"]["format.codec.encoding.crf"] == h3_graph.V16["crf"]
+
+
+@pytest.mark.parametrize("meta,needle", [
+    ({"segments": _segments(5)}, "at most 4 segments"),
+    ({"segments": _segments(1)}, "single segment"),
+    ({"segments": [{"prompt": "a", "seconds": 8}, {"prompt": "b", "seconds": 12}]}, "same length"),
+    ({"segments": [{"prompt": "", "seconds": 8}, {"prompt": "b", "seconds": 8}]}, "needs a prompt"),
+])
+def test_bad_segments_are_refused(client, stub, meta, needle):
+    meta = {**meta, "reference_images": [f"{stub.url}/a.png"]}
+    resp = client.post("/video/generations", json={"duration": 8, "metadata": meta})
+    assert resp.status_code == 400 and needle in resp.json()["error"]["message"]
+
+
+def test_multishot_takes_at_most_three_references(client, stub):
+    refs = [f"{stub.url}/{k}.png" for k in range(4)]
+    resp = client.post("/video/generations", json={"duration": 8, "metadata": {"reference_images": refs, "segments": _segments(2, 8)}})
+    assert resp.status_code == 400 and "1-3 reference images" in resp.json()["error"]["message"]
+
+
+def test_missing_multishot_pack_fails_the_task_with_a_hint(client, stub):
+    resp = client.post("/video/generations", json={"duration": 8, "metadata": {
+        "reference_images": [f"{stub.url}/a.png"], "segments": _segments(2, 8)}})
+    done = _wait(client, resp.json()["task_id"])
+    assert done["status"] == "failed" and "H3ModelLoaderAny" in done["error"] and "--workflow-v8" in done["error"]
+
+
+def test_same_project_beat_renders_with_the_same_seed(client, stub):
+    body = {"prompt": "x", "duration": 5, "image": f"{stub.url}/a.png",
+            "metadata": {"dc_context": {"project": "p1", "episode": 1, "beat": 4}}}
+    for _ in range(2):
+        _wait(client, client.post("/video/generations", json=body).json()["task_id"])
+    assert stub.prompts[0]["329"]["inputs"]["noise_seed"] == stub.prompts[1]["329"]["inputs"]["noise_seed"]
 
 
 @pytest.mark.parametrize("body,needle", [

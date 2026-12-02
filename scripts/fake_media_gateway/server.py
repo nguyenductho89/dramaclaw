@@ -1,7 +1,7 @@
 """FastAPI app that mimics the NewAPI media contract dramaclaw talks to and renders on a ComfyUI server.
 
   POST /images/generations, /images/edits   -> Qwen-Image 2.1, synchronous, returns data[0].b64_json
-  POST /video/generations                   -> MiniMax H3 v16, queued, returns task_id
+  POST /video/generations                   -> MiniMax H3 v16 (or multishot for metadata.segments), queued, returns task_id
   GET  /video/generations/{task_id}         -> status / result_url
   POST /chat/completions                    -> forwarded to the text upstream, when one is configured
   PUT/GET /relay/<key>                      -> reference media (S3 stand-in, see relay.py)
@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import hashlib
 import math
 import os
 import random
@@ -25,7 +26,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import h3_graph, qwen_graph, relay
+from . import h3_graph, h3_multishot_graph, qwen_graph, relay
 from .comfy_client import ComfyClient
 from .vast_billing import Ledger
 
@@ -52,6 +53,7 @@ class VideoTask:
     seed: int
     images: list[str]
     voices: list[str]
+    segments: list[tuple[str, int]] = field(default_factory=list)  # (prompt, frames) per segment; empty = one v16 clip
     context: dict = field(default_factory=dict)
     status: str = "queued"
     error: str = ""
@@ -84,6 +86,39 @@ def _billing_context(value) -> dict:
         for k, v in list(value.items())[:8]
         if isinstance(v, (str, int, float)) and not isinstance(v, bool)
     }
+
+
+def _context_seed(context: dict) -> int | None:
+    """A seed that depends only on where the clip belongs (project/episode/beat), so a rerun renders the same take."""
+    if not context:
+        return None
+    key = "|".join(f"{k}={context[k]}" for k in sorted(context))
+    return int.from_bytes(hashlib.sha256(key.encode()).digest()[:4], "big")
+
+
+def _segments(value, ratio_frames) -> list[tuple[str, int]]:
+    """`metadata.segments`: [{prompt, seconds}], one per multishot segment (2-4, all the same length)."""
+    if value in (None, []):
+        return []
+    if not isinstance(value, list) or not all(isinstance(v, dict) for v in value):
+        raise RequestError("metadata.segments must be a list of {prompt, seconds}")
+    if len(value) == 1:
+        raise RequestError("metadata.segments with a single segment: send it as prompt and duration")
+    if len(value) > h3_multishot_graph.MAX_SEGMENTS:
+        raise RequestError(f"at most {h3_multishot_graph.MAX_SEGMENTS} segments per multishot clip, got {len(value)}")
+    out = []
+    for seg in value:
+        text = str(seg.get("prompt") or "").strip()
+        try:
+            seconds = float(seg.get("seconds"))
+        except (TypeError, ValueError):
+            raise RequestError("every segment needs prompt and seconds") from None
+        if not text or not h3_graph.MIN_SECONDS <= seconds <= h3_graph.MAX_SECONDS:
+            raise RequestError(f"every segment needs a prompt and {h3_graph.MIN_SECONDS}-{h3_graph.MAX_SECONDS} seconds")
+        out.append((text, ratio_frames(seconds)))
+    if len({n for _, n in out}) != 1:
+        raise RequestError("multishot segments must have the same length")
+    return out
 
 
 def _str_list(value) -> list[str]:
@@ -160,8 +195,13 @@ def create_app(
             try:
                 names = await _upload_refs(comfy, task.images, f"{task.id}_img")
                 voices = await _upload_refs(comfy, task.voices, f"{task.id}_voice")
-                graph = h3_graph.build_v16_graph(task.prompt, task.frames, task.ratio, names, voices, task.seed)
-                graph, _ = h3_graph.preflight(graph, await comfy.object_info(), len(names), len(voices))
+                if task.segments:
+                    graph = h3_multishot_graph.build_multishot_graph(
+                        [p for p, _ in task.segments], [n for _, n in task.segments], task.ratio, names, voices, task.seed)
+                    h3_multishot_graph.preflight(graph, await comfy.object_info())
+                else:
+                    graph = h3_graph.build_v16_graph(task.prompt, task.frames, task.ratio, names, voices, task.seed)
+                    graph, _ = h3_graph.preflight(graph, await comfy.object_info(), len(names), len(voices))
                 started = time.monotonic()
                 try:
                     video = await comfy.render_video(graph)
@@ -225,7 +265,8 @@ def create_app(
     async def create_video(request: Request) -> JSONResponse:
         payload = await request.json()
         meta = payload.get("metadata") or {}
-        prompt = str(payload.get("prompt") or "").strip()
+        segments = _segments(meta.get("segments"), h3_graph.frames_for)
+        prompt = str(payload.get("prompt") or "").strip() or (segments[0][0] if segments else "")
         if not prompt:
             raise RequestError("prompt is required")
         if str(meta.get("last_frame_image") or "").strip():
@@ -244,14 +285,17 @@ def create_app(
             raise RequestError(f"duration must be {h3_graph.MIN_SECONDS}-{h3_graph.MAX_SECONDS} seconds")
         images = [*_str_list([payload.get("image")]), *_str_list(meta.get("reference_images"))]
         voices = _str_list(meta.get("reference_audios"))
-        if not 1 <= len(images) <= h3_graph.MAX_IMAGES:
-            raise RequestError(f"H3 v16 needs 1-{h3_graph.MAX_IMAGES} reference images (image or metadata.reference_images), got {len(images)}")
+        max_images = h3_multishot_graph.MAX_IMAGES if segments else h3_graph.MAX_IMAGES
+        if not 1 <= len(images) <= max_images:
+            raise RequestError(f"H3 {'multishot' if segments else 'v16'} needs 1-{max_images} reference images (image or metadata.reference_images), got {len(images)}")
         if len(voices) > h3_graph.MAX_VOICES:
             raise RequestError(f"at most {h3_graph.MAX_VOICES} reference audios")
+        context = _billing_context(meta.get("dc_context"))
+        seed = int(meta.get("seed") or _context_seed(context) or random.randrange(2**32))
         task = VideoTask(
             id=f"task_{uuid.uuid4().hex[:16]}", prompt=prompt, frames=h3_graph.frames_for(seconds),
-            ratio=_ratio_from(payload, DEFAULT_VIDEO_RATIO), seed=int(meta.get("seed") or random.randrange(2**32)),
-            images=images, voices=voices, context=_billing_context(meta.get("dc_context")))
+            ratio=_ratio_from(payload, DEFAULT_VIDEO_RATIO), seed=seed,
+            images=images, voices=voices, segments=segments, context=context)
         tasks[task.id] = task
         queue.put_nowait(task.id)
         return JSONResponse({"task_id": task.id, "id": task.id, "status": task.status, "created_at": task.created})

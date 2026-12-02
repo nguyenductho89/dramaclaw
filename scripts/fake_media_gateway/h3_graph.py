@@ -17,6 +17,7 @@ AUDIO_VAE = os.environ.get("RUNPOD_H3_AUDIO_VAE", "minimax_h3_audio_vae_fp32.saf
 
 FPS = 24
 MIN_SECONDS, MAX_SECONDS = 4, 15
+MAX_FRAMES = 345  # 14.375 s: the largest 17k+5 length under the 15 s the model accepts
 MAX_IMAGES, MAX_VOICES = 9, 3
 
 V16 = {
@@ -33,14 +34,14 @@ V16 = {
     "sigmas": "1, .9882, .973, .9524, .9231, .878, .8, .6316, .4737, .1579, 0",  # 326
     "megapixels": 1.0, "multiple": 32,
     "ref_image_size": "match",  # 270
-    "crf": 19.0,
+    "crf": 14.0,  # 19 left skin waxy and soft; ad-with-skills measured about half of the sharpness gap here
 }
 REMOVABLE = {"160", "168", "325"}  # attention nodes: dropped with a warning when the server cannot run them
 
 
 def frames_for(seconds: float) -> int:
-    """Frame count on the 17k+5 grid for `seconds` at 24 fps."""
-    return 17 * math.ceil((seconds * FPS - 5) / 17) + 5
+    """Frame count on the 17k+5 grid for `seconds` at 24 fps, never above MAX_FRAMES."""
+    return min(17 * math.ceil((seconds * FPS - 5) / 17) + 5, MAX_FRAMES)
 
 
 def resolution(ratio: str) -> tuple[int, int]:

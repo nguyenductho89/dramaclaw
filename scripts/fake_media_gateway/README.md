@@ -39,7 +39,7 @@ not been run on a real pod yet.
 | Endpoint | Behaviour |
 | --- | --- |
 | `POST /images/generations`, `/images/edits` | Synchronous. Output is `data[0].b64_json`. Image 1 is a grey canvas of the requested ratio (`metadata.ratio` or `width`/`height`), so the output has that ratio; reference images (`image: [url]` or `images: [{image_url}]`) follow as image 2.. (at most 9). |
-| `POST /video/generations` | Queued, one render at a time. `duration` 4-15 s (`auto` = 5). Needs 1-9 images (`image` + `metadata.reference_images`), up to 3 `metadata.reference_audios`. `last_frame_image` and `reference_videos` are rejected with 400. |
+| `POST /video/generations` | Queued, one render at a time. `duration` 4-15 s (`auto` = 5). Needs 1-9 images (`image` + `metadata.reference_images`), up to 3 `metadata.reference_audios`. `last_frame_image` and `reference_videos` are rejected with 400. Lengths are clamped to 345 frames (14.375 s). The seed comes from `metadata.seed`, else from `metadata.dc_context`, so a rerun of the same beat renders the same take. `metadata.segments` (`[{prompt, seconds}]`, 2-4 entries of equal length, at most 3 reference images) renders one multishot clip with the ComfyUI-H3-Multishot pack (`setup_h3_box.sh --workflow-v8`); the last frame of each segment starts the next. |
 | `GET /video/generations/{id}` | `status` is `queued`, `in_progress`, `completed` or `failed`; `result_url` points at `/files/{id}.mp4`; `error` on failure. |
 
 References must be http(s) or `data:` URLs. Local files go through dramaclaw's `MEDIA_RELAY_PROVIDER` first, as with the real gateway.

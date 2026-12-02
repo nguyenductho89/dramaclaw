@@ -74,3 +74,15 @@ def without_scene_heading(text: str, key: str) -> str:
         if scene_heading_key(match.group("marker")) != key:
             parts.append(text[match.start() : end])
     return "".join(parts).strip()
+
+
+def scene_heading_body(text: str, key: str) -> str:
+    """The body of the section whose Chinese heading is ``key``, or ``""`` when the text has none."""
+
+    text = str(text or "")
+    matches = list(SCENE_HEADING_RE.finditer(text))
+    for index, match in enumerate(matches):
+        if scene_heading_key(match.group("marker")) == key:
+            end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+            return text[match.end() : end].strip()
+    return ""

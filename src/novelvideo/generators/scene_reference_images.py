@@ -37,9 +37,10 @@ from novelvideo.generators.nanobanana_grid import (
 )
 from novelvideo.egress_context import TrustedEgressContext
 from novelvideo.models import NovelScene, build_scene_effective_prompt
-from novelvideo.scene_headings import SCENE_HEADINGS_EN, localize_scene_headings
+from novelvideo.scene_headings import SCENE_HEADINGS_EN, localize_scene_headings, scene_heading_body
 from novelvideo.time_of_day import CANONICAL_TIME_OF_DAY_VALUES, time_of_day_label
 from novelvideo.utils.source_language import DEFAULT_ASSET_LANGUAGE, AssetLanguage
+from novelvideo.utils.view_similarity import view_repeats_source
 
 SceneReferenceKind = Literal["master", "spatial_layout", "reverse_master"]
 
@@ -489,12 +490,23 @@ def _reverse_master_prompt(
         input_block = """INPUT:
 - No reference attached. Build the scene from the SCENE DESCRIPTION text only."""
 
+    back_text = scene_heading_body(
+        build_scene_effective_prompt(scene, base_scene, language=terms.language), "背面"
+    )
+    view_block = ""
+    if has_master_reference and back_text:
+        view_block = f"""
+THE VIEW SHOWS (none of this is visible in REFERENCE 1):
+{back_text}
+Everything visible in REFERENCE 1 is now behind the camera and must not appear in this image.
+"""
+
     return f"""Generate ONE reverse-angle establishing image of the SAME {location_word}.
 
 This is the reverse view of REFERENCE 1: stand where REFERENCE 1's camera stood, then
 yaw-rotate 180 degrees to face the {back_word}. The two views are the SAME {space_word}
 at the SAME moment, sharing identical light, identical materials, identical fixtures.
-
+{view_block}
 {input_block}
 
 {style_block}
@@ -876,6 +888,14 @@ async def generate_scene_reference_image(
     if not (provider == "newapi" and image_delivery_state.get("copied")):
         _archive_existing(output_path)
         output_path.write_bytes(image_bytes)
+    if kind == "reverse_master":
+        master_path = _scene_dir(project_dir, scene.name) / "master.png"
+        if master_path.exists() and view_repeats_source(master_path, output_path):
+            output_path.unlink(missing_ok=True)
+            raise RuntimeError(
+                f"reverse_master of scene {scene.name!r} repeats the master (copy or mirror image) "
+                "instead of showing the opposite side; it was discarded."
+            )
     output_path.with_suffix(".prompt.txt").write_text(prompt, encoding="utf-8")
     await _complete_organization_image_egress(
         organization_egress,

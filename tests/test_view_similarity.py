@@ -1,0 +1,78 @@
+import asyncio
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from novelvideo.generators import scene_reference_images
+from novelvideo.generators.scene_reference_images import build_scene_reference_prompt
+from novelvideo.models import NovelScene
+from novelvideo.scene_headings import scene_heading_body
+from novelvideo.utils.view_similarity import view_repeat_score, view_repeats_source
+
+
+def _picture(path, seed, mirror=False, noise=0):
+    rng = np.random.default_rng(seed)
+    base = rng.integers(0, 255, (72, 128), dtype=np.uint8)
+    base = np.kron(base[::8, ::8], np.ones((8, 8), dtype=np.uint8))
+    if noise:
+        base = np.clip(base.astype(int) + rng.integers(-noise, noise, base.shape), 0, 255).astype(np.uint8)
+    if mirror:
+        base = base[:, ::-1]
+    Image.fromarray(base).convert("RGB").save(path)
+    return path
+
+
+def test_copy_mirror_and_other_view(tmp_path):
+    master = _picture(tmp_path / "m.png", 1)
+    assert view_repeats_source(master, _picture(tmp_path / "copy.png", 1, noise=10))
+    assert view_repeats_source(master, _picture(tmp_path / "mirror.png", 1, mirror=True))
+    other = _picture(tmp_path / "other.png", 2)
+    assert not view_repeats_source(master, other)
+    assert view_repeat_score(master, other) < 0.5
+
+
+def test_unreadable_image_is_not_judged(tmp_path):
+    master = _picture(tmp_path / "m.png", 1)
+    (tmp_path / "bad.png").write_bytes(b"not an image")
+    assert not view_repeats_source(master, tmp_path / "bad.png")
+
+
+def test_scene_heading_body():
+    text = "FRONT: a stair going up. BACK: a tiled archway to the platform.\nLIGHTING: dim."
+    assert scene_heading_body(text, "背面") == "a tiled archway to the platform."
+    assert scene_heading_body(text, "左侧") == ""
+
+
+def test_reverse_prompt_leads_with_what_the_back_shows():
+    scene = NovelScene(
+        name="Stairwell", scene_type="interior",
+        environment_prompt="FRONT: a stair going up. BACK: a tiled archway to the platform.",
+    )
+    prompt = build_scene_reference_prompt("reverse_master", scene, has_master_reference=True, language="en")
+    assert "THE VIEW SHOWS" in prompt and "a tiled archway to the platform" in prompt
+    assert "must not appear" in prompt
+    without_ref = build_scene_reference_prompt("reverse_master", scene, has_master_reference=False, language="en")
+    assert "THE VIEW SHOWS" not in without_ref
+
+
+def test_reverse_master_that_repeats_the_master_is_discarded(monkeypatch, tmp_path):
+    scene_dir = tmp_path / "assets" / "scenes" / "Stairwell"
+    scene_dir.mkdir(parents=True)
+    master = _picture(scene_dir / "master.png", 1)
+    scene = NovelScene(name="Stairwell", scene_type="interior", environment_prompt="BACK: an archway.")
+
+    async def fake_call(**kwargs):
+        return master.read_bytes(), "", ""
+
+    monkeypatch.setattr(scene_reference_images, "_call_newapi_image_api", fake_call)
+    monkeypatch.setattr(scene_reference_images, "SCENE_REVERSE_MASTER_IMAGE_PROVIDER", "newapi")
+    monkeypatch.setattr(scene_reference_images, "SCENE_REVERSE_MASTER_IMAGE_MODEL", "m")
+    from tests.test_newapi_image_gateway import _isolate_settings_db, _patch_scene_newapi_gateway
+
+    _isolate_settings_db(monkeypatch, tmp_path)
+    _patch_scene_newapi_gateway(monkeypatch)
+    with pytest.raises(RuntimeError, match="repeats the master"):
+        asyncio.run(scene_reference_images.generate_scene_reference_image(
+            project_dir=tmp_path, scene=scene, kind="reverse_master", language="en"))
+    assert not (scene_dir / "reverse_master.png").exists()

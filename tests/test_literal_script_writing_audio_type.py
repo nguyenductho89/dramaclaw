@@ -760,3 +760,4 @@ def test_adds_picture_is_described_in_both_schemas_and_rules():
     assert LiteralBeatMetaOutput.model_fields["adds_picture"].default is True
     assert "attaches it to the previous beat" in LiteralBeatMetaOutputEN.model_fields["adds_picture"].description
     assert "adds_picture" in LITERAL_SCRIPT_PROMPT and "adds_picture" in LITERAL_SCRIPT_PROMPT_EN
+    assert '"No one answers."' in LITERAL_SCRIPT_PROMPT_EN and "也一样" in LITERAL_SCRIPT_PROMPT

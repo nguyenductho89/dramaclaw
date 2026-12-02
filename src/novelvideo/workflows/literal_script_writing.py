@@ -391,8 +391,9 @@ Your task is not to rewrite the episode but to fill in the 2.0 beat metadata str
 - visual_description must be one definite picture; never write alternatives such as "or / optional / either-or / A or B"
 - Do not squeeze several lines into this beat, and do not add a new time cut, new space cut or new camera arrangement the line does not have
 - The picture is set in the current scene's location only. A place that a nearby line merely looks toward, mentions or heads to (for example "looks toward the platform") is not visible here: never make it where the character stands or what the picture shows
-- Set adds_picture to false when the line adds nothing new to see: it only states a sound, a silence, an absence or non-event ("Her footsteps echo", "No one answers", "Nothing happens"), a mood or something off screen. Then visual_description is one short sentence stating just that, and the system attaches it to the previous beat of the same scene instead of giving it a clip of its own
-- Keep adds_picture true for the first line of a scene, for dialogue and narration, and for any line that shows a visible action, object, screen or place. When such a line is an absence or sound that has to stand alone, show the character's visible reaction in place (listening, looking around) and never repeat the movement the previous beat already shows
+- Decide adds_picture by one test: after this line, would the picture of the previous beat of this scene look different (a new action, a changed pose or gaze, a new object or screen, a new place)? If not, set adds_picture to false. Typical false lines: a sound or silence ("Her footsteps echo through the empty stairwell."), an absence or non-event ("No one answers.", "Nothing happens."), a mood ("The air feels cold."), something off screen. Typical true lines: "She looks up at the station clock." (new gaze), "Maya checks her phone." (new action and object), "The clock reads 12:03 AM." (new screen)
+- For a false line visual_description is one short sentence stating just the sound or absence; the system attaches it to the previous beat of the same scene, also when that beat is a dialogue beat, instead of giving the line a clip of its own
+- Keep adds_picture true for the first line of a scene, for dialogue and narration lines themselves, and for any line that passes the test above. If a line that fails the test cannot be attached, show the character's visible reaction in place (listening, looking around) and never repeat the movement the previous beat already shows
 - Do not write a prop or asset into the current beat early just because it is in the candidate menu; write it only when the current line's text mentions it or it is plainly visible
 - For asymmetric interactions such as grab / pin / force-feed / hand over / throttle / support / restrain, state clearly who is active and who is passive, and the geometry of the hands
 - If a field should be empty, leave it empty; do not write explanatory text such as "should theoretically be" or "the line gives none, left blank"
@@ -465,8 +466,9 @@ LITERAL_SCRIPT_PROMPT = """# 你是短剧剧本逐行分镜标注师
 - visual_description 必须是唯一确定画面；不要写“或者 / 可选 / 二选一 / A 或 B”这类备选表达
 - 不要把多行内容压进这一拍，不要主动补出原行没有的新时间切换、新空间切换或新的镜头编排
 - 画面只发生在当前场次的地点。相邻行里只是“看向/提到/前往”的地方（例如“看向站台”）在这里并不可见，不能写成人物所在位置或画面内容
-- 当前行没有带来新的可见内容时 adds_picture 填 false：只有声音（如脚步回响）、静默、无人回应/什么也没发生、情绪氛围或画外事件。此时 visual_description 只用一句短话写出这一点，系统会把它并入同一场次的上一拍，不单独成拍
-- 场次的第一行、台词、解说，以及任何带来可见动作、物体、屏幕或地点的行，adds_picture 保持 true。若这样的缺失/声音行必须单独成拍，写成人物原地可见的反应（倾听、环顾），不要重复上一拍已有的动作
+- 用一个标准决定 adds_picture：这一行之后，本场次上一拍的画面会不会变得不同（新动作、姿态或视线变化、新物体或屏幕、新地点）？不会就填 false。典型 false：声音或静默（“脚步声在空荡的楼梯间回响”）、缺失或无事件（“无人回应”“什么也没发生”）、氛围（“空气很冷”）、画外事件。典型 true：“她抬头看站台的钟”（新的视线）、“Maya 查看手机”（新动作和物体）、“钟显示 12:03”（新屏幕）
+- false 的行，visual_description 只用一句短话写出声音或缺失；系统会把它并入同一场次的上一拍（上一拍是台词拍也一样），不单独成拍
+- 场次的第一行、台词行和解说行本身，以及通过上述标准的行，adds_picture 保持 true。若不通过标准的行无法并入，写成人物原地可见的反应（倾听、环顾），不要重复上一拍已有的动作
 - 不要因为候选菜单里有某个道具/资产，就提前把它写进当前 beat；只有当前行文本明确出现或明确可见时才能写入
 - 对 `抓住/按住/强喂/递交/掐住/扶住/压制` 这类非对称互动，必须写清主动方/被动方和手部几何
 - 如果字段应留空，就直接留空；不要写“理论上应为”“原行未注，留空”这类解释性文字

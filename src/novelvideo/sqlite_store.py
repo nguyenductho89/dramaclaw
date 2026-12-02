@@ -249,12 +249,21 @@ CREATE TABLE IF NOT EXISTS beats (
     shot_order             INTEGER,
     duration_seconds       REAL,
     is_manual_shot         INTEGER DEFAULT 0,
+    camera_kind            TEXT DEFAULT '',
     created_at             TEXT DEFAULT (datetime('now')),
     updated_at             TEXT DEFAULT (datetime('now')),
     PRIMARY KEY (episode_number, beat_number)
 );
 
 CREATE INDEX IF NOT EXISTS idx_beats_episode ON beats(episode_number);
+
+-- H3 takes: runs of beats rendered as one clip (see seedance2_i2v/h3_takes.py); derived data, rebuilt on demand.
+CREATE TABLE IF NOT EXISTS h3_takes (
+    episode_number         INTEGER NOT NULL,
+    anchor_beat            INTEGER NOT NULL,
+    take_json              TEXT NOT NULL DEFAULT '{}',
+    PRIMARY KEY (episode_number, anchor_beat)
+);
 
 CREATE TABLE IF NOT EXISTS sketch_failure_modes (
     code                   TEXT PRIMARY KEY,
@@ -685,6 +694,7 @@ class SQLiteStore:
             "shot_order": "INTEGER",
             "duration_seconds": "REAL",
             "is_manual_shot": "INTEGER DEFAULT 0",
+            "camera_kind": "TEXT DEFAULT ''",
         }
         for name, definition in columns.items():
             _add_column_if_missing(db, "beats", name, definition)
@@ -2763,6 +2773,7 @@ class SQLiteStore:
                 if "is_manual_shot" in row.keys() and row["is_manual_shot"] is not None
                 else False
             ),
+            camera_kind=row["camera_kind"] if "camera_kind" in row.keys() and row["camera_kind"] else "",
         )
 
     async def list_visual_beats(self) -> List[NovelVisualBeat]:
@@ -2860,6 +2871,7 @@ class SQLiteStore:
                     "shot_order": getattr(b, "shot_order", None),
                     "duration_seconds": getattr(b, "duration_seconds", None),
                     "is_manual_shot": bool(getattr(b, "is_manual_shot", False)),
+                    "camera_kind": getattr(b, "camera_kind", "") or "",
                 }
             )
         return result
@@ -2983,8 +2995,8 @@ class SQLiteStore:
                    detected_identities_json, detected_props_json, scene_ref_json,
                    audio_type, speaker, speaker_kind, time_of_day,
                    video_mode, video_prompt, keyframe_prompt,
-                   shot_order, duration_seconds, is_manual_shot, source_text_sha256)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   shot_order, duration_seconds, is_manual_shot, source_text_sha256, camera_kind)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(episode_number, beat_number) DO UPDATE SET
                    narration=excluded.narration, visual_description=excluded.visual_description,
                    detected_identities_json=excluded.detected_identities_json,
@@ -3000,6 +3012,7 @@ class SQLiteStore:
                    duration_seconds=excluded.duration_seconds,
                    is_manual_shot=excluded.is_manual_shot,
                    source_text_sha256=excluded.source_text_sha256,
+                   camera_kind=excluded.camera_kind,
                    updated_at=datetime('now')""",
                 (
                     b.episode_number,
@@ -3020,6 +3033,7 @@ class SQLiteStore:
                     getattr(b, "duration_seconds", None),
                     1 if getattr(b, "is_manual_shot", False) else 0,
                     getattr(b, "source_text_sha256", "") or "",
+                    getattr(b, "camera_kind", "") or "",
                 ),
             )
         await db.commit()
@@ -3142,9 +3156,30 @@ class SQLiteStore:
         await db.commit()
         return count
 
+    async def replace_h3_takes(self, episode_number: int, takes: List[Dict[str, Any]]) -> None:
+        """Store the episode's H3 takes, replacing the previous plan."""
+        db = await self._ensure_db()
+        await db.execute("DELETE FROM h3_takes WHERE episode_number = ?", (episode_number,))
+        for take in takes:
+            await db.execute(
+                "INSERT INTO h3_takes (episode_number, anchor_beat, take_json) VALUES (?, ?, ?)",
+                (episode_number, int(take["anchor"]), json.dumps(take, ensure_ascii=False)),
+            )
+        await db.commit()
+
+    async def list_h3_takes(self, episode_number: int) -> List[Dict[str, Any]]:
+        db = await self._ensure_db()
+        async with db.execute(
+            "SELECT take_json FROM h3_takes WHERE episode_number = ? ORDER BY anchor_beat",
+            (episode_number,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [json.loads(row["take_json"]) for row in rows]
+
     async def delete_beats_for_episode(self, episode_number: int) -> int:
         """删除指定剧集的所有 beat。"""
         db = await self._ensure_db()
+        await db.execute("DELETE FROM h3_takes WHERE episode_number = ?", (episode_number,))
         cursor = await db.execute(
             "DELETE FROM beats WHERE episode_number = ?",
             (episode_number,),

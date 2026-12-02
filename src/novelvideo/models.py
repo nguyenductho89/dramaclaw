@@ -874,6 +874,10 @@ class VisualBeat(BaseModel):
     )
     duration_seconds: Optional[float] = Field(default=None, description="用户指定目标时长（秒）")
     is_manual_shot: bool = Field(default=False, description="是否为用户手工插入的分镜")
+    camera_kind: str = Field(
+        default="",
+        description="Camera kind of the beat: continuous, long_move or montage (empty = continuous)",
+    )
 
     # ==========================================================================
     # 资产生成状态（Phase 5 新增）
@@ -1468,6 +1472,10 @@ class NovelVisualBeat(BaseModel):
     )
     duration_seconds: Optional[float] = Field(default=None, description="用户指定目标时长（秒）")
     is_manual_shot: bool = Field(default=False, description="是否为用户手工插入的分镜")
+    camera_kind: str = Field(
+        default="",
+        description="Camera kind of the beat: continuous, long_move or montage (empty = continuous)",
+    )
 
     @model_validator(mode="after")
     def ensure_fields_not_empty(self) -> "NovelVisualBeat":

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from hashlib import sha256
-from typing import Any, Callable, Optional, Sequence
+from typing import Any, Callable, Literal, Optional, Sequence
 
 from pydantic import (
     BaseModel,
@@ -42,6 +42,7 @@ from novelvideo.utils.screenplay_scene_parser import (
     split_screenplay_lines,
 )
 from novelvideo.time_of_day import time_of_day_label
+from novelvideo.seedance2_i2v.h3_takes import refresh_h3_takes
 from novelvideo.utils.language_guard import language_scope
 from novelvideo.utils.source_language import (
     DEFAULT_ASSET_LANGUAGE,
@@ -255,6 +256,10 @@ class LiteralBeatMetaOutput(BaseModel):
         default=True,
         description="当前行是否带来新的可见画面；只有声音、静默、无人回应/什么也没发生、情绪氛围或画外事件的行填 false，系统会把它并入上一拍而不单独成拍",
     )
+    camera_kind: Literal["continuous", "long_move", "montage"] = Field(
+        default="continuous",
+        description="镜头类型：continuous=同一地点同一机位内的普通画面；long_move=一次连续的运镜（跟随人物下楼梯、长摇镜头等）；montage=快速切换的短插入镜头。默认 continuous",
+    )
 
     @field_validator("scene_id")
     @classmethod
@@ -399,6 +404,10 @@ class LiteralBeatMetaOutputEN(LiteralBeatMetaOutput):
         default=True,
         description="Whether the current line brings something new to see; false for a line that only states a sound, a silence, an absence or non-event, a mood or something off screen: the system attaches it to the previous beat instead of making a beat of its own",
     )
+    camera_kind: Literal["continuous", "long_move", "montage"] = Field(
+        default="continuous",
+        description="Kind of camera work: continuous = an ordinary picture inside one place and angle; long_move = one continuous camera move (following a character down stairs, a long pan); montage = a short insert in a quick run of cuts. Default continuous",
+    )
 
 
 LITERAL_SCRIPT_PROMPT_EN = """# You are a line-by-line storyboard annotator for short-drama scripts
@@ -429,6 +438,7 @@ Your task is not to rewrite the episode but to fill in the 2.0 beat metadata str
 - Keep adds_picture true for the first line of a scene, for dialogue and narration lines themselves, and for any line that passes the test above. If a line that fails the test cannot be attached, show the character's visible reaction in place (listening, looking around) and never repeat the movement the previous beat already shows
 - Every beat must look different from the previous beat of this scene: change the framing, the shot size, who is in frame, the gaze or the gesture. For a dialogue line name who is in frame, the speaker's expression or gesture and where the character looks, and differ from the previous beat's; never write only "speaks". Keep the character's position and pose (standing, sitting, where) as the previous beat left them unless the line changes them
 - A line attached to the previous beat (adds_picture false) states only its new sound or absence in a few words and never restates what the previous beat already shows
+- Set camera_kind to long_move only when the line is one continuous camera movement that must not be cut (a character walking down a staircase and the camera following, a long pan across the place); set montage only for a short insert inside a quick run of such inserts (a flash of details, objects, glimpses); otherwise leave continuous. Most lines are continuous
 - The scene is locked, but when the line itself puts the character or the whole picture inside another location of this episode's scene list (for example the character is inside the train carriage while the locked scene is a street), choose that scene_id in the scene_id field; otherwise leave the locked scene. A place the line merely looks toward or mentions is not such a case
 - Do not write a prop or asset into the current beat early just because it is in the candidate menu; write it only when the current line's text mentions it or it is plainly visible
 - For asymmetric interactions such as grab / pin / force-feed / hand over / throttle / support / restrain, state clearly who is active and who is passive, and the geometry of the hands
@@ -507,6 +517,7 @@ LITERAL_SCRIPT_PROMPT = """# 你是短剧剧本逐行分镜标注师
 - 场次的第一行、台词行和解说行本身，以及通过上述标准的行，adds_picture 保持 true。若不通过标准的行无法并入，写成人物原地可见的反应（倾听、环顾），不要重复上一拍已有的动作
 - 每一拍都必须与本场次上一拍看起来不同：换景别、构图、入画的人、视线或动作。台词行要写清谁在画面里、说话人的表情或手势、视线朝向，并与上一拍不同，不能只写“说话”。人物的位置和姿态（站/坐、在哪里）沿用上一拍，除非当前行改变了它们
 - 并入上一拍的行（adds_picture 为 false）只用几个词写出新的声音或缺失，不要复述上一拍已有的画面
+- camera_kind 只在这一行是一次不可切断的连续运镜（人物走下楼梯、镜头跟随，或横扫整个场地的长摇镜头）时填 long_move；只在一连串快速切换的短插入镜头（细节、物件、一瞥）里填 montage；其余一律 continuous。绝大多数行是 continuous
 - 场次已锁定，但当前行本身把人物或整个画面放进本集场景列表里的另一个地点时（例如场次锁定为街道，而人物在列车车厢内），请在 scene_id 字段选择那个 scene_id；否则保持锁定场次。当前行只是“看向/提到”的地方不算
 - 不要因为候选菜单里有某个道具/资产，就提前把它写进当前 beat；只有当前行文本明确出现或明确可见时才能写入
 - 对 `抓住/按住/强喂/递交/掐住/扶住/压制` 这类非对称互动，必须写清主动方/被动方和手部几何
@@ -1128,6 +1139,10 @@ Fill in the beat metadata for the current script line of episode {episode_num}.
                         speaker=speaker,
                         speaker_kind=speaker_kind,
                         estimated_duration=0.0,
+                        camera_kind=(
+                            "" if output.camera_kind == "continuous" or degraded or content_filtered
+                            else output.camera_kind
+                        ),
                     )
                 )
                 last_beat_block = block
@@ -1175,6 +1190,7 @@ Fill in the beat metadata for the current script line of episode {episode_num}.
         )
         report_progress(0.93, "保存脚本...")
         await self.cognee_store.persist_narration_script(script)
+        await refresh_h3_takes(self.cognee_store, episode_num, self._output_language)
         report_progress(1.0, "完成")
         return script
 

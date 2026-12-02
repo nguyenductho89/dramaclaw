@@ -365,6 +365,24 @@ class _LiteralRunStore:
     async def persist_narration_script(self, script):
         self.persisted = script
 
+    async def get_beats_as_dicts(self, episode_num):
+        return [
+            {
+                "beat_number": b.beat_number,
+                "narration_segment": b.narration_segment,
+                "audio_type": b.audio_type,
+                "scene_ref": b.scene_ref.model_dump() if b.scene_ref else None,
+                "time_of_day": b.time_of_day,
+                "detected_identities": [],
+                "detected_props": [],
+                "camera_kind": b.camera_kind,
+            }
+            for b in self.persisted.beats
+        ]
+
+    async def replace_h3_takes(self, episode_num, takes):
+        self.takes = takes
+
 
 class _SequencedLiteralAgent:
     def __init__(self, outcomes):
@@ -821,3 +839,40 @@ def test_the_rules_ask_for_a_different_framing_and_for_other_scenes():
     assert "must look different from the previous beat" in LITERAL_SCRIPT_PROMPT_EN
     assert "inside another location" in LITERAL_SCRIPT_PROMPT_EN
     assert "与本场次上一拍看起来不同" in LITERAL_SCRIPT_PROMPT and "另一个地点" in LITERAL_SCRIPT_PROMPT
+
+
+@pytest.mark.asyncio
+async def test_camera_kind_is_stored_and_takes_are_planned_after_the_script(monkeypatch):
+    long_move = _literal_output("Maya runs down the stairs, the camera following her.")
+    long_move.camera_kind = "long_move"
+    store_holder = {}
+
+    original = _LiteralRunStore.__init__
+
+    def keep(self):
+        original(self)
+        store_holder["store"] = self
+
+    monkeypatch.setattr(_LiteralRunStore, "__init__", keep)
+    script, _ = await _run_literal(
+        monkeypatch,
+        [_literal_output("Maya stands at the top."), long_move],
+        ["Maya stands at the top.", "Maya runs down the stairs, the camera following her."],
+    )
+
+    assert [beat.camera_kind for beat in script.beats] == ["", "long_move"]
+    takes = store_holder["store"].takes
+    assert [t["kind"] for t in takes] == ["continuous", "long_move"]
+    assert takes[1]["split_reason"] == "long_move"
+
+
+def test_camera_kind_is_in_both_schemas_and_prompts():
+    from novelvideo.workflows.literal_script_writing import (
+        LITERAL_SCRIPT_PROMPT,
+        LITERAL_SCRIPT_PROMPT_EN,
+        LiteralBeatMetaOutputEN,
+    )
+
+    assert LiteralBeatMetaOutput.model_fields["camera_kind"].default == "continuous"
+    assert "long_move" in LiteralBeatMetaOutputEN.model_fields["camera_kind"].description
+    assert "camera_kind" in LITERAL_SCRIPT_PROMPT and "camera_kind" in LITERAL_SCRIPT_PROMPT_EN

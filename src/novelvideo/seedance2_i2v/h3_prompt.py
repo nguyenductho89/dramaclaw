@@ -85,13 +85,17 @@ Reference labels:
 Sections:
 - summary starts with a bracketed task type: [keyframe completion + reference generation] when first_frame_label is set, otherwise [reference generation] with " + audio reference" when audio is used. One short paragraph; no new labels.
 - retention_analysis has one line per <Subject N> and per <Audio N>; a picture cited inside a Subject definition gets no line of its own: "<Subject 1> (appears in [Shot 1], [Shot 2]): fully_preserved - ...". Pictures and subjects use fully_preserved, partially_preserved, attribute_transfer, or weak_reference. Audio uses fully_copy, partially_copy, reference, or weak_reference.
-- detailed_description opens with one or two sentences of overall style, then one paragraph per shot, each starting a line: "[Shot 1] ..." (no timestamp) and "[Shot 2] At 00:03.500, the camera cuts to ..." for later shots. Cut times strictly increase, stay below duration_seconds, and are at least 1.2 seconds apart. Describe composition, subject appearance and position, environment and lighting, actions, camera, and sound for every shot, and cite labels where referenced content appears. Target 350-500 words; dialogue-heavy shots may run longer.
+- detailed_description opens with one or two sentences of overall style, then one paragraph per shot, each starting a line: "[Shot 1] ..." (no timestamp) and "[Shot 2] At 00:03.500, the camera cuts to ..." for later shots. Cut times strictly increase, stay below duration_seconds, and are at least 1.2 seconds apart. Describe composition, subject appearance and position, environment and lighting, actions, camera, and sound for every shot, and cite labels where referenced content appears. Target 350-500 words (a clip under 10 seconds scales this to about 35-50 words per second, never below 140); dialogue-heavy shots may run longer.
 - Camera motion is natural English: type plus amplitude and speed when they matter ("The camera pushes in with small amplitude at slow speed toward ..."). Every framing sentence needs a motion word or "static shot".
 - storyboard_frame_observation, when present, describes <Picture 1> as seen by a vision model. It is ground truth for camera position, direction of travel, framing and screen placement: follow it and never contradict it.
 - scene_view_observation, when present, describes each scene picture (forward view, and backward view when a scene_reverse:* picture is sent) as seen by a vision model, one line per picture label. It is ground truth for where the camera stands and where stairs, openings, gates and walls lie relative to the camera. Stage the camera and the character's movement so they agree with it (when the picture looks up a staircase, a character who descends walks toward the camera and a character seen from behind walks up), and never contradict it.
 - Speakers get stable IDs: "<Subject 2> (S1) says, <d>[Chinese] ...</d>". Write the Subject label before (Sx), never the character's name ("<Subject 1> (S1) says", not "Maya (S1) says"). Inside <d> put only the language tag and the spoken words, copied verbatim. For voiceover write "says in an off-screen voiceover" and state the lips remain closed. Visible on-screen text goes in double quotes, verbatim.
 - overall_soundscape: 1-4 sentences of ambience and physical sounds; do not repeat dialogue or sound already described in a shot.
 - non_diegetic_music: 1-3 sentences on instrumentation, tempo, and dynamics, or N/A.
+
+Several beats in one prompt: when the payload has shots, write exactly one [Shot N] per entry of shots, in order, each showing that entry's visual_description and carrying its spoken_line verbatim inside <d> when it has one. Place the cuts so each shot lasts about as long as its own line or action needs and the last shot ends before duration_seconds. All shots take place in the same location with the same people: keep each character's position, posture and the direction they face from shot to shot unless an entry says they move; a cut changes framing, not the staging.
+When take_segment is present the prompt is one segment of a longer continuous take rendered one segment after another, the last frame of a segment starting the next. Repeat the same subject_definitions wording in every segment. From the second segment on, the first shot continues the movement and staging at the end of the previous segment without a time jump (no new establishing shot). End every segment settled, with the character's face visible and no new movement starting. A spoken line never runs across the end of a segment.
+When the references look like live-action photographs, open detailed_description with one style sentence: live-action film footage, natural skin tones and film look, motion at natural real-time speed rather than slow motion. The reference pictures give faces, builds and wardrobe only; the location lights everyone.
 
 Write every section in English; keep only dialogue, lyrics, and visible text in their original language.
 Describe what should appear; never write negative or ban lists.
@@ -199,6 +203,24 @@ def select_h3_reference_assets(
     )
 
 
+def limit_h3_images(assets: list[Any] | None, max_images: int) -> list[Any]:
+    """Keep the first ``max_images`` numbered pictures (the highest numbers go, so the labels stay contiguous)."""
+
+    def number(asset: Any) -> int:
+        return int(re.sub(r"\D", "", _text(_asset_value(asset, "reference_label"))) or 0)
+
+    kept = 0
+    out: list[Any] = []
+    for asset in sorted(assets or [], key=lambda a: (number(a) == 0, number(a))):
+        pictured = _text(_asset_value(asset, "media_type")) == "image" and number(asset) > 0
+        if pictured:
+            kept += 1
+            if kept > max_images:
+                continue
+        out.append(asset)
+    return out
+
+
 def _sheet_panels(key: str) -> str:
     return next((panels for prefix, panels in H3_SHEET_PANELS.items() if key.startswith(prefix)), "")
 
@@ -229,6 +251,26 @@ def _require_h3_mode(mode: Seedance2I2VMode | str) -> Seedance2I2VMode:
             "use first-frame or multi-reference mode"
         )
     return resolved
+
+
+def _take_payload(beat: dict[str, Any], assets: list[Any] | None) -> dict[str, Any]:
+    """Several beats in one prompt: one entry per [Shot N], in order, plus where the segment sits in its take."""
+    shots = beat.get("shots") or []
+    if not shots:
+        return {}
+    return {
+        "take_segment": beat.get("take_segment") or {},
+        "shots": [
+            {
+                "shot": index,
+                "visual_description": _h3_beat_text(shot.get("visual_description"), assets),
+                "spoken_line": _text(shot.get("spoken")),
+                "audio_type": _text(shot.get("audio_type")),
+                "speaker": _text(shot.get("speaker")),
+            }
+            for index, shot in enumerate(shots, 1)
+        ],
+    }
 
 
 def build_h3_prompt_composer_task(
@@ -268,6 +310,7 @@ def build_h3_prompt_composer_task(
             ),
             "detected_props": real_detected_props(beat.get("detected_props") or []),
         },
+        **_take_payload(beat, assets),
         "storyboard_frame_observation": _text(frame_observation),
         "scene_view_observation": _text(scene_view_observation),
         "asset_fallbacks": build_seedance2_asset_fallback_manifest(assets),
@@ -405,7 +448,15 @@ _BARE_SPEAKER_RE = re.compile(r"[\w'-]+ \(S\d+(?:,\s*S\d+)*\)")
 _NEGATION_RE = re.compile(r"\b(?:no|without|never|nothing)\b", re.IGNORECASE)
 
 
-def h3_prompt_soft_issues(prompt: str) -> list[str]:
+def h3_description_words(duration: int | float | None = None) -> tuple[int, int]:
+    """350-500 words for a clip of 10 seconds or more; shorter segments of a take scale down (35-50 words per second)."""
+    if duration is None or duration >= 10:
+        return H3_DESCRIPTION_WORDS
+    low, high = H3_DESCRIPTION_WORDS
+    return max(140, round(low * duration / 10)), max(200, round(high * duration / 10))
+
+
+def h3_prompt_soft_issues(prompt: str, duration: int | float | None = None) -> list[str]:
     """Guide-level problems that do not break the contract: a ban list or the wrong length.
 
     The MiniMax H3 guide says to state what appears, never what is absent (the model has no
@@ -419,7 +470,7 @@ def h3_prompt_soft_issues(prompt: str) -> list[str]:
     body = match.group(1).strip()
     issues: list[str] = []
     has_dialogue = bool(_DIALOGUE_RE.search(body))
-    low, high = H3_DESCRIPTION_WORDS
+    low, high = h3_description_words(duration)
     words = len(body.split())
     if not has_dialogue and not low <= words <= high:
         issues.append(
@@ -470,6 +521,35 @@ def _language_tag(language: AssetLanguage) -> str:
     return "English" if language == "en" else "Chinese"
 
 
+def _draft_take_shots(
+    beat: dict[str, Any],
+    assets: list[Any] | None,
+    scene: str,
+    overlay: str,
+    language: AssetLanguage,
+    duration: int | float | None,
+) -> list[str]:
+    """One [Shot N] per beat of the segment, cuts spread evenly over the clip (each at least 1.2 s from the last)."""
+    shots = beat.get("shots") or []
+    total = h3_effective_duration(duration or beat.get("take_segment", {}).get("seconds"))
+    step = total / len(shots)
+    speakers: dict[str, int] = {}
+    lines = []
+    for index, item in enumerate(shots, 1):
+        parts = [_sentence_text(_h3_beat_text(item.get("visual_description"), assets)) or "The scene continues."]
+        if index == 1 and scene:
+            parts.append(f"Environment: {scene}.")
+        parts.append("The camera holds a static shot.")
+        if line := _text(item.get("spoken")):
+            who = speakers.setdefault(_text(item.get("speaker")) or "?", len(speakers) + 1)
+            parts.append(f"The speaker (S{who}) says, <d>[{_language_tag(language)}] {line}</d>")
+        if index == 1 and overlay:
+            parts.append(overlay)
+        cut = "" if index == 1 else f" At {int((step * (index - 1)) // 60):02d}:{(step * (index - 1)) % 60:06.3f}, the camera cuts to"
+        lines.append(f"[Shot {index}]{cut} " + " ".join(parts))
+    return lines
+
+
 def build_h3_prompt_draft(
     *,
     mode: Seedance2I2VMode | str,
@@ -477,6 +557,7 @@ def build_h3_prompt_draft(
     assets: list[Any] | None,
     text_overlay: dict[str, Any] | None,
     language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
+    duration: int | float | None = None,
 ) -> str:
     """Structurally valid rule-based prompt; beat text is carried over untranslated."""
 
@@ -545,6 +626,9 @@ def build_h3_prompt_draft(
         shot.append(f"The speaker (S1) says, <d>[{_language_tag(language)}] {spoken}</d>")
     if overlay:
         shot.append(overlay)
+    shot_lines = ["[Shot 1] " + " ".join(shot)]
+    if beat.get("shots"):
+        shot_lines = _draft_take_shots(beat, assets, scene, overlay, language, duration)
 
     return "\n".join(
         [
@@ -559,7 +643,7 @@ def build_h3_prompt_draft(
             "",
             "detailed_description:",
             "The target video is live-action and cinematic with natural lighting.",
-            "[Shot 1] " + " ".join(shot),
+            *shot_lines,
             "",
             "overall_soundscape:",
             "Soft ambient room tone continues throughout the video.",
@@ -709,7 +793,7 @@ async def generate_h3_prompt(
     mode = _require_h3_mode(mode)
     manifest = build_h3_asset_manifest(assets)
     draft_prompt = build_h3_prompt_draft(
-        mode=mode, beat=beat, assets=assets, text_overlay=text_overlay, language=language
+        mode=mode, beat=beat, assets=assets, text_overlay=text_overlay, language=language, duration=duration
     )
     has_render = _has_storyboard_render(manifest)
     if not has_render and _STORYBOARD_LINE_RE.search(
@@ -749,7 +833,9 @@ async def generate_h3_prompt(
                 problems = [str(exc)]
                 valid = False
             else:
-                problems = h3_prompt_soft_issues(prompt)
+                problems = h3_prompt_soft_issues(
+                    prompt, h3_effective_duration(duration) if beat.get("take_segment") else None
+                )
                 valid = True
                 if best is None or len(problems) < best[0]:
                     best = (len(problems), prompt)

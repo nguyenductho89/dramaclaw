@@ -1015,3 +1015,54 @@ def test_composer_is_told_not_to_pad_with_absence():
 
     assert "never with what is absent" in H3_COMPOSER_SYSTEM_PROMPT
     assert '"no dialogue is spoken in this shot"' in H3_COMPOSER_SYSTEM_PROMPT
+
+
+# ── takes: several beats in one clip ─────────────────────────────────────────
+
+def _take_fixture():
+    import json  # noqa: F401
+
+    from novelvideo.seedance2_i2v.h3_takes import plan_h3_takes
+
+    beats = [
+        {
+            "beat_number": n, "scene_ref": {"scene_id": "Platform", "variant_id": ""}, "time_of_day": "night",
+            "narration_segment": "", "audio_type": "silence", "detected_identities": ["Maya"],
+            "detected_props": ["__NO_PROP__"], "visual_description": f"Maya does thing {n}.",
+        }
+        for n in range(1, 11)
+    ]
+    return beats, plan_h3_takes(beats, "en")[0]
+
+
+def test_limit_h3_images_drops_the_highest_numbers_and_keeps_audio():
+    def asset(kind, n):
+        return Seedance2ResolvedAsset(
+            key=f"{kind}:{n}", label=str(n), media_type="image" if kind == "img" else "audio", path=Path("/x"),
+            exists=True, selected=True, request_field="reference_images" if kind == "img" else "reference_audios",
+            reference_label=f"{'图片' if kind == 'img' else '音频'}{n}")
+
+    assets = [asset("img", 4), asset("img", 1), asset("aud", 1), asset("img", 3), asset("img", 2)]
+    kept = h3_prompt.limit_h3_images(assets, 3)
+    assert sorted(a.key for a in kept) == ["aud:1", "img:1", "img:2", "img:3"]
+
+
+def test_prepare_multishot_returns_segments_and_refuses_a_stale_prompt(monkeypatch):
+    import json
+
+    from novelvideo.seedance2_i2v.h3_takes import take_beat
+
+    beats, take = _take_fixture()
+    beat = take_beat(take.to_dict(), beats)
+    beat["seedance2_config_json"] = json.dumps({"mode": "multimodal_reference", "h3_assets_only": True})
+    prompts = ["<Picture 1> a", "<Picture 1> b", "<Picture 1> c"][: len(take.segments)]
+    config = {"mode": "multimodal_reference", "final_prompt": "\n\n---\n\n".join(prompts)}
+    out = _prepare(monkeypatch, [_image(1, "scene:Platform")], config, beat={**beat, "seedance2_config_json": json.dumps(config)})
+    assert [s["prompt"] for s in out["segments"]] == prompts
+    assert {s["seconds"] for s in out["segments"]} == {take.seconds} and out["duration"] == take.seconds
+    assert _prepare.build_kwargs["include_scene_reverse"] is False  # three pictures are shared by the segments
+    with pytest.raises(ValueError, match="segments"):
+        _prepare(monkeypatch, [_image(1, "scene:Platform")], {**config, "final_prompt": "<Picture 1> only one"},
+                 beat={**beat, "seedance2_config_json": json.dumps({**config, "final_prompt": "<Picture 1> only one"})})
+
+

@@ -600,6 +600,14 @@ async def generate_seedance2_prompt(
     from novelvideo.seedance2_i2v.pipeline import is_minimax_h3_backend
 
     is_h3 = is_minimax_h3_backend(body.video_backend)
+    if is_h3:
+        # A beat inside a take is prompted as the whole take, on its anchor beat.
+        from novelvideo.seedance2_i2v.h3_takes import resolve_take_beat
+
+        if in_take := await resolve_take_beat(store, episode_num, beats, beat_num):
+            target, next_beat = in_take
+            config = parse_seedance2_config(target.get("seedance2_config_json"))
+            beat_num = int(target["beat_number"])
     if body.assets_only and not is_h3:
         return {"ok": False, "error": "仅使用素材（H3 Shots）需要选择 MiniMax H3 模型"}
     if body.assets_only:

@@ -17,6 +17,9 @@ pytestmark = pytest.mark.m09
 
 @dataclass
 class DummySqliteStore:
+    async def list_h3_takes(self, episode: int):
+        return []
+
     beats: list[dict]
     updates: list[dict] = field(default_factory=list)
     characters: list[dict] = field(default_factory=list)

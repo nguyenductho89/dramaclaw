@@ -229,6 +229,9 @@ async def _run_single_video_async(
         generate_kwargs["egress_context"] = egress_context
     if model_references:
         generate_kwargs["references"] = model_references
+    if config.get("segments"):
+        # A multishot H3 take: one prompt per segment, rendered one after the other by the gateway.
+        generate_kwargs["processing_metadata"] = {"segments": config["segments"]}
     if config.get("audio_setting"):
         generate_kwargs["audio_setting"] = str(config["audio_setting"])
     if is_seedance2_backend:
@@ -475,6 +478,8 @@ def run_compose_episode(
     beats = list(payload.get("beats") or [])
     resolution = str(payload.get("resolution") or "720x1280")
     add_subtitles = bool(payload.get("add_subtitles"))
+    take_anchors = {int(n) for n in payload.get("take_anchors") or []}
+    take_members = {int(n) for n in payload.get("take_members") or []}
     manager = get_task_manager()
     paths = PathResolver(output_dir, episode)
     final_dir = Path(output_dir) / "videos" / "episodes"
@@ -516,6 +521,8 @@ def run_compose_episode(
         for index, beat in enumerate(beats):
             check_cancel()
             beat_num = int(beat.get("beat_number") or index + 1)
+            if beat_num in take_members:
+                continue  # rendered inside the clip of its take, even if an older clip of its own is still on disk
             video_path = paths.video(beat_num)
             audio_path = paths.audio(beat_num)
             if not video_path.exists():
@@ -551,7 +558,7 @@ def run_compose_episode(
             )
             cmd = ["ffmpeg", "-y", "-i", str(video_path)]
             has_embedded_audio = False
-            if audio_path.exists():
+            if audio_path.exists() and beat_num not in take_anchors:
                 cmd.extend(["-i", str(audio_path)])
                 cmd.extend(
                     [

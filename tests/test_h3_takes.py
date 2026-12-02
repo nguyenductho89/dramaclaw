@@ -121,3 +121,94 @@ async def test_takes_are_stored_per_episode_and_replaced(tmp_path):
         assert await store.list_h3_takes(1) == []
     finally:
         await store.close()
+
+
+# ── take beat, composer, references, export ──────────────────────────────────
+
+import json  # noqa: E402
+
+from novelvideo.seedance2_i2v import h3_prompt  # noqa: E402
+from novelvideo.seedance2_i2v.h3_takes import resolve_take_beat, segment_beat, take_beat, take_for_beat  # noqa: E402
+
+
+def _take_fixture(count=10, **kw):
+    beats = [_beat(n, speech="Hello there, is anyone here?" if n == 3 else "", **kw) for n in range(1, count + 1)]
+    for beat in beats:
+        beat["visual_description"] = f"{{{{Maya}}}} does thing {beat['beat_number']}."
+    take = plan_h3_takes(beats, "en")[0]
+    return beats, take
+
+
+def test_take_beat_unions_cast_and_segment_beat_lists_its_shots():
+    beats, take = _take_fixture(ids=("Maya",))
+    beats[4]["detected_identities"] = ["Maya", "Ben"]
+    beat = take_beat(take.to_dict(), beats)
+    assert beat["detected_identities"] == ["Maya", "Ben"] and beat["take"]["engine"] == "multishot"
+    segment = segment_beat(beat, 0)
+    assert [s["beat_number"] for s in segment["shots"]] == take.segments[0]
+    assert segment["take_segment"] == {"index": 1, "count": len(take.segments), "seconds": take.seconds}
+    assert "Hello there" in segment["narration_segment"] and "take" not in segment
+
+
+def test_composer_task_carries_one_entry_per_shot_and_the_segment_position():
+    beats, take = _take_fixture()
+    segment = segment_beat(take_beat(take.to_dict(), beats), 1)
+    task = h3_prompt.build_h3_prompt_composer_task(
+        mode="multimodal_reference", beat=segment, assets=[], text_overlay=None, prompt_guidance="",
+        draft_prompt="", duration=take.seconds)
+    payload = json.loads(task[task.index("{\n"):])
+    assert [s["shot"] for s in payload["shots"]] == list(range(1, len(take.segments[1]) + 1))
+    assert payload["take_segment"]["index"] == 2
+
+
+def test_system_prompt_has_the_take_and_realism_rules():
+    prompt = h3_prompt.H3_COMPOSER_SYSTEM_PROMPT
+    assert "exactly one [Shot N] per entry of shots" in prompt and "take_segment" in prompt
+    assert "natural real-time speed" in prompt and "the location lights everyone" in prompt
+
+
+def test_draft_of_a_segment_has_one_valid_shot_per_beat():
+    beats, take = _take_fixture()
+    segment = segment_beat(take_beat(take.to_dict(), beats), 0)
+    draft = h3_prompt.build_h3_prompt_draft(
+        mode="multimodal_reference", beat=segment, assets=[], text_overlay=None, duration=take.seconds)
+    h3_prompt.validate_h3_prompt(draft, n_pictures=0, n_audios=0, duration=h3_prompt.h3_effective_duration(take.seconds))
+    assert draft.count("[Shot ") == len(take.segments[0])
+    assert "At 00:" in draft
+
+
+def test_short_segments_are_asked_for_fewer_words():
+    assert h3_prompt.h3_description_words(None) == (350, 500)
+    assert h3_prompt.h3_description_words(14) == (350, 500)
+    assert h3_prompt.h3_description_words(4) == (140, 200)
+
+
+@pytest.mark.asyncio
+async def test_resolve_take_beat_finds_the_take_and_the_beat_after_it():
+    beats = [_beat(n) for n in range(1, 4)] + [_beat(4, scene="Train Car")]
+
+    class Store:
+        async def list_h3_takes(self, episode):
+            return [t.to_dict() for t in plan_h3_takes(beats, "en")]
+
+    beat, after = await resolve_take_beat(Store(), 1, beats, 2)
+    assert beat["beat_number"] == 1 and beat["take"]["beats"] == [1, 2, 3] and after["beat_number"] == 4
+    assert await resolve_take_beat(type("S", (), {"list_h3_takes": lambda *_: _empty()})(), 1, beats, 2) is None
+    assert take_for_beat([], 1) is None
+
+
+async def _empty():
+    return []
+
+
+@pytest.mark.asyncio
+async def test_srt_times_the_beats_of_a_take_inside_its_clip(tmp_path):
+    from novelvideo.export.episode_export import build_srt_content
+
+    beats = [{**_beat(n), "narration_segment": f"line {n}"} for n in (1, 2, 3)]
+    takes = [t.to_dict() for t in plan_h3_takes(beats, "en")]
+    srt = await build_srt_content(tmp_path, 1, beats, takes)
+    clip = takes[0]["seconds"] * len(takes[0]["segments"])
+    last_end = srt.strip().split("\n")[-2].split(" --> ")[1]
+    assert last_end.startswith("00:00:") and abs(float(last_end[6:].replace(",", ".")) - clip) < 0.01
+    assert srt.count(" --> ") == 3

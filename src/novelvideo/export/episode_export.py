@@ -17,15 +17,45 @@ def format_srt_time(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
 
 
-async def build_srt_content(project_dir: Path, episode: int, beats: list[dict]) -> str:
+async def build_srt_content(
+    project_dir: Path,
+    episode: int,
+    beats: list[dict],
+    takes: list[dict] | None = None,
+) -> str:
+    """Subtitles in beat order. A beat inside a multi-beat H3 take is timed inside the take's clip: the take's
+    beats share the clip length in proportion to the time each needs, so the subtitles follow the video."""
     audio_dir = project_dir / "audio" / f"ep{episode:03d}"
+    in_take: dict[int, dict] = {}
+    for take in takes or []:
+        if len(take.get("beats") or []) > 1:
+            for number in take["beats"]:
+                in_take[int(number)] = take
     srt_lines: list[str] = []
     current_time = 0.0
     seq = 0
+    clip_start: dict[int, float] = {}
 
     for index, beat in enumerate(beats, 1):
         beat_num = beat.get("beat_number", index)
         narration = beat.get("narration_segment", "")
+        take = in_take.get(int(beat_num))
+        if take is not None:
+            from novelvideo.seedance2_i2v.h3_takes import beat_seconds
+
+            if take["anchor"] not in clip_start:
+                clip_start[take["anchor"]] = current_time
+                current_time += float(take["seconds"]) * len(take["segments"])
+            members = [b for b in beats if int(b.get("beat_number", 0)) in take["beats"]]
+            need = {int(b["beat_number"]): beat_seconds(b) for b in members}
+            scale = float(take["seconds"]) * len(take["segments"]) / sum(need.values())
+            offset = sum(need[n] for n in take["beats"] if n < int(beat_num)) * scale
+            start = clip_start[take["anchor"]] + offset
+            end = start + need[int(beat_num)] * scale
+            if narration:
+                seq += 1
+                srt_lines += [f"{seq}", f"{format_srt_time(start)} --> {format_srt_time(end)}", narration, ""]
+            continue
         if not narration:
             continue
 

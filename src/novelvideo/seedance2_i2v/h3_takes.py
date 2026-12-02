@@ -224,3 +224,79 @@ async def refresh_h3_takes(store: Any, episode_number: int, language: AssetLangu
     takes = plan_h3_takes(beats, language)
     await store.replace_h3_takes(episode_number, [take.to_dict() for take in takes])
     return takes
+
+
+def take_for_beat(takes: list[dict[str, Any]], beat_number: int) -> dict[str, Any] | None:
+    """The stored take that contains the beat, or None when the episode has no plan (or the beat is outside it)."""
+    return next((t for t in takes if int(beat_number) in (t.get("beats") or [])), None)
+
+
+def _union(beats: list[dict[str, Any]], key: str) -> list[str]:
+    seen: list[str] = []
+    for beat in beats:
+        for value in beat.get(key) or []:
+            if value not in seen:
+                seen.append(value)
+    return seen
+
+
+def take_beat(take: dict[str, Any], beats: list[dict[str, Any]]) -> dict[str, Any]:
+    """One beat dict that stands for the whole take: the anchor beat's fields, the union of identities and props, and
+    ``take`` with the segments and, per beat, what it shows and says. Everything downstream (assets, composer, status)
+    works on this dict exactly as on a single beat."""
+    by_number = {int(b["beat_number"]): b for b in beats}
+    members = [by_number[n] for n in take["beats"] if n in by_number]
+    anchor = dict(by_number[take["anchor"]])
+    info = {
+        "anchor": take["anchor"],
+        "beats": list(take["beats"]),
+        "segments": [list(s) for s in take["segments"]],
+        "seconds": take["seconds"],
+        "engine": take["engine"],
+        "kind": take.get("kind", "continuous"),
+        "note": take.get("note", ""),
+        "split_reason": take.get("split_reason", ""),
+        "shots": {
+            n: {
+                "visual_description": by_number[n].get("visual_description") or "",
+                "spoken": _beat_spoken_text(by_number[n]),
+                "audio_type": by_number[n].get("audio_type") or "",
+                "speaker": by_number[n].get("speaker") or "",
+            }
+            for n in take["beats"]
+            if n in by_number
+        },
+    }
+    anchor["take"] = info
+    anchor["detected_identities"] = _union(members, "detected_identities")
+    anchor["detected_props"] = _union(members, "detected_props")
+    return anchor
+
+
+def segment_beat(beat: dict[str, Any], index: int) -> dict[str, Any]:
+    """The take beat narrowed to one segment: its beats become ``shots`` (one [Shot N] each, in order), its spoken
+    lines are joined for the length estimate and the draft, and ``take_segment`` tells the composer where it sits."""
+    info = beat["take"]
+    numbers = info["segments"][index]
+    shots = [{"beat_number": n, **info["shots"][n]} for n in numbers if n in info["shots"]]
+    narrated = " ".join(s["spoken"] for s in shots if s["spoken"])
+    out = {k: v for k, v in beat.items() if k != "take"}
+    out["visual_description"] = " ".join(s["visual_description"] for s in shots if s["visual_description"])
+    out["narration_segment"] = narrated
+    out["shots"] = shots
+    out["take_segment"] = {"index": index + 1, "count": len(info["segments"]), "seconds": info["seconds"]}
+    return out
+
+
+async def resolve_take_beat(
+    store: Any, episode_number: int, beats: list[dict[str, Any]], beat_number: int
+) -> tuple[dict[str, Any], dict[str, Any] | None] | None:
+    """The take beat that contains ``beat_number`` and the beat after the take, or None when the episode has no take
+    plan or the beat is not in it (the caller then works on the single beat as before)."""
+    take = take_for_beat(await store.list_h3_takes(episode_number), beat_number)
+    if take is None:
+        return None
+    ordered = sorted(int(b["beat_number"]) for b in beats)
+    after = next((n for n in ordered if n > max(take["beats"])), None)
+    nxt = next((b for b in beats if after is not None and int(b["beat_number"]) == after), None)
+    return take_beat(take, beats), nxt

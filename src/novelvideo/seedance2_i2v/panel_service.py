@@ -41,9 +41,11 @@ from novelvideo.seedance2_i2v.h3_prompt import (
     generate_h3_prompt,
     h3_min_duration,
     h3_reference_label,
+    limit_h3_images,
     review_h3_prompt,
     select_h3_reference_assets,
 )
+from novelvideo.seedance2_i2v.h3_takes import MULTISHOT_MAX_REFERENCES, segment_beat
 from novelvideo.seedance2_i2v.models import (
     SEEDANCE2_PROMPT_GUIDANCE_TEMPLATE_KEYS,
     Seedance2I2VMode,
@@ -298,6 +300,18 @@ def _prepare_seedance2_prompt_guidance_template(
     return saved_json
 
 
+SEGMENT_SEPARATOR = "\n\n---\n\n"  # between the prompts of the segments of a multishot take
+
+
+def _is_multishot(beat: dict[str, Any]) -> bool:
+    return (beat.get("take") or {}).get("engine") == "multishot"
+
+
+def _limit_take_assets(assets: list[Any], beat: dict[str, Any]) -> list[Any]:
+    """A multishot take shares three reference pictures between its segments."""
+    return limit_h3_images(assets, MULTISHOT_MAX_REFERENCES) if _is_multishot(beat) else assets
+
+
 async def _h3_scene_description(
     store: Any, assets: list[Any], language: AssetLanguage
 ) -> tuple[str, str]:
@@ -358,8 +372,9 @@ async def generate_seedance2_prompt_for_panel(
         next_beat=next_beat,
         prop_menu=prop_menu,
         include_render=not config.h3_assets_only,
-        include_scene_reverse=bool(video_backend),
+        include_scene_reverse=bool(video_backend) and not _is_multishot(beat),
     )
+    assets = _limit_take_assets(assets, beat)
     _append_seedance2_user_reference_assets(assets, config)
     initial_prompt = _seedance2_initial_prompt(beat)
     reference_prompt = str(
@@ -371,6 +386,8 @@ async def generate_seedance2_prompt_for_panel(
     output_language = language or project_asset_language(state_dir)
     if video_backend:
         config.duration = max(config.duration, h3_min_duration(prompt_beat, output_language))
+    if video_backend and beat.get("take"):
+        config.duration = int(beat["take"]["seconds"])  # every segment of a take has this length
     inputs_hash = _seedance2_prompt_inputs_hash(
         config=config,
         beat=prompt_beat,
@@ -390,19 +407,24 @@ async def generate_seedance2_prompt_for_panel(
                 replace(asset, fallback_text=scene_text) if asset.key == scene_key else asset
                 for asset in assets
             ]
-        result = await generate_h3_prompt(
-            mode=config.mode,
-            beat=prompt_beat,
-            assets=assets,
-            text_overlay=config.text_overlay,
-            prompt_guidance=config.prompt_guidance,
-            prompt_guidance_template_keys=config.prompt_guidance_template_keys,
-            duration=config.duration,
-            request_params=request_params,
-            manual_prompt_reference=reference_prompt,
-            composer=composer,
-            language=output_language,
-        )
+        if beat.get("take"):
+            result = await _generate_take_prompt(
+                prompt_beat, assets, config, request_params, composer, output_language
+            )
+        else:
+            result = await generate_h3_prompt(
+                mode=config.mode,
+                beat=prompt_beat,
+                assets=assets,
+                text_overlay=config.text_overlay,
+                prompt_guidance=config.prompt_guidance,
+                prompt_guidance_template_keys=config.prompt_guidance_template_keys,
+                duration=config.duration,
+                request_params=request_params,
+                manual_prompt_reference=reference_prompt,
+                composer=composer,
+                language=output_language,
+            )
     else:
         result = await generate_seedance2_prompt(
             mode=config.mode,
@@ -436,6 +458,42 @@ async def generate_seedance2_prompt_for_panel(
         seedance2_config_json=saved_json,
     )
     return saved_json
+
+
+async def _generate_take_prompt(
+    beat: dict[str, Any],
+    assets: list[Any],
+    config: Any,
+    request_params: dict[str, Any],
+    composer: Any,
+    language: AssetLanguage,
+):
+    """One prompt per segment of the take, joined into the saved prompt; the references are the same for all."""
+    from novelvideo.seedance2_i2v.prompt import Seedance2PromptGeneration
+
+    results = []
+    for index in range(len(beat["take"]["segments"])):
+        results.append(
+            await generate_h3_prompt(
+                mode=config.mode,
+                beat=segment_beat(beat, index),
+                assets=assets,
+                text_overlay=config.text_overlay if index == 0 else {},
+                prompt_guidance=config.prompt_guidance,
+                prompt_guidance_template_keys=config.prompt_guidance_template_keys,
+                duration=config.duration,
+                request_params=request_params,
+                manual_prompt_reference="",
+                composer=composer,
+                language=language,
+            )
+        )
+    return Seedance2PromptGeneration(
+        prompt=SEGMENT_SEPARATOR.join(r.prompt for r in results),
+        used_ai=all(r.used_ai for r in results),
+        draft_prompt=SEGMENT_SEPARATOR.join(r.draft_prompt for r in results),
+        error=next((r.error for r in results if r.error), ""),
+    )
 
 
 def prepare_h3_beat_request(
@@ -472,8 +530,9 @@ def prepare_h3_beat_request(
         next_beat=next_beat,
         prop_menu=prop_menu,
         include_render=not config.h3_assets_only,
-        include_scene_reverse=True,
+        include_scene_reverse=not _is_multishot(beat),
     )
+    assets = _limit_take_assets(assets, beat)
     _append_seedance2_user_reference_assets(assets, config)
     if review_h3_prompt(final_prompt, assets):
         raise ValueError("H3 提示词引用了不会发送的参考素材，请重新生成或修改提示词")
@@ -481,17 +540,32 @@ def prepare_h3_beat_request(
     if not images:
         raise ValueError("MiniMax H3 需要至少一张参考图")
     config.final_prompt = final_prompt
-    config.duration = min(
-        max(
-            int(math.ceil(float(config.duration or duration or H3_MIN_SECONDS))),
-            h3_min_duration(beat, project_asset_language(state_dir)),
-        ),
-        H3_MAX_SECONDS,
-    )
+    take = beat.get("take")
+    if take:
+        config.duration = int(take["seconds"])
+    else:
+        config.duration = min(
+            max(
+                int(math.ceil(float(config.duration or duration or H3_MIN_SECONDS))),
+                h3_min_duration(beat, project_asset_language(state_dir)),
+            ),
+            H3_MAX_SECONDS,
+        )
     chosen_ratio = str(ratio or config.ratio or "").strip()
     config.ratio = chosen_ratio if chosen_ratio in H3_RATIO_OPTIONS else "16:9"
+    segments: list[dict[str, Any]] = []
+    if _is_multishot(beat):
+        prompts = [p.strip() for p in re.split(r"(?m)^---\s*$", final_prompt) if p.strip()]
+        if len(prompts) != len(take["segments"]):
+            raise ValueError(
+                f"The take has {len(take['segments'])} segments but the saved prompt has {len(prompts)}: generate the prompt again"
+            )
+        if len(images) > MULTISHOT_MAX_REFERENCES:
+            raise ValueError(f"A multishot take sends at most {MULTISHOT_MAX_REFERENCES} reference pictures")
+        segments = [{"prompt": p, "seconds": config.duration} for p in prompts]
     return {
         "prompt": final_prompt,
+        "segments": segments,
         "duration": config.duration,
         "ratio": config.ratio,
         "references": [
@@ -996,6 +1070,8 @@ def build_seedance2_video_panel_state(
         beat=beat,
     )
     duration = max(int(config.duration or 4), duration_floor)
+    if beat.get("take"):
+        duration = duration_floor = int(beat["take"]["seconds"])
     assets = build_seedance2_project_assets(
         project_output=project_dir,
         episode=episode,
@@ -1006,8 +1082,9 @@ def build_seedance2_video_panel_state(
         prop_menu=prop_menu,
         state_dir=state_dir,
         include_render=not assets_only,
-        include_scene_reverse=assets_only,
+        include_scene_reverse=assets_only and not _is_multishot(beat),
     )
+    assets = _limit_take_assets(assets, beat)
     _append_seedance2_user_reference_assets(assets, config)
     prompt_source = config.prompt_source or "saved"
     final_prompt = config.final_prompt

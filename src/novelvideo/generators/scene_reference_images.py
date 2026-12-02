@@ -493,20 +493,36 @@ def _reverse_master_prompt(
     back_text = scene_heading_body(
         build_scene_effective_prompt(scene, base_scene, language=terms.language), "背面"
     )
-    view_block = ""
-    if has_master_reference and back_text:
-        view_block = f"""
-THE VIEW SHOWS (none of this is visible in REFERENCE 1):
-{back_text}
-Everything visible in REFERENCE 1 is now behind the camera and must not appear in this image.
-"""
+    if has_master_reference:
+        # Short on purpose: the long contract below makes Qwen-Image copy the master (measured 2026-12-02,
+        # every scene came back as the master or its mirror image); roles, the turn and what the back shows
+        # are what produced a real opposite view.
+        header, _, description = scene_block.partition("SCENE DESCRIPTION:")
+        shows = back_text or description.strip()
+        return f"""Generate ONE reverse-angle establishing image of the SAME {location_word}.
 
+{header.strip()}
+
+INPUT IMAGE:
+- REFERENCE 1 = the scene's FRONT-FACING master establishing view of this {space_word}.
+- Use REFERENCE 1 only as the visual reference of one location: take its art style, materials,
+  color palette, lighting and time of day from it, and do not reproduce its composition.
+
+VIEW:
+- The camera stands at the same spot as in REFERENCE 1 and is turned 180 degrees to face the
+  {back_word}, so everything visible in REFERENCE 1 is now behind the camera and must not appear.
+- The view shows this part of the {space_word}, which REFERENCE 1 does not show:
+{shows}
+
+REQUIREMENTS:
+- Eye-level wide rectilinear view, 16:9, one single finished image. No people, no readable text,
+  no fisheye, no panorama unwrap, no collage.
+""".strip()
     return f"""Generate ONE reverse-angle establishing image of the SAME {location_word}.
 
 This is the reverse view of REFERENCE 1: stand where REFERENCE 1's camera stood, then
 yaw-rotate 180 degrees to face the {back_word}. The two views are the SAME {space_word}
 at the SAME moment, sharing identical light, identical materials, identical fixtures.
-{view_block}
 {input_block}
 
 {style_block}

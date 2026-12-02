@@ -50,10 +50,11 @@ def test_reverse_prompt_leads_with_what_the_back_shows():
         environment_prompt="FRONT: a stair going up. BACK: a tiled archway to the platform.",
     )
     prompt = build_scene_reference_prompt("reverse_master", scene, has_master_reference=True, language="en")
-    assert "THE VIEW SHOWS" in prompt and "a tiled archway to the platform" in prompt
-    assert "must not appear" in prompt
+    assert "The view shows this part" in prompt and "a tiled archway to the platform" in prompt
+    assert "must not appear" in prompt and "STRICT STYLE LOCK" not in prompt
+    assert len(prompt.split()) < 200
     without_ref = build_scene_reference_prompt("reverse_master", scene, has_master_reference=False, language="en")
-    assert "THE VIEW SHOWS" not in without_ref
+    assert "The view shows this part" not in without_ref
 
 
 def test_reverse_master_that_repeats_the_master_is_discarded(monkeypatch, tmp_path):
@@ -68,7 +69,7 @@ def test_reverse_master_that_repeats_the_master_is_discarded(monkeypatch, tmp_pa
     monkeypatch.setattr(scene_reference_images, "_call_newapi_image_api", fake_call)
     monkeypatch.setattr(scene_reference_images, "SCENE_REVERSE_MASTER_IMAGE_PROVIDER", "newapi")
     monkeypatch.setattr(scene_reference_images, "SCENE_REVERSE_MASTER_IMAGE_MODEL", "m")
-    from tests.test_newapi_image_gateway import _isolate_settings_db, _patch_scene_newapi_gateway
+    from test_newapi_image_gateway import _isolate_settings_db, _patch_scene_newapi_gateway
 
     _isolate_settings_db(monkeypatch, tmp_path)
     _patch_scene_newapi_gateway(monkeypatch)

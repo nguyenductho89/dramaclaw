@@ -18,11 +18,13 @@ logger = logging.getLogger(__name__)
 
 BACK_VIEW_PROMPT = (
     "You are looking at the master view of ONE location: the camera stands at one spot and faces one way. "
-    "Write, in English, what the camera would see if it stayed at the same spot and turned 180 degrees. "
-    "Use the scene facts below for what exists in the location and what the picture shows for materials and "
-    "light. Describe only the part of the location that is NOT visible in the picture: concrete architecture, "
-    "openings, fixtures and floor, 2 or 3 sentences, nothing that the picture already shows, no people, no "
-    "story. Answer as JSON with the single key behind.\n\nSCENE FACTS:\n"
+    "First say where the camera stands in the structure and which way it faces, using only the picture "
+    "(for example at one end of a corridor looking along it, or at one end of a staircase looking up or down it). "
+    "Then write what the same camera would see after turning 180 degrees at the same spot: the opposite end or "
+    "side of that structure, never the thing the camera faces now. Use the scene facts below for what exists in "
+    "the location and the picture for materials and light. 2 or 3 sentences of concrete architecture, openings, "
+    "fixtures and floor, nothing the picture already shows, no people, no story. "
+    "Answer in English as JSON with the keys facing and behind.\n\nSCENE FACTS:\n"
 )
 _cache: dict[tuple[str, int, int, str], str] = {}
 

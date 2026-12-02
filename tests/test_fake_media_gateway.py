@@ -470,3 +470,10 @@ def test_text_passthrough_rewrites_dc_aliases_only_when_configured(
         c.post("/v1/chat/completions", json={"model": sent, "messages": []})
 
     assert seen == {"model": forwarded}
+
+
+def test_address_images_uses_qwen_image_numbers():
+    text = qwen_graph.address_images("Use REFERENCE 1's style; REFERENCE 2 is a prop.", 2)
+    assert text.startswith("<image1> is a blank grey canvas")
+    assert "<image2>'s style" in text and "<image3> is a prop" in text and "REFERENCE" not in text
+    assert qwen_graph.address_images("a cat", 0) == "a cat"

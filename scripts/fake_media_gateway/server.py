@@ -210,7 +210,7 @@ def create_app(
         try:
             canvas = await comfy.upload(f"canvas_{uuid.uuid4().hex[:8]}.png", qwen_graph.canvas_png(ratio))
             names = [canvas, *await _upload_refs(comfy, refs, f"ref_{uuid.uuid4().hex[:8]}")]
-            graph = qwen_graph.compose_graph(prompt, names, random.randrange(2**32))
+            graph = qwen_graph.compose_graph(qwen_graph.address_images(prompt, len(refs)), names, random.randrange(2**32))
             data = await comfy.render_image(graph)
         except RequestError:
             raise

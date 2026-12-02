@@ -761,3 +761,63 @@ def test_adds_picture_is_described_in_both_schemas_and_rules():
     assert "attaches it to the previous beat" in LiteralBeatMetaOutputEN.model_fields["adds_picture"].description
     assert "adds_picture" in LITERAL_SCRIPT_PROMPT and "adds_picture" in LITERAL_SCRIPT_PROMPT_EN
     assert '"No one answers."' in LITERAL_SCRIPT_PROMPT_EN and "也一样" in LITERAL_SCRIPT_PROMPT
+
+
+def test_new_sentences_drops_what_the_previous_beat_already_says():
+    from novelvideo.workflows.literal_script_writing import new_sentences, picture_overlap
+
+    previous = "The empty platform lies deserted at night, no one in sight."
+    assert new_sentences(previous, "The deserted empty platform at night, no one in sight. A cold draft stirs dust.") == (
+        "A cold draft stirs dust."
+    )
+    assert picture_overlap("Edith looks at Maya and speaks.", "Maya looks at Edith, puzzled, as she speaks.") >= 0.5
+    assert picture_overlap("{{Maya}} checks her [[phone]].", "Rain falls on the empty street.") == 0.0
+
+
+@pytest.mark.asyncio
+async def test_a_beat_that_repeats_the_previous_picture_is_asked_for_once_more(monkeypatch):
+    script, agent = await _run_literal(
+        monkeypatch,
+        [
+            _literal_output("Edith looks at Maya and speaks.", dialogue_speaker="Edith"),
+            _literal_output("Edith looks at Maya and speaks calmly.", dialogue_speaker="Edith"),
+            _literal_output("Tight on Edith's folded hands, her thumb tracing the paper edge.", dialogue_speaker="Edith"),
+            _literal_output("Maya turns her face to the window.", dialogue_speaker="Maya"),
+        ],
+        ["EDITH: Sit down.", "EDITH: Please.", "MAYA: No."],
+    )
+
+    assert agent.calls == 4 and agent.outcomes == []
+    assert len(script.beats) == 3
+    assert "Correction" in agent.prompts[2] and "Correction" not in agent.prompts[3]
+    assert script.beats[1].visual_description.startswith("Tight on Edith's folded hands")
+
+
+@pytest.mark.asyncio
+async def test_a_line_that_puts_the_picture_in_another_scene_moves_the_beat(monkeypatch):
+    store = _LiteralRunStore()
+    store.episode.scene_menu = [
+        SimpleNamespace(scene_id="Room", base_scene_id="", variant_id="", time_of_day=""),
+        SimpleNamespace(scene_id="Train", base_scene_id="", variant_id="", time_of_day=""),
+    ]
+    inside = _literal_output("A woman stands inside the train carriage.")
+    inside.scene_id = "Train"
+    agent = _SequencedLiteralAgent([_literal_output("Maya waits on the empty street."), inside])
+    monkeypatch.setattr(LiteralScriptWritingWorkflow, "agent", property(lambda _workflow: agent))
+    workflow = LiteralScriptWritingWorkflow(cognee_store=store, sqlite_store=store)
+
+    script = await workflow.run(
+        episode_num=1,
+        source_text="SCENE 1 - ROOM\nLocation: Room\nMaya waits.\nA woman stands inside the train.",
+    )
+
+    assert [beat.scene_ref.scene_id for beat in script.beats] == ["Room", "Train"]
+    assert "Other scenes of this episode" in agent.prompts[0] and "`Train`" in agent.prompts[0]
+
+
+def test_the_rules_ask_for_a_different_framing_and_for_other_scenes():
+    from novelvideo.workflows.literal_script_writing import LITERAL_SCRIPT_PROMPT, LITERAL_SCRIPT_PROMPT_EN
+
+    assert "must look different from the previous beat" in LITERAL_SCRIPT_PROMPT_EN
+    assert "inside another location" in LITERAL_SCRIPT_PROMPT_EN
+    assert "与本场次上一拍看起来不同" in LITERAL_SCRIPT_PROMPT and "另一个地点" in LITERAL_SCRIPT_PROMPT

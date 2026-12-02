@@ -192,6 +192,39 @@ class SceneLineContext:
 
 # Lines that only add a sound or an absence ride on the previous beat, but not forever: a beat has to stay one moment.
 MAX_LINES_MERGED_INTO_A_BEAT = 2
+# Two consecutive beats whose pictures share about half their content words are one clip twice
+# (measured on Maya ep 1: the closest accepted pairs were 0.67 and 0.57, the pairs worth keeping apart 0.36 and below).
+SIMILAR_PICTURE_THRESHOLD = 0.5
+_MARKER_RE = re.compile(r"\{\{.*?\}\}|\[\[.*?\]\]")
+_WORD_RE = re.compile(r"[a-z]{4,}")
+_SENTENCE_RE = re.compile(r"(?<=[.!?。！？])\s*")
+
+
+def _content_words(text: str) -> set[str]:
+    return set(_WORD_RE.findall(_MARKER_RE.sub(" ", str(text or "").lower())))
+
+
+def picture_overlap(first: str, second: str) -> float:
+    """Share of content words two picture descriptions have in common (0 to 1); 0 for non-English text."""
+
+    a, b = _content_words(first), _content_words(second)
+    return len(a & b) / len(a | b) if a and b else 0.0
+
+
+def new_sentences(previous: str, text: str) -> str:
+    """The sentences of ``text`` that do not restate a sentence of ``previous``."""
+
+    known = [_content_words(item) for item in _SENTENCE_RE.split(previous) if item.strip()]
+    kept = []
+    for sentence in (item.strip() for item in _SENTENCE_RE.split(text)):
+        words = _content_words(sentence)
+        if sentence and not any(
+            words and other and len(words & other) / len(words | other) >= SIMILAR_PICTURE_THRESHOLD for other in known
+        ):
+            kept.append(sentence)
+    return " ".join(kept)
+
+
 _ENGLISH_ALTERNATIVE_RE = re.compile(r"\beither\b.{0,80}\bor\b|\balternatively\b", re.IGNORECASE)
 
 
@@ -394,6 +427,9 @@ Your task is not to rewrite the episode but to fill in the 2.0 beat metadata str
 - Decide adds_picture by one test: after this line, would the picture of the previous beat of this scene look different (a new action, a changed pose or gaze, a new object or screen, a new place)? If not, set adds_picture to false. Typical false lines: a sound or silence ("Her footsteps echo through the empty stairwell."), an absence or non-event ("No one answers.", "Nothing happens."), a mood ("The air feels cold."), something off screen. Typical true lines: "She looks up at the station clock." (new gaze), "Maya checks her phone." (new action and object), "The clock reads 12:03 AM." (new screen)
 - For a false line visual_description is one short sentence stating just the sound or absence; the system attaches it to the previous beat of the same scene, also when that beat is a dialogue beat, instead of giving the line a clip of its own
 - Keep adds_picture true for the first line of a scene, for dialogue and narration lines themselves, and for any line that passes the test above. If a line that fails the test cannot be attached, show the character's visible reaction in place (listening, looking around) and never repeat the movement the previous beat already shows
+- Every beat must look different from the previous beat of this scene: change the framing, the shot size, who is in frame, the gaze or the gesture. For a dialogue line name who is in frame, the speaker's expression or gesture and where the character looks, and differ from the previous beat's; never write only "speaks". Keep the character's position and pose (standing, sitting, where) as the previous beat left them unless the line changes them
+- A line attached to the previous beat (adds_picture false) states only its new sound or absence in a few words and never restates what the previous beat already shows
+- The scene is locked, but when the line itself puts the character or the whole picture inside another location of this episode's scene list (for example the character is inside the train carriage while the locked scene is a street), choose that scene_id in the scene_id field; otherwise leave the locked scene. A place the line merely looks toward or mentions is not such a case
 - Do not write a prop or asset into the current beat early just because it is in the candidate menu; write it only when the current line's text mentions it or it is plainly visible
 - For asymmetric interactions such as grab / pin / force-feed / hand over / throttle / support / restrain, state clearly who is active and who is passive, and the geometry of the hands
 - If a field should be empty, leave it empty; do not write explanatory text such as "should theoretically be" or "the line gives none, left blank"
@@ -469,6 +505,9 @@ LITERAL_SCRIPT_PROMPT = """# 你是短剧剧本逐行分镜标注师
 - 用一个标准决定 adds_picture：这一行之后，本场次上一拍的画面会不会变得不同（新动作、姿态或视线变化、新物体或屏幕、新地点）？不会就填 false。典型 false：声音或静默（“脚步声在空荡的楼梯间回响”）、缺失或无事件（“无人回应”“什么也没发生”）、氛围（“空气很冷”）、画外事件。典型 true：“她抬头看站台的钟”（新的视线）、“Maya 查看手机”（新动作和物体）、“钟显示 12:03”（新屏幕）
 - false 的行，visual_description 只用一句短话写出声音或缺失；系统会把它并入同一场次的上一拍（上一拍是台词拍也一样），不单独成拍
 - 场次的第一行、台词行和解说行本身，以及通过上述标准的行，adds_picture 保持 true。若不通过标准的行无法并入，写成人物原地可见的反应（倾听、环顾），不要重复上一拍已有的动作
+- 每一拍都必须与本场次上一拍看起来不同：换景别、构图、入画的人、视线或动作。台词行要写清谁在画面里、说话人的表情或手势、视线朝向，并与上一拍不同，不能只写“说话”。人物的位置和姿态（站/坐、在哪里）沿用上一拍，除非当前行改变了它们
+- 并入上一拍的行（adds_picture 为 false）只用几个词写出新的声音或缺失，不要复述上一拍已有的画面
+- 场次已锁定，但当前行本身把人物或整个画面放进本集场景列表里的另一个地点时（例如场次锁定为街道，而人物在列车车厢内），请在 scene_id 字段选择那个 scene_id；否则保持锁定场次。当前行只是“看向/提到”的地方不算
 - 不要因为候选菜单里有某个道具/资产，就提前把它写进当前 beat；只有当前行文本明确出现或明确可见时才能写入
 - 对 `抓住/按住/强喂/递交/掐住/扶住/压制` 这类非对称互动，必须写清主动方/被动方和手部几何
 - 如果字段应留空，就直接留空；不要写“理论上应为”“原行未注，留空”这类解释性文字
@@ -776,6 +815,19 @@ class LiteralScriptWritingWorkflow:
                 )
             )
 
+            other_scene_ids = sorted(self._valid_scene_ids - set(current_allowed_scene_ids))
+            other_scenes_text_en = (
+                "\n\nOther scenes of this episode (choose one only when the line itself puts the character or the whole picture inside it):\n"
+                + "\n".join(f"- `{sid}`" for sid in other_scene_ids)
+                if other_scene_ids
+                else ""
+            )
+            other_scenes_text_zh = (
+                "\n\n本集其他场景（仅当当前行本身把人物或整个画面放进该地点时才选）:\n"
+                + "\n".join(f"- `{sid}`" for sid in other_scene_ids)
+                if other_scene_ids
+                else ""
+            )
             scene_id_fallback_section = ""
             if english and current_scene_id and current_allowed_scene_ids:
                 scene_id_fallback_section = (
@@ -785,6 +837,7 @@ class LiteralScriptWritingWorkflow:
                     + "\n".join(
                         f"- `{sid}`" for sid in sorted(current_allowed_scene_ids)
                     )
+                    + other_scenes_text_en
                 )
             elif english and self._valid_scene_ids:
                 scene_id_fallback_section = (
@@ -801,6 +854,7 @@ class LiteralScriptWritingWorkflow:
                     + "\n".join(
                         f"- `{sid}`" for sid in sorted(current_allowed_scene_ids)
                     )
+                    + other_scenes_text_zh
                 )
             elif self._valid_scene_ids:
                 scene_id_fallback_section = (
@@ -962,6 +1016,32 @@ Fill in the beat metadata for the current script line of episode {episode_num}.
                 output = self._build_placeholder_line_metadata()
                 degraded = True
                 content_filtered = True
+            if (
+                not degraded
+                and not content_filtered
+                and output.adds_picture
+                and prev_beat_picture
+                and picture_overlap(prev_beat_picture, output.visual_description) >= SIMILAR_PICTURE_THRESHOLD
+            ):
+                # The model wrote the previous beat's picture again; ask once for a different framing.
+                retry_note = (
+                    "\n## Correction\nThe picture you wrote repeats the previous beat's picture. Rewrite visual_description "
+                    "with a different framing, shot size, gaze or gesture while keeping the character's position and what the line says."
+                    if english
+                    else "\n## 修正\n你写的画面与上一拍重复。请重写 visual_description：换景别、构图、视线或手势，保持人物位置和本行内容。"
+                )
+                try:
+                    output, retried_degraded = await self._run_line_metadata_with_resilience(
+                        prompt=prompt + retry_note,
+                        raw_line=raw_line,
+                        content_index=content_index,
+                        total=total,
+                        log=log,
+                        carried=[raw_line, prev_beat_picture],
+                    )
+                    degraded = degraded or retried_degraded
+                except ContentFilterError:
+                    pass
             if degraded:
                 self.last_degraded_lines.append(content_index)
 
@@ -970,6 +1050,12 @@ Fill in the beat metadata for the current script line of episode {episode_num}.
             if resolved_scene_id:
                 if llm_scene_id and llm_scene_id in current_allowed_scene_ids:
                     resolved_scene_id = llm_scene_id
+                elif llm_scene_id and llm_scene_id in self._valid_scene_ids:
+                    resolved_scene_id = llm_scene_id
+                    log(
+                        f"[Literal] beat {len(beats) + 1} placed in another scene `{llm_scene_id}` "
+                        f"(locked scene `{current_scene_id}`)"
+                    )
                 elif llm_scene_id and llm_scene_id != current_scene_id:
                     log(
                         f"[Literal][WARN] beat {len(beats) + 1} scene_id `{llm_scene_id}` "
@@ -1022,7 +1108,9 @@ Fill in the beat metadata for the current script line of episode {episode_num}.
             ):
                 # A line that only adds a sound, a silence or an absence rides on the beat before it:
                 # a clip of its own repeated that beat's picture (measured on Maya ep 1 beats 1-2).
-                beats[-1].visual_description = f"{beats[-1].visual_description} {visual_description}".strip()
+                beats[-1].visual_description = (
+                    f"{beats[-1].visual_description} {new_sentences(beats[-1].visual_description, visual_description)}"
+                ).strip()
                 merged_into_last += 1
                 log(f"[Literal] 行 {content_index}/{total} 并入 beat {len(beats)}（无新画面）")  # i18n-exempt
             else:

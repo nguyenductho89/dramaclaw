@@ -256,8 +256,10 @@ def take_beat(take: dict[str, Any], beats: list[dict[str, Any]]) -> dict[str, An
         "kind": take.get("kind", "continuous"),
         "note": take.get("note", ""),
         "split_reason": take.get("split_reason", ""),
-        "shots": {
-            n: {
+        # A list, not a dict keyed by beat number: task envelopes only allow string keys.
+        "shots": [
+            {
+                "beat_number": n,
                 "visual_description": by_number[n].get("visual_description") or "",
                 "spoken": _beat_spoken_text(by_number[n]),
                 "audio_type": by_number[n].get("audio_type") or "",
@@ -265,7 +267,7 @@ def take_beat(take: dict[str, Any], beats: list[dict[str, Any]]) -> dict[str, An
             }
             for n in take["beats"]
             if n in by_number
-        },
+        ],
     }
     anchor["take"] = info
     anchor["detected_identities"] = _union(members, "detected_identities")
@@ -278,7 +280,7 @@ def segment_beat(beat: dict[str, Any], index: int) -> dict[str, Any]:
     lines are joined for the length estimate and the draft, and ``take_segment`` tells the composer where it sits."""
     info = beat["take"]
     numbers = info["segments"][index]
-    shots = [{"beat_number": n, **info["shots"][n]} for n in numbers if n in info["shots"]]
+    shots = [dict(shot) for shot in info["shots"] if shot["beat_number"] in numbers]
     narrated = " ".join(s["spoken"] for s in shots if s["spoken"])
     out = {k: v for k, v in beat.items() if k != "take"}
     out["visual_description"] = " ".join(s["visual_description"] for s in shots if s["visual_description"])

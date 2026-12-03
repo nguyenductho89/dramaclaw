@@ -236,3 +236,10 @@ async def test_a_project_database_from_before_takes_gets_the_table_and_camera_ki
         assert "camera_kind" in [r[1] for r in sqlite3.connect(tmp_path / "s" / "data.db").execute("PRAGMA table_info(beats)")]
     finally:
         await second.close()
+
+
+def test_take_beat_can_travel_in_a_task_envelope():
+    from novelvideo.task_backend.envelope import _canonical_json
+
+    beats, take = _take_fixture()
+    _canonical_json({"beat": take_beat(take.to_dict(), beats)})  # raises on a non-string key or a non-JSON value

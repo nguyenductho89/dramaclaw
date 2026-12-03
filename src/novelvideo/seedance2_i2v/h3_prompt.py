@@ -88,6 +88,7 @@ Sections:
 - detailed_description opens with one or two sentences of overall style, then one paragraph per shot, each starting a line: "[Shot 1] ..." (no timestamp) and "[Shot 2] At 00:03.500, the camera cuts to ..." for later shots. Cut times strictly increase, stay below duration_seconds, and are at least 1.2 seconds apart. Describe composition, subject appearance and position, environment and lighting, actions, camera, and sound for every shot, and cite labels where referenced content appears. Target 350-500 words (a clip under 10 seconds scales this to about 35-50 words per second, never below 140); dialogue-heavy shots may run longer.
 - Camera motion is natural English: type plus amplitude and speed when they matter ("The camera pushes in with small amplitude at slow speed toward ..."). Every framing sentence needs a motion word or "static shot".
 - storyboard_frame_observation, when present, describes <Picture 1> as seen by a vision model. It is ground truth for camera position, direction of travel, framing and screen placement: follow it and never contradict it.
+- identity_outfit_observation, when present, lists every garment layer and accessory a vision model sees on each identity picture. Write all of them, with the colours and materials given, in that Subject's definition and keep the same wording in every prompt, so the outfit does not change from clip to clip.
 - scene_view_observation, when present, describes each scene picture (forward view, and backward view when a scene_reverse:* picture is sent) as seen by a vision model, one line per picture label. It is ground truth for where the camera stands and where stairs, openings, gates and walls lie relative to the camera. Stage the camera and the character's movement so they agree with it (when the picture looks up a staircase, a character who descends walks toward the camera and a character seen from behind walks up), and never contradict it.
 - Speakers get stable IDs: "<Subject 2> (S1) says, <d>[Chinese] ...</d>". Write the Subject label before (Sx), never the character's name ("<Subject 1> (S1) says", not "Maya (S1) says"). Inside <d> put only the language tag and the spoken words, copied verbatim. For voiceover write "says in an off-screen voiceover" and state the lips remain closed. Visible on-screen text goes in double quotes, verbatim.
 - overall_soundscape: 1-4 sentences of ambience and physical sounds; do not repeat dialogue or sound already described in a shot.
@@ -102,6 +103,9 @@ Describe what should appear; never write negative or ban lists.
 Fill the word target with visible detail (light and shadow, surface texture, depth, the character's posture, camera movement, ambient sound), never with what is absent: no sentences such as "no dialogue is spoken in this shot", "no other figures appear", "nothing else moves", "without any sound". A beat with little to show may end below the target; a padded negative sentence is worse than a short answer.
 Show only the action, place and lighting that the beat text, beat.time_of_day and the manifest support: add no events, props, weather or light sources of your own, and match the lighting to beat.time_of_day.
 Hold props the way people use them: a handheld phone, tablet or book has its screen or page toward the person holding it (their face, or the person it is shown to) and its back toward the camera whenever the camera sees the holder from the front or the side of the face; the screen faces the camera only when the beat says the phone is shown to the camera or its screen is the subject of the shot. Say which way the screen faces each time a held phone appears, and keep it the same until the beat changes it.
+When the back of a held phone faces the camera, write that it shows its back, following the back view panel of its reference sheet in <Picture N>, so the front panel is not copied; show a phone's screen to the camera only in a close-up where the screen is the subject.
+Visible print comes only from the beat: write each line of it once in double quotes, in the beat's own words, at most six words per line, and split longer text over several lines framed in a close-up. Every other piece of print in frame (a paper's title, small captions, interface labels) is described as soft grey print or a blurred line, never as readable words.
+A clock or watch face shows the time the beat gives: say where the hour hand and the minute hand point (12:03 is the hour hand just past 12 and the minute hand just past 12).
 Take the direction of looks and movement from the beat text and the scene description: when the beat says "toward the platform", the character faces the platform where the scene description places it, never "up" or "down" by guess.
 Speaker tags (S1) appear only when the beat carries dialogue or narration; a silent beat has no speaker tag and no "says" sentence.
 Name one concrete material or colour per surface; never write "A or B" alternatives.
@@ -287,6 +291,7 @@ def build_h3_prompt_composer_task(
     manual_prompt_reference: str = "",
     frame_observation: str = "",
     scene_view_observation: str = "",
+    identity_outfit_observation: str = "",
 ) -> str:
     mode = _require_h3_mode(mode)
     manifest = build_h3_asset_manifest(assets)
@@ -314,6 +319,7 @@ def build_h3_prompt_composer_task(
         **_take_payload(beat, assets),
         "storyboard_frame_observation": _text(frame_observation),
         "scene_view_observation": _text(scene_view_observation),
+        "identity_outfit_observation": _text(identity_outfit_observation),
         "asset_fallbacks": build_seedance2_asset_fallback_manifest(assets),
         "text_overlay": text_overlay or {},
         "user_prompt_guidance": _text(prompt_guidance),
@@ -339,6 +345,7 @@ def build_h3_prompt_composer_task(
         )
         +
         "- If storyboard_frame_observation is set, it is ground truth for camera position, direction of travel and framing; never contradict it.\n"
+        "- If identity_outfit_observation is set, every garment layer in it appears in that Subject's definition.\n"
         "- If scene_view_observation is set, it is ground truth for where the camera stands relative to the scene's stairs, openings and walls; never contradict it.\n"
         "- If user guidance conflicts with the asset manifest or asset_fallbacks, the manifest wins.\n"
         "- Output only the final prompt.\n\n"
@@ -716,6 +723,60 @@ async def _observe_scene_picture(asset: Any) -> str:
     return text
 
 
+IDENTITY_OUTFIT_PROMPT = (
+    "This is a character reference sheet: several panels of the same person. List every garment layer, wrap, "
+    "accessory, pair of shoes and hair accessory visible, from the outermost to the innermost, each with its colour "
+    "and material, in one English sentence separated by commas. Include layers that show in only some panels (for "
+    "example a shawl, scarf or coat). No face, pose or story."
+)
+_outfit_cache: dict[tuple[str, int, int], str] = {}
+
+
+async def _observe_identity_outfit(asset: Any) -> str:
+    path = Path(_text(_asset_value(asset, "path")))
+    try:
+        stat = path.stat()
+        cache_key = (str(path), stat.st_mtime_ns, stat.st_size)
+        if cache_key in _outfit_cache:
+            return _outfit_cache[cache_key]
+        from novelvideo.director_world.scene_analysis_gateway import (
+            SPATIAL_MODEL,
+            SPATIAL_MODEL_ENV,
+            analyze_scene_references,
+        )
+
+        text = await analyze_scene_references(
+            image_path=path,
+            prompt=IDENTITY_OUTFIT_PROMPT,
+            model_env=SPATIAL_MODEL_ENV,
+            default_model=SPATIAL_MODEL,
+            max_tokens=300,
+            timeout_seconds=60.0,
+        )
+    except Exception as exc:  # noqa: BLE001 - the composer must still run without the observation
+        logger.warning("Identity outfit observation skipped: %s", exc)
+        return ""
+    _outfit_cache[cache_key] = text
+    return text
+
+
+async def observe_identity_outfits(assets: list[Any] | None) -> str:
+    """Every garment layer a vision model sees on each sent identity sheet, one labelled line per picture.
+
+    The stored identity description can miss a layer that the sheet shows (a shawl over a cardigan); the video
+    model follows the picture, so the composer has to name what the picture has, the same way in every clip.
+    """
+
+    lines: list[str] = []
+    for asset in _prompt_available_assets(assets):
+        if not _text(_asset_value(asset, "key")).startswith("identity:") or not _asset_value(asset, "exists"):
+            continue
+        if observation := await _observe_identity_outfit(asset):
+            label = h3_reference_label(_asset_value(asset, "reference_label"))
+            lines.append(f"{label}: {observation}")
+    return "\n".join(lines)
+
+
 async def observe_scene_view(assets: list[Any] | None) -> str:
     """What a vision model sees in each sent scene picture, one labelled line per picture.
 
@@ -757,6 +818,7 @@ async def compose_h3_prompt_with_agent(
     agent = create_h3_prompt_composer_agent(language)
     frame_observation = await observe_storyboard_frame(beat, assets)
     scene_view_observation = await observe_scene_view(assets)
+    identity_outfit_observation = await observe_identity_outfits(assets)
     result = await agent.run(
         build_h3_prompt_composer_task(
             mode=mode,
@@ -770,6 +832,7 @@ async def compose_h3_prompt_with_agent(
             manual_prompt_reference=manual_prompt_reference,
             frame_observation=frame_observation,
             scene_view_observation=scene_view_observation,
+            identity_outfit_observation=identity_outfit_observation,
         )
     )
     return str(result.output or "")

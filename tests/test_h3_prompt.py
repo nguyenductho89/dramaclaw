@@ -1071,3 +1071,59 @@ def test_prepare_multishot_returns_segments_and_refuses_a_stale_prompt(monkeypat
 def test_composer_rule_keeps_a_held_phone_screen_toward_its_holder():
     rule = h3_prompt.H3_COMPOSER_SYSTEM_PROMPT
     assert "screen or page toward the person holding it" in rule and "shown to the camera" in rule
+
+
+# ── image-quality rules found reviewing the first take renders ───────────────
+
+def test_composer_rules_cover_held_phone_back_view_visible_text_and_clock_hands():
+    rules = h3_prompt.H3_COMPOSER_SYSTEM_PROMPT
+    assert "back view panel of its reference sheet" in rules and "only in a close-up" in rules
+    assert "at most six words per line" in rules and "soft grey print" in rules
+    assert "the hour hand just past 12" in rules
+    # The rules say what to show: the model echoes this text, and the writing guide has no negative branch.
+    new_rules = rules.split("When the back of a held phone")[1].split("Take the direction of looks")[0]
+    assert "without" not in new_rules and " no " not in new_rules and "never as readable" in new_rules
+
+
+async def test_identity_outfit_is_observed_once_per_sheet_and_only_for_an_identity(monkeypatch, tmp_path):
+    from novelvideo.director_world import scene_analysis_gateway
+
+    sheet = tmp_path / "edith.png"
+    sheet.write_bytes(b"sheet")
+    calls = []
+
+    async def fake_analyze(**kwargs):
+        calls.append(kwargs)
+        return "grey wool shawl, lavender cardigan, linen blouse, long skirt, leather boots"
+
+    monkeypatch.setattr(scene_analysis_gateway, "analyze_scene_references", fake_analyze)
+    identity = replace(_identity_image(1), path=sheet)
+
+    first = await h3_prompt.observe_identity_outfits([identity, _image(2, "scene:s")])
+    second = await h3_prompt.observe_identity_outfits([identity])
+
+    assert first == second == "<Picture 1>: grey wool shawl, lavender cardigan, linen blouse, long skirt, leather boots"
+    assert len(calls) == 1 and calls[0]["image_path"] == sheet
+    assert "shawl" in calls[0]["prompt"] and not any("一" <= ch <= "鿿" for ch in calls[0]["prompt"])
+    assert await h3_prompt.observe_identity_outfits([_image(2, "scene:s")]) == ""
+
+
+async def test_identity_outfit_failure_leaves_the_composer_running(monkeypatch, tmp_path):
+    from novelvideo.director_world import scene_analysis_gateway
+
+    sheet = tmp_path / "x.png"
+    sheet.write_bytes(b"x")
+
+    async def boom(**_kwargs):
+        raise RuntimeError("vision down")
+
+    monkeypatch.setattr(scene_analysis_gateway, "analyze_scene_references", boom)
+    assert await h3_prompt.observe_identity_outfits([replace(_identity_image(1), path=sheet)]) == ""
+
+
+def test_composer_task_carries_the_outfit_observation():
+    task = h3_prompt.build_h3_prompt_composer_task(
+        mode="multimodal_reference", beat={"visual_description": "x"}, assets=[], text_overlay=None,
+        prompt_guidance="", draft_prompt="", duration=5, identity_outfit_observation="<Picture 1>: grey shawl")
+    assert '"identity_outfit_observation": "<Picture 1>: grey shawl"' in task
+    assert "every garment layer in it appears in that Subject's definition" in task

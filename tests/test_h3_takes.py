@@ -243,3 +243,10 @@ def test_take_beat_can_travel_in_a_task_envelope():
 
     beats, take = _take_fixture()
     _canonical_json({"beat": take_beat(take.to_dict(), beats)})  # raises on a non-string key or a non-JSON value
+
+
+def test_a_multishot_take_waits_for_its_clip_once_per_segment():
+    from novelvideo.seedance2_i2v.h3_takes import video_max_polls
+
+    assert video_max_polls(None) == 360 and video_max_polls([]) == 360
+    assert video_max_polls([{}, {}, {}]) == 1080  # 90 minutes at 5 s per poll

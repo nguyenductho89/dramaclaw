@@ -302,3 +302,11 @@ async def resolve_take_beat(
     after = next((n for n in ordered if n > max(take["beats"])), None)
     nxt = next((b for b in beats if after is not None and int(b["beat_number"]) == after), None)
     return take_beat(take, beats), nxt
+
+
+VIDEO_POLLS_PER_SEGMENT = 360  # 30 minutes at the generator's 5 s poll interval, the time one segment is allowed
+
+
+def video_max_polls(segments: list[Any] | None) -> int:
+    """How long the generator waits for a clip: a multishot take renders its segments one after the other."""
+    return VIDEO_POLLS_PER_SEGMENT * max(1, len(segments or []))

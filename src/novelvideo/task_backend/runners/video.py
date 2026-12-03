@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from novelvideo.seedance2_i2v.h3_takes import video_max_polls
 from novelvideo.shared.failure_signals import with_upstream_status
 from novelvideo.project_context import ProjectContext
 from novelvideo.task_backend.cancel import (
@@ -232,6 +233,7 @@ async def _run_single_video_async(
     if config.get("segments"):
         # A multishot H3 take: one prompt per segment, rendered one after the other by the gateway.
         generate_kwargs["processing_metadata"] = {"segments": config["segments"]}
+        generate_kwargs["max_polls"] = video_max_polls(config["segments"])
     if config.get("audio_setting"):
         generate_kwargs["audio_setting"] = str(config["audio_setting"])
     if is_seedance2_backend:

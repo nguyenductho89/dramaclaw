@@ -48,6 +48,7 @@ H3_MIN_CUT_GAP_SECONDS = 1.2
 H3_COMPOSE_ATTEMPTS = 3
 H3_SPEECH_PAD_SECONDS = 1.0
 H3_DESCRIPTION_WORDS = (350, 500)
+H3_PRINT_MAX_WORDS = 6  # longer lines of on-screen text come out garbled (a nine-word headline lost and repeated words)
 # Panel layout of the sheets the app generates: identity (nanobanana_character) and prop (nanobanana_prop).
 H3_SHEET_PANELS = {
     "identity:": "4 panels from left to right: face close-up, front full body, three-quarter full body, back full body",
@@ -488,6 +489,13 @@ def h3_prompt_soft_issues(prompt: str, duration: int | float | None = None) -> l
     if bare := _BARE_SPEAKER_RE.search(body):
         issues.append(
             f'write the speaker as "<Subject N> (Sx) says", not "{bare.group(0).strip()} says"'
+        )
+    on_screen = _QUOTED_RE.findall(_DIALOGUE_RE.sub(" ", body))
+    if long_print := [q for q in on_screen if len(q.strip('"').split()) > H3_PRINT_MAX_WORDS]:
+        issues.append(
+            f"visible text is rendered best in lines of at most {H3_PRINT_MAX_WORDS} words: split "
+            + "; ".join(f"{q[:60]}..." for q in long_print[:2])
+            + " over several lines, each quoted separately, framed in a close-up"
         )
     visible = _QUOTED_RE.sub(" ", _DIALOGUE_RE.sub(" ", body))
     negations = [

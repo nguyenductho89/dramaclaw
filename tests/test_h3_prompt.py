@@ -1127,3 +1127,16 @@ def test_composer_task_carries_the_outfit_observation():
         prompt_guidance="", draft_prompt="", duration=5, identity_outfit_observation="<Picture 1>: grey shawl")
     assert '"identity_outfit_observation": "<Picture 1>: grey shawl"' in task
     assert "every garment layer in it appears in that Subject's definition" in task
+
+
+def test_long_on_screen_text_is_a_soft_issue_but_dialogue_is_not():
+    body = (
+        'The camera pushes in toward the paper. The headline reads "YOUNG WOMAN DIES AFTER FALLING ON CHICAGO L PLATFORM". '
+        '<Subject 1> (S1) says, <d>[English] "I was running and I missed the last train home tonight."</d> '
+        + "Detail words fill the target. " * 70
+    )
+    prompt = f"detailed_description:\n{body}\n\noverall_soundscape:\nRoom tone."
+    issues = h3_prompt.h3_prompt_soft_issues(prompt)
+    assert any("lines of at most 6 words" in i and "YOUNG WOMAN DIES" in i for i in issues)
+    short = prompt.replace("YOUNG WOMAN DIES AFTER FALLING ON CHICAGO L PLATFORM", "YOUNG WOMAN DIES")
+    assert not any("lines of at most" in i for i in h3_prompt.h3_prompt_soft_issues(short))

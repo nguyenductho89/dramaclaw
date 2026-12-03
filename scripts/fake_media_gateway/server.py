@@ -54,6 +54,7 @@ class VideoTask:
     images: list[str]
     voices: list[str]
     segments: list[tuple[str, int]] = field(default_factory=list)  # (prompt, frames) per segment; empty = one v16 clip
+    profile: str = ""  # multishot model stack, see h3_multishot_graph.PROFILES
     context: dict = field(default_factory=dict)
     status: str = "queued"
     error: str = ""
@@ -197,7 +198,8 @@ def create_app(
                 voices = await _upload_refs(comfy, task.voices, f"{task.id}_voice")
                 if task.segments:
                     graph = h3_multishot_graph.build_multishot_graph(
-                        [p for p, _ in task.segments], [n for _, n in task.segments], task.ratio, names, voices, task.seed)
+                        [p for p, _ in task.segments], [n for _, n in task.segments], task.ratio, names, voices, task.seed,
+                        task.profile or None)
                     h3_multishot_graph.preflight(graph, await comfy.object_info())
                 else:
                     graph = h3_graph.build_v16_graph(task.prompt, task.frames, task.ratio, names, voices, task.seed)
@@ -291,12 +293,15 @@ def create_app(
             raise RequestError(f"H3 {'multishot' if segments else 'v16'} needs 1-{max_images} reference images (image or metadata.reference_images), got {len(images)}")
         if len(voices) > h3_graph.MAX_VOICES:
             raise RequestError(f"at most {h3_graph.MAX_VOICES} reference audios")
+        profile = str(meta.get("multishot_profile") or "").strip()
+        if profile and profile not in h3_multishot_graph.PROFILES:
+            raise RequestError(f"multishot_profile must be one of {', '.join(h3_multishot_graph.PROFILES)}")
         context = _billing_context(meta.get("dc_context"))
         seed = int(meta.get("seed") or _context_seed(context) or random.randrange(2**32))
         task = VideoTask(
             id=f"task_{uuid.uuid4().hex[:16]}", prompt=prompt, frames=h3_graph.frames_for(seconds),
             ratio=_ratio_from(payload, DEFAULT_VIDEO_RATIO), seed=seed,
-            images=images, voices=voices, segments=segments, context=context)
+            images=images, voices=voices, segments=segments, profile=profile, context=context)
         tasks[task.id] = task
         queue.put_nowait(task.id)
         return JSONResponse({"task_id": task.id, "id": task.id, "status": task.status, "created_at": task.created})

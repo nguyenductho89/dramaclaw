@@ -181,7 +181,7 @@ def _enable_multishot(stub):
     for n in MULTISHOT_NODES:
         stub.object_info[n] = {}
     stub.object_info["H3MultishotSampler"] = {"input": [
-        "script", "frames_per_shot", "reference_images", "voice_ref", "save_every_shot", "seed_per_shot"]}
+        "script", "frames_per_shot", "reference_images", "voice_ref", "save_every_shot", "seed_per_shot", "sigmas"]}
     stub.object_info["H3LoraStack"] = {"input": ["lora_1", "strength_1"]}
 
 
@@ -202,7 +202,13 @@ def test_segments_render_one_multishot_graph(client, stub):
     assert json.loads(sampler["script"])["prompts"] == [f"[Shot 1] segment {k}" for k in range(3)]
     assert sampler["shot_count"] == 3 and sampler["frames_per_shot"] == h3_graph.frames_for(10)
     assert sampler["save_every_shot"] is True and sampler["seed_per_shot"] is True
-    assert graph["7"]["inputs"]["lora_1"].startswith("lightx2v") and graph["7"]["inputs"]["lora_2"].startswith("h3-realism")
+    # The default profile is the single-clip model stack: realism 0.7 then the 768p turbo at 0.75, er_sde, 10 sigmas.
+    assert graph["7"]["inputs"]["lora_1"].startswith("h3-realism") and graph["7"]["inputs"]["strength_1"] == 0.7
+    assert graph["7"]["inputs"]["lora_2"].startswith("minimax_h3_ref2v_turbo") and graph["7"]["inputs"]["strength_2"] == 0.75
+    assert graph["1"]["inputs"]["model_name"] == h3_graph.V16["unet"]
+    assert sampler["sampler_name"] == "er_sde" and sampler["sigmas"] == ["326", 0] and sampler["steps"] == 10
+    assert graph["326"]["inputs"]["sigmas"] == h3_graph.V16["sigmas"] and graph["207"]["class_type"] == "MiniMaxH3SigmaShift"
+    assert graph["7"]["inputs"]["model"] == ["207", 0] and graph["160"]["inputs"]["model"] == ["1", 0]
     assert "reference_images" in sampler and "122" in graph  # three images folded by two ImageBatch nodes
     assert graph["31"]["inputs"]["format.codec.encoding.crf"] == h3_graph.V16["crf"]
 
@@ -563,3 +569,32 @@ async def test_a_slow_render_gets_its_timeout_per_segment(stub, tmp_path):
         three = c.post("/video/generations", json={"duration": 10, "metadata": {"reference_images": refs, "segments": _segments(3)}}).json()
         _wait(c, three["task_id"])
     assert seen == [100, 300]
+
+
+def test_multishot_profile_ref2va_keeps_the_packs_own_stack(client, stub):
+    _enable_multishot(stub)
+    resp = client.post("/video/generations", json={"duration": 10, "metadata": {
+        "reference_images": [f"{stub.url}/a.png"], "segments": _segments(2), "multishot_profile": "ref2va"}})
+    assert _wait(client, resp.json()["task_id"])["status"] == "completed"
+    graph = stub.prompts[-1]
+    assert graph["1"]["inputs"]["model_name"].startswith("minimax_h3_ref2va")
+    assert graph["7"]["inputs"]["lora_1"].startswith("lightx2v") and graph["10"]["inputs"]["sampler_name"] == "euler"
+    assert "326" not in graph and "207" not in graph
+
+
+def test_unknown_multishot_profile_is_refused(client, stub):
+    resp = client.post("/video/generations", json={"duration": 10, "metadata": {
+        "reference_images": [f"{stub.url}/a.png"], "segments": _segments(2), "multishot_profile": "fast"}})
+    assert resp.status_code == 400 and "multishot_profile" in resp.json()["error"]["message"]
+
+
+def test_multishot_preflight_leaves_out_attention_nodes_the_server_lacks(stub):
+    from scripts.fake_media_gateway import h3_multishot_graph
+
+    _enable_multishot(stub)
+    for node in ("MiniMaxH3MemoryEfficientSageAttentionPatch", "BlockSparseAttention"):
+        stub.object_info.pop(node)
+    graph = h3_multishot_graph.build_multishot_graph(["a", "b"], [294, 294], "16:9", ["x.png"], [], 1)
+    warnings = h3_multishot_graph.preflight(graph, stub.object_info)
+    assert len(warnings) == 2 and "160" not in graph and "325" not in graph
+    assert graph["207"]["inputs"]["model"] == ["168", 0]  # SigmaShift now reads the backend node's model

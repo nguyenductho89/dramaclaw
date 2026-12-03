@@ -204,7 +204,8 @@ def create_app(
                     graph, _ = h3_graph.preflight(graph, await comfy.object_info(), len(names), len(voices))
                 started = time.monotonic()
                 try:
-                    video = await comfy.render_video(graph)
+                    # A multishot take renders its segments one after the other: each gets the single-clip allowance.
+                    video = await comfy.render_video(graph, timeout_s=comfy.timeout_s * max(1, len(task.segments)))
                 finally:
                     task.gpu_seconds = time.monotonic() - started
                 (out / f"{task.id}.mp4").write_bytes(video)

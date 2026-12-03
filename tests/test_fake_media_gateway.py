@@ -381,7 +381,7 @@ def test_render_without_a_session_reports_gpu_seconds_only(stub, tmp_path):
 
 
 def test_failed_render_still_bills_its_gpu_time(stub, tmp_path, monkeypatch):
-    async def boom(self, graph):
+    async def boom(self, graph, timeout_s=None):
         await asyncio.sleep(0.02)
         raise RuntimeError("ComfyUI crashed")
 
@@ -543,3 +543,23 @@ def test_address_images_uses_qwen_image_numbers():
     assert text.startswith("<image1> is a blank grey canvas")
     assert "<image2>'s style" in text and "<image3> is a prop" in text and "REFERENCE" not in text
     assert qwen_graph.address_images("a cat", 0) == "a cat"
+
+
+@pytest.mark.asyncio
+async def test_a_slow_render_gets_its_timeout_per_segment(stub, tmp_path):
+    seen = []
+
+    class Slow(ComfyClient):
+        async def render_video(self, graph, timeout_s=None):
+            seen.append(timeout_s)
+            return MP4_BYTES
+
+    _enable_multishot(stub)
+    app = create_app(output_dir=tmp_path, comfy=Slow(stub.url, timeout_s=100, poll_s=0.01))
+    with TestClient(app) as c:
+        refs = [f"{stub.url}/a.png"]
+        one = c.post("/video/generations", json={"prompt": "x", "duration": 5, "image": refs[0]}).json()
+        _wait(c, one["task_id"])
+        three = c.post("/video/generations", json={"duration": 10, "metadata": {"reference_images": refs, "segments": _segments(3)}}).json()
+        _wait(c, three["task_id"])
+    assert seen == [100, 300]

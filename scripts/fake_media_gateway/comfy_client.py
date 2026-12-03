@@ -44,7 +44,7 @@ class ComfyClient:
     async def system_stats(self) -> dict:
         return (await self._request("GET", "/system_stats")).json()
 
-    async def run(self, graph: dict) -> dict:
+    async def run(self, graph: dict, timeout_s: float | None = None) -> dict:
         """Queue `graph` and wait until it finishes; returns the history entry's `outputs`."""
         resp = await self._request(
             "POST", "/prompt", json={"prompt": graph, "client_id": uuid.uuid4().hex}
@@ -53,7 +53,8 @@ class ComfyClient:
         if body.get("node_errors"):
             raise ComfyError(f"node_errors: {json.dumps(body['node_errors'])[:1000]}")
         pid = body["prompt_id"]
-        deadline = time.monotonic() + self.timeout_s
+        limit = timeout_s or self.timeout_s
+        deadline = time.monotonic() + limit
         while time.monotonic() < deadline:
             await asyncio.sleep(self.poll_s)
             hist = (await self._request("GET", f"/history/{pid}")).json()
@@ -67,7 +68,7 @@ class ComfyClient:
             await self._request("POST", "/interrupt")
         except httpx.HTTPError:
             pass
-        raise TimeoutError(f"prompt {pid} not done after {self.timeout_s:.0f}s")
+        raise TimeoutError(f"prompt {pid} not done after {limit:.0f}s")
 
     async def fetch(self, item: dict) -> bytes:
         query = urlencode({k: item.get(k, "") for k in ("filename", "subfolder", "type")})
@@ -79,8 +80,8 @@ class ComfyClient:
             return await self.fetch(item)
         raise ComfyError("finished without an image")
 
-    async def render_video(self, graph: dict) -> bytes:
-        outputs = await self.run(graph)
+    async def render_video(self, graph: dict, timeout_s: float | None = None) -> bytes:
+        outputs = await self.run(graph, timeout_s=timeout_s)
         for node_out in outputs.values():
             for items in node_out.values():
                 if not isinstance(items, list):

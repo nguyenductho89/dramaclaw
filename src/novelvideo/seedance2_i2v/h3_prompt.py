@@ -48,6 +48,13 @@ H3_MIN_CUT_GAP_SECONDS = 1.2
 H3_COMPOSE_ATTEMPTS = 3
 H3_SPEECH_PAD_SECONDS = 1.0
 H3_DESCRIPTION_WORDS = (350, 500)
+H3_SMALL_MOTION_RE = re.compile(
+    r"\b(?:breath\w*|blink\w*|sway\w*|shift\w*|stir\w*|tremb\w*|flicker\w*|flutter\w*|drift\w*|rais\w*|lift\w*|"
+    r"lower\w*|turn\w*|step\w*|walk\w*|reach\w*|gestur\w*|nod\w*|tilt\w*|glanc\w*|ris(?:e|es|ing)|"
+    r"swing\w*|settl\w*|rock\w*|exhal\w*|inhal\w*|quiver\w*|twitch\w*|slid\w*|mov\w*|"
+    r"say\w*|speak\w*|talk\w*|mouth\w*|lips|gaz\w*|look\w*|stare\w*|stari\w*|watch\w*)\b",
+    re.IGNORECASE,
+)
 H3_PRINT_MAX_WORDS = 6  # longer lines of on-screen text come out garbled (a nine-word headline lost and repeated words)
 # Panel layout of the sheets the app generates: identity (nanobanana_character) and prop (nanobanana_prop).
 H3_SHEET_PANELS = {
@@ -106,6 +113,8 @@ Show only the action, place and lighting that the beat text, beat.time_of_day an
 Hold props the way people use them: a handheld phone, tablet or book has its screen or page toward the person holding it (their face, or the person it is shown to) and its back toward the camera whenever the camera sees the holder from the front or the side of the face; the screen faces the camera only when the beat says the phone is shown to the camera or its screen is the subject of the shot. Say which way the screen faces each time a held phone appears, and keep it the same until the beat changes it.
 When the back of a held phone faces the camera, write that it shows its back, following the back view panel of its reference sheet in <Picture N>, so the front panel is not copied; show a phone's screen to the camera only in a close-up where the screen is the subject.
 Visible print comes only from the beat: write each line of it once in double quotes, in the beat's own words, at most six words per line, and split longer text over several lines framed in a close-up. Every other piece of print in frame (a paper's title, small captions, interface labels) is described as soft grey print or a blurred line, never as readable words.
+Every movement across a doorway, threshold, step or edge is staged in one sentence with its start, its direction and its end, in the beat's own verbs: where the character starts (on the platform, inside the car), which way she moves (into, out of, up, down, toward or away from the camera) and where she ends ("crosses from the platform through the doorway" ends with her inside the car, the platform behind her).
+A shot with little action carries small continuous motions, stated as what moves: breathing at the chest or shoulders, blinks, a shift of weight, a loose strand of hair or a fold of fabric stirring, a slow drift of the camera. Give every shot at least two of them, so a still pose reads as a living person.
 A clock or watch face shows the time the beat gives: say where the hour hand and the minute hand point (12:03 is the hour hand just past 12 and the minute hand just past 12).
 Take the direction of looks and movement from the beat text and the scene description: when the beat says "toward the platform", the character faces the platform where the scene description places it, never "up" or "down" by guess.
 Speaker tags (S1) appear only when the beat carries dialogue or narration; a silent beat has no speaker tag and no "says" sentence.
@@ -496,6 +505,17 @@ def h3_prompt_soft_issues(prompt: str, duration: int | float | None = None) -> l
             f"visible text is rendered best in lines of at most {H3_PRINT_MAX_WORDS} words: split "
             + "; ".join(f"{q[:60]}..." for q in long_print[:2])
             + " over several lines, each quoted separately, framed in a close-up"
+        )
+    still = [
+        index
+        for index, shot in enumerate(re.split(r"(?m)^\s*\[Shot \d+\]", body)[1:], 1)
+        if not H3_SMALL_MOTION_RE.search(shot)
+    ]
+    if still:
+        issues.append(
+            "shot " + ", ".join(map(str, still))
+            + " shows no movement: add small continuous motions (breathing, blinks, a shift of weight, "
+            "hair or fabric stirring) so the pose does not freeze"
         )
     visible = _QUOTED_RE.sub(" ", _DIALOGUE_RE.sub(" ", body))
     negations = [

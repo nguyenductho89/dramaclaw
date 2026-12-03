@@ -1140,3 +1140,22 @@ def test_long_on_screen_text_is_a_soft_issue_but_dialogue_is_not():
     assert any("lines of at most 6 words" in i and "YOUNG WOMAN DIES" in i for i in issues)
     short = prompt.replace("YOUNG WOMAN DIES AFTER FALLING ON CHICAGO L PLATFORM", "YOUNG WOMAN DIES")
     assert not any("lines of at most" in i for i in h3_prompt.h3_prompt_soft_issues(short))
+
+
+def test_composer_rules_stage_crossings_and_keep_still_shots_alive():
+    rules = h3_prompt.H3_COMPOSER_SYSTEM_PROMPT
+    assert "with its start, its direction and its end" in rules and "ends with her inside the car" in rules
+    assert "at least two of them" in rules and "breathing at the chest or shoulders" in rules
+
+
+def _desc(*shots):
+    body = "\n".join(f"[Shot {i}] {t}" for i, t in enumerate(shots, 1))
+    return f"detailed_description:\n{body}\n\noverall_soundscape:\nRoom tone."
+
+
+def test_a_shot_without_any_movement_is_a_soft_issue():
+    still = "The camera holds a static shot on a woman standing in a train car, lit by cold fluorescent tubes. " * 6
+    alive = still + "Her chest rises with a slow breath and a loose strand of hair stirs. " * 2
+    issues = h3_prompt.h3_prompt_soft_issues(_desc(alive, still))
+    assert any(i.startswith("shot 2 shows no movement") for i in issues)
+    assert not any("shows no movement" in i for i in h3_prompt.h3_prompt_soft_issues(_desc(alive, alive)))

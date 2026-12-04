@@ -250,3 +250,76 @@ def test_a_multishot_take_waits_for_its_clip_once_per_segment():
 
     assert video_max_polls(None) == 360 and video_max_polls([]) == 360
     assert video_max_polls([{}, {}, {}]) == 1080  # 90 minutes at 5 s per poll
+
+
+# ── validate_takes ───────────────────────────────────────────────────────────
+
+import copy  # noqa: E402
+
+from novelvideo.seedance2_i2v.h3_takes import H3TakePlanError, validate_takes  # noqa: E402
+
+
+def _plan(count=12, **kw):
+    beats = [_beat(n, **kw) for n in range(1, count + 1)]
+    return beats, [t.to_dict() for t in plan_h3_takes(beats, "en")]
+
+
+def test_a_planned_episode_has_no_violations():
+    beats = [_beat(n, scene="A" if n < 7 else "B", kind="montage" if n in (4, 5) else "") for n in range(1, 25)]
+    takes = [t.to_dict() for t in plan_h3_takes(beats, "en")]
+    assert validate_takes(takes, beats, "en") == []
+
+
+@pytest.mark.parametrize("mutate,needle", [
+    (lambda t: t[0].update(anchor=2), "anchor is not its first beat"),
+    (lambda t: t[0].update(beats=[1, 2, 4]), "not consecutive"),
+    (lambda t: t[0].update(seconds=3), "outside 4-14"),
+    (lambda t: t[0].update(seconds=5), "shorter than"),
+    (lambda t: t[0].update(engine="v16"), "engine 'v16' for"),
+    (lambda t: t[0].update(segments=[[1, 2], [3]]), "do not carry its beats"),
+    (lambda t: t[0].update(segments=[list(range(1, 13))]), "needs 36.0 s, over 14"),
+])
+def test_each_broken_promise_is_reported(mutate, needle):
+    beats, takes = _plan(12)
+    takes = copy.deepcopy(takes)
+    mutate(takes)
+    assert any(needle in p for p in validate_takes(takes, beats, "en")), validate_takes(takes, beats, "en")
+
+
+def test_beats_in_two_takes_or_in_none_are_reported():
+    beats = [_beat(n, scene="A" if n < 4 else "B") for n in range(1, 7)]
+    takes = [t.to_dict() for t in plan_h3_takes(beats, "en")]
+    twice = copy.deepcopy(takes)
+    twice[1]["beats"] = [3, *twice[1]["beats"]]
+    assert any("beat 3 is in take 1 and take" in p for p in validate_takes(twice, beats, "en"))
+    gone = copy.deepcopy(takes)[:1]
+    assert any("beat 4 is in no take" in p for p in validate_takes(gone, beats, "en"))
+
+
+def test_a_take_across_scenes_times_or_with_too_many_pictures_is_reported():
+    merged = {"anchor": 1, "beats": [1, 2], "segments": [[1, 2]], "seconds": 6, "engine": "v16"}
+    assert any("more than one scene" in p for p in validate_takes([merged], [_beat(1), _beat(2, scene="Train")], "en"))
+    assert any("more than one time of day" in p for p in validate_takes([merged], [_beat(1), _beat(2, tod="day")], "en"))
+    crowded = [_beat(n, ids=("Maya", "Ben", "Ann"), props=("phone",)) for n in range(1, 7)]  # 5 pictures with the scene
+    multi = {"anchor": 1, "beats": [1, 2, 3, 4, 5, 6], "segments": [[1, 2, 3], [4, 5, 6]], "seconds": 9, "engine": "multishot"}
+    assert any("5 reference pictures, the engine takes 3" in p for p in validate_takes([multi], crowded, "en"))
+
+
+@pytest.mark.asyncio
+async def test_refresh_refuses_to_store_a_plan_that_breaks_its_promises(monkeypatch):
+    from novelvideo.seedance2_i2v import h3_takes
+
+    saved = []
+
+    class Store:
+        async def get_beats_as_dicts(self, episode):
+            return [_beat(n) for n in range(1, 4)]
+
+        async def replace_h3_takes(self, episode, takes):
+            saved.append(takes)
+
+    broken = h3_takes.H3Take(anchor=1, beats=[1, 2, 3], segments=[[1, 2, 3]], seconds=99, engine="v16", kind="continuous", split_reason="start")
+    monkeypatch.setattr(h3_takes, "plan_h3_takes", lambda beats, language: [broken])
+    with pytest.raises(H3TakePlanError, match="outside 4-14"):
+        await refresh_h3_takes(Store(), 1, "en")
+    assert saved == []

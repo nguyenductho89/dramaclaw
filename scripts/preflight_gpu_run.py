@@ -143,6 +143,16 @@ def check_budget(takes: list[dict[str, Any]], credit: float, rate: float, ceilin
     return Check("budget", "fail" if estimate > cap else "ok", detail)
 
 
+def check_take_plan(takes: list[dict[str, Any]], beats: list[dict[str, Any]]) -> Check:
+    """The stored take plan must hold the constraints the planner promises (see ``validate_takes``)."""
+    from novelvideo.seedance2_i2v.h3_takes import validate_takes
+
+    problems = validate_takes(takes, beats)
+    if problems:
+        return Check("take plan", "fail", f"{len(problems)} violations, first: {problems[0]}")
+    return Check("take plan", "ok", f"{len(takes)} takes cover {len(beats)} beats within every limit")
+
+
 def check_prompts(statuses: dict[int, dict[str, Any]]) -> list[Check]:
     """Each take anchor needs a generated, fresh prompt whose references all go out."""
     checks = []
@@ -198,13 +208,13 @@ def run(args: argparse.Namespace) -> list[Check]:
     checks.append(process_started_before_change(_process_started_seconds_ago(args.gateway_port), change, "gateway process"))
 
     base = f"{args.api}/api/v1/projects/{args.project}"
-    takes = _get(f"{base}/episodes/{args.episode}/h3-takes")["data"]["takes"]
-    if args.takes:
-        takes = [t for t in takes if t["anchor"] in args.takes]
+    all_takes = _get(f"{base}/episodes/{args.episode}/h3-takes")["data"]["takes"]
+    takes = [t for t in all_takes if t["anchor"] in args.takes] if args.takes else all_takes
     if not takes:
         return [*checks, Check("takes", "fail", "no takes planned: POST .../h3-takes/plan")]
     raw = _get(f"{base}/episodes/{args.episode}/beats")["data"]
     beats = raw if isinstance(raw, list) else raw["beats"]
+    checks.append(check_take_plan(all_takes, beats))
     checks.append(check_envelope_payloads([take_beat(t, beats) for t in takes]))
     checks.extend(timeout_report(takes, _task_timeout_seconds({"payload": {"config": {}}})))
     statuses = {

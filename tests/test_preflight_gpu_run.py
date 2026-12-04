@@ -84,3 +84,14 @@ def test_prompt_checks_flag_missing_stale_and_unsent_references():
     assert checks["prompt, take 2"].status == "fail" and "no prompt" in checks["prompt, take 2"].detail
     detail = checks["prompt, take 3"].detail
     assert "fallback" in detail and "missing reference files ['scene:a']" in detail and "voice:x" not in detail
+
+
+def test_the_take_plan_check_reports_a_violation_and_passes_a_valid_plan():
+    beats = [{"beat_number": n, "scene_ref": {"scene_id": "A", "variant_id": ""}, "time_of_day": "night",
+              "narration_segment": "", "audio_type": "silence", "detected_identities": ["Maya"], "detected_props": []}
+             for n in (1, 2, 3)]
+    good = [{"anchor": 1, "beats": [1, 2, 3], "segments": [[1, 2, 3]], "seconds": 9, "engine": "v16"}]
+    assert pre.check_take_plan(good, beats).status == "ok"
+    bad = [{**good[0], "beats": [1, 2]}]  # beat 3 is in no take
+    result = pre.check_take_plan(bad, beats)
+    assert result.status == "fail" and "violations, first:" in result.detail

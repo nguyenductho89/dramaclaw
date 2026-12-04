@@ -218,10 +218,89 @@ def plan_h3_takes(
     return takes
 
 
+class H3TakePlanError(RuntimeError):
+    """The planner produced a take plan that breaks a constraint it is meant to guarantee (a bug, not bad input)."""
+
+
+def validate_takes(
+    takes: list[dict[str, Any]], beats: list[dict[str, Any]], language: AssetLanguage = DEFAULT_ASSET_LANGUAGE
+) -> list[str]:
+    """Constraint violations of a take plan, as readable lines; an empty list means the plan holds.
+
+    Checks what the planner promises and a render depends on: every beat in exactly one take, the beats of a take
+    consecutive in display order with the first as anchor, one place and moment per take, segments of at most
+    ``TAKE_SEGMENT_MAX_SECONDS`` that partition the take and share one length, at most ``TAKE_MAX_SEGMENTS`` of them,
+    reference pictures within what the engine takes, and the engine matching the segment count."""
+    problems: list[str] = []
+    order = [int(b["beat_number"]) for b in beats]
+    position = {n: i for i, n in enumerate(order)}
+    by_number = {int(b["beat_number"]): b for b in beats}
+
+    seen: dict[int, int] = {}
+    for take in takes:
+        anchor = take.get("anchor")
+        numbers = [int(n) for n in take.get("beats") or []]
+        label = f"take {anchor}"
+        if not numbers:
+            problems.append(f"{label} has no beats")
+            continue
+        for n in numbers:
+            if n not in by_number:
+                problems.append(f"{label} lists beat {n}, which the episode does not have")
+            elif n in seen:
+                problems.append(f"beat {n} is in take {seen[n]} and take {anchor}")
+            seen[n] = int(anchor) if anchor is not None else -1
+        known = [n for n in numbers if n in by_number]
+        if len(known) != len(numbers):
+            continue
+        if numbers[0] != anchor:
+            problems.append(f"{label}: the anchor is not its first beat ({numbers[0]})")
+        if [position[n] for n in numbers] != list(range(position[numbers[0]], position[numbers[0]] + len(numbers))):
+            problems.append(f"{label}: its beats {numbers} are not consecutive in display order")
+        members = [by_number[n] for n in numbers]
+        if len({_scene_key(b) for b in members}) > 1:
+            problems.append(f"{label}: its beats are in more than one scene or variant")
+        if len({b.get("time_of_day") for b in members}) > 1:
+            problems.append(f"{label}: its beats are at more than one time of day")
+
+        segments = [[int(n) for n in seg] for seg in take.get("segments") or []]
+        if [n for seg in segments for n in seg] != numbers:
+            problems.append(f"{label}: its segments do not carry its beats once each in order")
+        if not 1 <= len(segments) <= TAKE_MAX_SEGMENTS:
+            problems.append(f"{label}: {len(segments)} segments (1 to {TAKE_MAX_SEGMENTS} allowed)")
+        sums = [sum(beat_seconds(by_number[n], language) for n in seg if n in by_number) for seg in segments]
+        if sums and max(sums) > TAKE_SEGMENT_MAX_SECONDS + 1e-9:
+            problems.append(f"{label}: a segment needs {max(sums):.1f} s, over {TAKE_SEGMENT_MAX_SECONDS} s")
+        length = take.get("seconds")
+        if not isinstance(length, int) or not TAKE_MIN_SECONDS <= length <= TAKE_SEGMENT_MAX_SECONDS:
+            problems.append(f"{label}: segment length {length!r} is outside {TAKE_MIN_SECONDS}-{TAKE_SEGMENT_MAX_SECONDS} s")
+        elif sums and length < math.ceil(max(sums)) - 1e-9 and max(sums) <= TAKE_SEGMENT_MAX_SECONDS:
+            problems.append(f"{label}: segment length {length} s is shorter than the {max(sums):.1f} s its beats need")
+        refs: set[str] = set()
+        for b in members:
+            refs |= beat_references(b)
+        limit = SINGLE_CLIP_MAX_REFERENCES if len(segments) <= 1 else MULTISHOT_MAX_REFERENCES
+        if len(refs) > limit:
+            problems.append(f"{label}: {len(refs)} reference pictures, the engine takes {limit}")
+        engine = "v16" if len(segments) <= 1 else "multishot"
+        if take.get("engine") != engine:
+            problems.append(f"{label}: engine {take.get('engine')!r} for {len(segments)} segment(s), expected {engine!r}")
+
+    for n in order:
+        if n not in seen:
+            problems.append(f"beat {n} is in no take")
+    return problems
+
+
 async def refresh_h3_takes(store: Any, episode_number: int, language: AssetLanguage) -> list[H3Take]:
-    """Plan the episode's takes from its stored beats and replace the stored plan."""
+    """Plan the episode's takes from its stored beats and replace the stored plan.
+
+    A plan that breaks a promised constraint is never stored: the planner has a bug, and a render would pay for it."""
     beats = await store.get_beats_as_dicts(episode_number)
     takes = plan_h3_takes(beats, language)
+    problems = validate_takes([take.to_dict() for take in takes], beats, language)
+    if problems:
+        raise H3TakePlanError("; ".join(problems[:5]))
     await store.replace_h3_takes(episode_number, [take.to_dict() for take in takes])
     return takes
 

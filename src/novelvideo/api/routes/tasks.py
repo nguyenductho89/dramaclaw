@@ -52,6 +52,7 @@ _TASK_TYPE_LABELS = {
     "director_notes": "导演说明",
     "episode_scene_planner": "规划场景",
     "episode_prop_planner": "规划道具",
+    "h3_take_review": "审查分镜片段",
     "character_portrait": "角色定妆",
     "identity_image": "身份定妆",
     "scene_reference_asset": "场景参考图",

@@ -9,6 +9,7 @@ from novelvideo.task_backend.runners import (  # noqa: F401
     episode_assets,
     freezone,
     graph_build,
+    h3_take_review,
     identity,
     ingest,
     prop_reference,

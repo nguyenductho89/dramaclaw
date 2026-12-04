@@ -74,6 +74,7 @@ _PROJECT_TASK_RESOURCE_KINDS = {
     "identity_planner": "portrait",
     "episode_scene_planner": "script",
     "episode_prop_planner": "script",
+    "h3_take_review": "script",
     "character_portrait": "portrait",
     "identity_image": "portrait",
     "scene_reference_asset": "render",

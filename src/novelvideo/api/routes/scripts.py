@@ -587,6 +587,33 @@ async def plan_h3_takes_for_episode(project: str, episode_num: int, user: dict =
     return {"ok": True, "data": {"takes": [take.to_dict() for take in takes]}}
 
 
+@router.post("/projects/{project}/episodes/{episode_num}/h3-takes/review")
+async def review_h3_takes(project: str, episode_num: int, user: dict = Depends(get_api_user)):
+    """Have a model read each take and report where it was cut badly (reports only; takes are not changed)."""
+    resolved = await resolve_project_scope(project, user, required_role="editor")
+    store = await _take_store(project, user, "editor")
+    if not await store.list_h3_takes(episode_num):
+        return {"ok": False, "error": "No takes planned for this episode: plan the takes first"}
+    if resolved.ctx is None:
+        return {"ok": False, "error": "Reviewing takes needs a project context"}
+    queued = await get_task_backend().enqueue_project_task(
+        resolved.ctx,
+        product_surface="mainline",
+        task_type="h3_take_review",
+        queue_kind="default",
+        episode=episode_num,
+        payload={"episode": episode_num},
+    )
+    return {
+        "ok": True,
+        "task_type": "h3_take_review",
+        "task_id": queued.task_state.task_id,
+        "task_key": project_task_state_key("h3_take_review", resolved.ctx.project_id, episode_num),
+        "backend": queued.backend,
+        "queue": queued.queue,
+    }
+
+
 @router.post("/projects/{project}/episodes/{episode_num}/beats/{beat_num}/seedance2-prompt/generate")
 async def generate_seedance2_prompt(
     project: str,

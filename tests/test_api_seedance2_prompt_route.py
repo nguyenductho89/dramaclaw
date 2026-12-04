@@ -1069,3 +1069,29 @@ def test_h3_prompt_for_a_beat_in_a_take_runs_on_the_anchor_beat(monkeypatch, tmp
     assert response.json()["ok"] is True
     assert seen["beat"]["beat_number"] == 1
     assert seen["beat"]["take"]["beats"] == [1, 2, 3, 4] and seen["next_beat"] is None
+
+
+def test_review_takes_enqueues_the_review_task_and_needs_a_plan(monkeypatch, tmp_path):
+    from novelvideo.api.routes import scripts
+
+    enqueued = []
+
+    class Backend:
+        async def enqueue_project_task(self, ctx, **kwargs):
+            enqueued.append(kwargs)
+            return SimpleNamespaceLike(task_state=SimpleNamespaceLike(task_id="t1"), backend="inline", queue=None)
+
+    class SimpleNamespaceLike:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    monkeypatch.setattr(scripts, "get_task_backend", lambda: Backend())
+    client, store = _client(monkeypatch, tmp_path, _scene_beats(4), ctx=_project_ctx(tmp_path))
+
+    refused = client.post("/projects/demo/episodes/1/h3-takes/review").json()
+    assert refused["ok"] is False and "plan the takes first" in refused["error"] and enqueued == []
+
+    client.post("/projects/demo/episodes/1/h3-takes/plan")
+    queued = client.post("/projects/demo/episodes/1/h3-takes/review").json()
+    assert queued["ok"] is True and queued["task_type"] == "h3_take_review" and queued["task_id"] == "t1"
+    assert enqueued[0]["task_type"] == "h3_take_review" and enqueued[0]["episode"] == 1

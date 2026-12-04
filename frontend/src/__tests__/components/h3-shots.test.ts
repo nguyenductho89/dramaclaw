@@ -107,3 +107,28 @@ describe("h3 takes", () => {
     expect(takeSeconds({ ...takes[0], segments: [[1], [2], [3]] })).toBe(36);
   });
 });
+
+import { takeIssues } from "@/components/episode/h3-shots/h3-takes";
+
+describe("h3 take review remarks", () => {
+  const reviewed: H3Take = {
+    ...take(1, [1, 2, 3]),
+    review: {
+      reviewed_at: "2026-12-04T00:00:00+00:00",
+      issues: [{ code: "space_change", beats: [2], note: "the bottom and the top of the stairs" }],
+    },
+  };
+  const beats = [1, 2, 3, 4].map(beat);
+
+  it("reads the remarks of a reviewed take and none from an unreviewed one", () => {
+    expect(takeIssues(reviewed)).toHaveLength(1);
+    expect(takeIssues(take(4, [4]))).toEqual([]);
+    expect(takeIssues(null)).toEqual([]);
+  });
+
+  it("filters to the takes that carry remarks", () => {
+    const items = groupBeatsByTake(beats, [reviewed, take(4, [4])]);
+    expect(filterItems(items, "warnings").map((i) => i.anchor)).toEqual([1]);
+    expect(filterItems(items, "all")).toHaveLength(2);
+  });
+});

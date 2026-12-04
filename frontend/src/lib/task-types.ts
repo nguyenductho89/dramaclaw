@@ -29,6 +29,7 @@ export const TASK_TYPES = {
   IDENTITY_PLANNER: "identity_planner",
   EPISODE_SCENE_PLANNER: "episode_scene_planner",
   EPISODE_PROP_PLANNER: "episode_prop_planner",
+  H3_TAKE_REVIEW: "h3_take_review",
   // Sketch
   SKETCH_GENERATION: "sketch_generation",
   DIRECTOR_CONTROL_TO_SKETCH: "director_control_to_sketch",

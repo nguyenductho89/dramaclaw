@@ -44,6 +44,7 @@ import {
   type H3ShotConfig,
 } from "./h3-shot-config";
 import { referenceNumber, tokenizeH3Prompt, usedImageNumbers } from "./h3-prompt-preview";
+import { takeIssues } from "./h3-takes";
 
 interface H3ShotPanelProps {
   project: string;
@@ -426,6 +427,15 @@ export function H3ShotPanel({ project, episode, beat, backends }: H3ShotPanelPro
         >
           <p className="font-medium">{`#${take.beats[0]}-${take.beats[take.beats.length - 1]} · ${take.seconds * take.segments.length}s`}</p>
           <p className="text-muted-foreground">{take.note}</p>
+          {takeIssues(take).length > 0 ? (
+            <ul className="space-y-0.5 border-t border-border/50 pt-1" data-testid="h3-take-remarks">
+              {takeIssues(take).map((issue, index) => (
+                <li key={index} className="text-amber-700 dark:text-amber-400">
+                  {`${t(`episode.h3Shots.issue.${issue.code}`)}${issue.beats.length ? ` (#${issue.beats.join(", #")})` : ""}: ${issue.note}`}
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <p className="text-muted-foreground">
             {take.engine === "multishot"
               ? t("episode.h3Shots.takeMultishotHint", { n: take.segments.length, seconds: take.seconds })

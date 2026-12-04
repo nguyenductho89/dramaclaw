@@ -352,6 +352,7 @@ def take_beat(take: dict[str, Any], beats: list[dict[str, Any]]) -> dict[str, An
         "kind": take.get("kind", "continuous"),
         "note": take.get("note", ""),
         "split_reason": take.get("split_reason", ""),
+        "review": take.get("review"),
         # A list, not a dict keyed by beat number: task envelopes only allow string keys.
         "shots": [
             {

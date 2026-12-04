@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
 import type { Beat } from "@/types/episode";
-import type { H3Take, H3TakeKind } from "@/lib/queries/video";
+import type { H3Take, H3TakeIssue, H3TakeKind } from "@/lib/queries/video";
 
-export type H3TakeFilter = "all" | H3TakeKind;
+export type H3TakeFilter = "all" | "warnings" | H3TakeKind;
 
 export interface H3ListItem {
   /** The beat that carries the prompt and the clip (the take's first beat). */
@@ -32,8 +32,15 @@ export function groupBeatsByTake(beats: Beat[], takes: H3Take[]): H3ListItem[] {
   return items;
 }
 
+/** The remarks the model review left on a take (none when it was not reviewed or found nothing). */
+export function takeIssues(take: H3Take | null | undefined): H3TakeIssue[] {
+  return take?.review?.issues ?? [];
+}
+
 export function filterItems(items: H3ListItem[], filter: H3TakeFilter): H3ListItem[] {
-  return filter === "all" ? items : items.filter((item) => item.take?.kind === filter);
+  if (filter === "all") return items;
+  if (filter === "warnings") return items.filter((item) => takeIssues(item.take).length > 0);
+  return items.filter((item) => item.take?.kind === filter);
 }
 
 /** The anchor of the item a beat belongs to, so selecting any beat of a take selects the take. */

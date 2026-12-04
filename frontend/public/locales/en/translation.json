@@ -3383,7 +3383,8 @@
       "freezone_image_to_3gs": "Image to 3D world",
       "freezone_image_vectorize": "Generate vector image",
       "freezone_image_animate_gif": "Convert animated GIF",
-      "freezone_skill_import": "External skill conversion"
+      "freezone_skill_import": "External skill conversion",
+      "h3_take_review": "Review takes"
     },
     "cancelRunning": {
       "title": "Stop task",
@@ -4879,7 +4880,21 @@
         "camera": "camera work changes"
       },
       "takeMultishotHint": "{{n}} segments of {{seconds}} s rendered one after the other; the last frame of a segment starts the next.",
-      "takeSingleHint": "One clip of {{seconds}} s covers all these beats."
+      "takeSingleHint": "One clip of {{seconds}} s covers all these beats.",
+      "reviewTakes": "Review takes",
+      "reviewing": "Reviewing…",
+      "reviewDone": "Take review finished",
+      "reviewFailed": "Take review failed",
+      "filterWarnings": "With remarks",
+      "remarks": "Remarks",
+      "notReviewed": "Not reviewed yet",
+      "issue": {
+        "space_change": "Two places in one take",
+        "long_move_inside": "Long camera move inside the take",
+        "montage_mixed": "Montage mixed with ordinary beats",
+        "time_jump": "Jump in time",
+        "other": "Other"
+      }
     }
   },
   "audioType": {

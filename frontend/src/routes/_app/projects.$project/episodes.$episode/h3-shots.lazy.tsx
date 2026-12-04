@@ -11,7 +11,12 @@ import { H3BeatList } from "@/components/episode/h3-shots/h3-beat-list";
 import { H3ShotPanel } from "@/components/episode/h3-shots/h3-shot-panel";
 import { anchorOf, groupBeatsByTake, type H3ListItem, type H3TakeFilter } from "@/components/episode/h3-shots/h3-takes";
 import { useEpisodeBeats } from "@/lib/queries/episodes";
-import { useH3Takes, useVideoBackends, type VideoBackendOption } from "@/lib/queries/video";
+import { useH3Takes, useReviewH3Takes, useVideoBackends, type VideoBackendOption } from "@/lib/queries/video";
+import { useTaskController } from "@/hooks/use-task-controller";
+import { backendErrorToastMessage } from "@/features/canvas/domain/backendErrors";
+import { queryKeys } from "@/lib/query-keys";
+import { TASK_TYPES } from "@/lib/task-types";
+import { toast } from "sonner";
 import type { Beat } from "@/types/episode";
 
 interface H3ShotsWorkbenchProps {
@@ -26,7 +31,27 @@ interface H3ShotsWorkbenchProps {
 // A separate component because useHideHeaderOnScroll attaches its listeners once, on mount:
 // the scroll root has to exist by then, so this mounts only after the data has loaded.
 function H3ShotsWorkbench({ project, episode, items, beat, backends, onSelect }: H3ShotsWorkbenchProps) {
+  const { t } = useTranslation();
   const scrollHideRef = useHideHeaderOnScroll<HTMLDivElement>();
+  const reviewTakes = useReviewH3Takes(project, episode);
+  const reviewTask = useTaskController({
+    key: { taskType: TASK_TYPES.H3_TAKE_REVIEW, project, episode },
+    invalidateKeys: [queryKeys.h3Takes(project, episode)],
+    showCompleteToast: false,
+    onComplete: () => toast.success(t("episode.h3Shots.reviewDone")),
+  });
+  const handleReview = async () => {
+    try {
+      const res = await reviewTakes.mutateAsync();
+      if (res.ok === false) {
+        toast.error(backendErrorToastMessage(res.error, t));
+        return;
+      }
+      reviewTask.start({});
+    } catch (err) {
+      toast.error(backendErrorToastMessage(err, t));
+    }
+  };
   const [filter, setFilter] = useState<H3TakeFilter>("all");
 
   return (
@@ -35,7 +60,7 @@ function H3ShotsWorkbench({ project, episode, items, beat, backends, onSelect }:
     // keeps a short scroll box and the app's <main> scrolls the page.
     <div ref={scrollHideRef} className="flex h-full min-h-0 flex-col gap-4 p-4 max-lg:h-auto lg:flex-row lg:overflow-hidden">
       <aside className="ui-scrollbar w-full shrink-0 overflow-y-auto max-lg:max-h-[45dvh] lg:w-64">
-        <H3BeatList items={items} selected={beat.beat_number} filter={filter} onFilter={setFilter} onSelect={onSelect} />
+        <H3BeatList items={items} selected={beat.beat_number} filter={filter} onFilter={setFilter} onSelect={onSelect} onReview={handleReview} reviewing={reviewTakes.isPending || reviewTask.started} />
       </aside>
       <main className="ui-scrollbar min-w-0 flex-1 lg:overflow-y-auto">
         <H3ShotPanel

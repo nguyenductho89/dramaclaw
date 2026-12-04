@@ -5,7 +5,9 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 
 import { parseH3ShotConfig } from "./h3-shot-config";
-import { filterItems, takeSeconds, takeSpan, type H3ListItem, type H3TakeFilter } from "./h3-takes";
+import { Button } from "@/components/ui/button";
+
+import { filterItems, takeIssues, takeSeconds, takeSpan, type H3ListItem, type H3TakeFilter } from "./h3-takes";
 
 interface H3BeatListProps {
   items: H3ListItem[];
@@ -13,9 +15,11 @@ interface H3BeatListProps {
   filter: H3TakeFilter;
   onFilter: (filter: H3TakeFilter) => void;
   onSelect: (beatNum: number) => void;
+  onReview: () => void;
+  reviewing: boolean;
 }
 
-const FILTERS: H3TakeFilter[] = ["all", "dialogue", "continuous", "long_move", "montage"];
+const FILTERS: H3TakeFilter[] = ["all", "warnings", "dialogue", "continuous", "long_move", "montage"];
 
 function Chip({ active, children }: { active: boolean; children: React.ReactNode }) {
   return (
@@ -32,11 +36,22 @@ function Chip({ active, children }: { active: boolean; children: React.ReactNode
   );
 }
 
-export function H3BeatList({ items, selected, filter, onFilter, onSelect }: H3BeatListProps) {
+export function H3BeatList({ items, selected, filter, onFilter, onSelect, onReview, reviewing }: H3BeatListProps) {
   const { t } = useTranslation();
   const visible = filterItems(items, filter);
   return (
     <div className="flex flex-col gap-2">
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="h-7 self-start text-xs"
+        disabled={reviewing}
+        onClick={onReview}
+        data-testid="h3-review-takes"
+      >
+        {reviewing ? t("episode.h3Shots.reviewing") : t("episode.h3Shots.reviewTakes")}
+      </Button>
       <div className="flex flex-wrap gap-1" role="group" aria-label={t("episode.h3Shots.filterLabel")}>
         {FILTERS.map((value) => (
           <button
@@ -50,7 +65,7 @@ export function H3BeatList({ items, selected, filter, onFilter, onSelect }: H3Be
               filter === value ? "border-primary/50 bg-primary/10" : "border-border/60 text-muted-foreground",
             )}
           >
-            {t(`episode.h3Shots.kind.${value}`)}
+            {value === "warnings" ? t("episode.h3Shots.filterWarnings") : t(`episode.h3Shots.kind.${value}`)}
           </button>
         ))}
       </div>
@@ -60,6 +75,7 @@ export function H3BeatList({ items, selected, filter, onFilter, onSelect }: H3Be
           const config = parseH3ShotConfig(anchorBeat.seedance2_config_json);
           const hasPrompt = config.assetsOnly && config.finalPrompt.trim().length > 0;
           const take = item.take;
+          const issues = takeIssues(take);
           return (
             <li key={item.anchor}>
               <button
@@ -89,6 +105,15 @@ export function H3BeatList({ items, selected, filter, onFilter, onSelect }: H3Be
                           : t("episode.h3Shots.singleClip")}
                       </Chip>
                     </>
+                  ) : null}
+                  {issues.length > 0 ? (
+                    <span
+                      className="rounded-full border border-amber-500/50 bg-amber-500/10 px-1.5 py-0.5 text-[10px] leading-none"
+                      title={issues.map((i) => i.note).join("\n")}
+                      data-testid={`h3-issues-${item.anchor}`}
+                    >
+                      {`⚠ ${issues.length}`}
+                    </span>
                   ) : null}
                   <Chip active={hasPrompt}>
                     {hasPrompt ? t("episode.h3Shots.promptReady") : t("episode.h3Shots.promptEmpty")}

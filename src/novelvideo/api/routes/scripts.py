@@ -611,6 +611,7 @@ async def review_h3_takes(project: str, episode_num: int, user: dict = Depends(g
         "task_key": project_task_state_key("h3_take_review", resolved.ctx.project_id, episode_num),
         "backend": queued.backend,
         "queue": queued.queue,
+        "message": f"Take review for episode {episode_num} queued",
     }
 
 

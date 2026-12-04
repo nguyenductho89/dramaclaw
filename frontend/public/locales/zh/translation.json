@@ -3383,7 +3383,8 @@
       "freezone_image_to_3gs": "图片转世界",
       "freezone_image_vectorize": "生成矢量图",
       "freezone_image_animate_gif": "转换动态图 GIF",
-      "freezone_skill_import": "外部 Skill 转换"
+      "freezone_skill_import": "外部 Skill 转换",
+      "h3_take_review": "审查片段"
     },
     "cancelRunning": {
       "title": "终止任务",
@@ -4879,7 +4880,21 @@
         "camera": "镜头类型变化"
       },
       "takeMultishotHint": "{{n}} 段，每段 {{seconds}} 秒，依次生成；上一段的最后一帧作为下一段的首帧。",
-      "takeSingleHint": "一个 {{seconds}} 秒的片段涵盖这些节拍。"
+      "takeSingleHint": "一个 {{seconds}} 秒的片段涵盖这些节拍。",
+      "reviewTakes": "审查片段",
+      "reviewing": "审查中…",
+      "reviewDone": "片段审查完成",
+      "reviewFailed": "片段审查失败",
+      "filterWarnings": "有备注",
+      "remarks": "备注",
+      "notReviewed": "尚未审查",
+      "issue": {
+        "space_change": "一个片段内含两个地点",
+        "long_move_inside": "片段中间夹着长镜头",
+        "montage_mixed": "蒙太奇与普通镜头混在一起",
+        "time_jump": "时间跳跃",
+        "other": "其他"
+      }
     }
   },
   "audioType": {

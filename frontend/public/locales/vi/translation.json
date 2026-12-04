@@ -3266,7 +3266,8 @@
       "freezone_workflow_confirm": "Xác nhận quy trình",
       "freezone_image_vectorize": "Tạo ảnh vector",
       "freezone_image_animate_gif": "Chuyển đổi ảnh GIF động",
-      "freezone_skill_import": "Chuyển đổi Skill bên ngoài"
+      "freezone_skill_import": "Chuyển đổi Skill bên ngoài",
+      "h3_take_review": "Review take"
     },
     "cancelRunning": {
       "title": "Dừng tác vụ",
@@ -4762,7 +4763,21 @@
         "camera": "đổi kiểu máy"
       },
       "takeMultishotHint": "{{n}} đoạn, mỗi đoạn {{seconds}} giây, tạo nối tiếp nhau; frame cuối của đoạn trước là frame đầu của đoạn sau.",
-      "takeSingleHint": "Một clip {{seconds}} giây bao trọn các beat này."
+      "takeSingleHint": "Một clip {{seconds}} giây bao trọn các beat này.",
+      "reviewTakes": "Review take",
+      "reviewing": "Đang review…",
+      "reviewDone": "Đã review xong các take",
+      "reviewFailed": "Review take thất bại",
+      "filterWarnings": "Có cảnh báo",
+      "remarks": "Nhận xét",
+      "notReviewed": "Chưa review",
+      "issue": {
+        "space_change": "Hai chỗ khác nhau trong một take",
+        "long_move_inside": "Cú máy dài nằm giữa take",
+        "montage_mixed": "Montage trộn với beat thường",
+        "time_jump": "Nhảy thời gian",
+        "other": "Khác"
+      }
     }
   },
   "audioType": {

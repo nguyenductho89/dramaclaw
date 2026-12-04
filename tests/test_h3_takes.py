@@ -332,3 +332,11 @@ def test_a_single_montage_insert_stays_inside_the_take_around_it_but_a_run_is_a_
     run = [_beat(1), _beat(2, kind="montage"), _beat(3, kind="montage"), _beat(4)]
     assert [(t.beats, t.kind) for t in plan_h3_takes(run, "en")] == [([1], "continuous"), ([2, 3], "montage"), ([4], "continuous")]
     assert validate_takes([t.to_dict() for t in plan_h3_takes(beats, "en")], beats, "en") == []
+
+
+def test_a_take_beat_carries_the_review_of_its_take():
+    beats, take = _take_fixture()
+    plain = take_beat(take.to_dict(), beats)
+    assert plain["take"]["review"] is None
+    reviewed = {**take.to_dict(), "review": {"issues": [{"code": "other", "beats": [1], "note": "x"}], "reviewed_at": "t"}}
+    assert take_beat(reviewed, beats)["take"]["review"]["issues"][0]["note"] == "x"

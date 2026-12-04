@@ -778,6 +778,12 @@ export function useRegenerateBeatVideo(project: string, episode: number) {
 export type H3TakeKind = "dialogue" | "continuous" | "long_move" | "montage";
 
 /** A run of beats that H3 renders as one clip, planned on the server (seedance2_i2v/h3_takes.py). */
+export interface H3TakeIssue {
+  code: "space_change" | "long_move_inside" | "montage_mixed" | "time_jump" | "other";
+  beats: number[];
+  note: string;
+}
+
 export interface H3Take {
   anchor: number;
   beats: number[];
@@ -789,6 +795,8 @@ export interface H3Take {
   split_reason: string;
   note: string;
   references: string[];
+  /** The model review of this take (the review task fills it; planning the takes again drops it). */
+  review?: { issues: H3TakeIssue[]; reviewed_at: string };
 }
 
 export function useH3Takes(project: string, episode: number) {
@@ -812,6 +820,23 @@ export function usePlanH3Takes(project: string, episode: number) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.h3Takes(project, episode) });
       void qc.invalidateQueries({ queryKey: queryKeys.beats(project, episode) });
+    },
+  });
+}
+
+/** Starts the model review of an episode's takes; progress arrives through the `h3_take_review` task. */
+export function useReviewH3Takes(project: string, episode: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      jsonWithBackendError<TaskResponse | ErrorResponse>(
+        api.post(p`api/v1/projects/${project}/episodes/${episode}/h3-takes/review`, {
+          throwHttpErrors: false,
+        }),
+      ),
+    onSuccess: (res) => {
+      if (res.ok === false) return;
+      void qc.invalidateQueries({ queryKey: queryKeys.tasks(project) });
     },
   });
 }

@@ -211,6 +211,20 @@ def _connect() -> sqlite3.Connection:
     raise RuntimeError("failed to open model gateway settings database")
 
 
+def scrub_deleted_settings() -> None:
+    """Remove replaced values from the database file and its write-ahead log.
+
+    SQLite keeps overwritten rows in free pages until they are reused, so a
+    replaced API key would otherwise stay readable on disk.
+    """
+    conn = _connect()
+    try:
+        conn.execute("VACUUM")
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        conn.close()
+
+
 def _read_all() -> dict[str, str]:
     conn = _connect()
     try:

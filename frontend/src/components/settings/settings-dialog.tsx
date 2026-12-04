@@ -24,6 +24,7 @@ import {
   Plug,
   Plus,
   RotateCw,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 
@@ -121,6 +122,7 @@ import { normalize, SUPPORTED, type Supported } from "@/i18n/languages";
 import { useAppStore } from "@/stores/app-store";
 import { FreezoneSkillRecipeSettings } from "./freezone-skill-recipe-settings";
 import { AgentKeySettings } from "./agent-key-settings";
+import { ModelProfileSettings } from "./model-profile-settings";
 
 interface SettingsDialogProps {
   open: boolean;
@@ -136,6 +138,7 @@ interface SettingsDialogProps {
 
 export type SettingsPage =
   | "models"
+  | "profiles"
   | "storage"
   | "freezone-skills"
   | "freezone-recipes"
@@ -185,7 +188,7 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account }: Set
   useEffect(() => {
     if (ceRuntime && (page === "avatar" || page === "agent-keys")) {
       setPage("models");
-    } else if (!ceRuntime && (page === "models" || page === "storage")) {
+    } else if (!ceRuntime && (page === "models" || page === "profiles" || page === "storage")) {
       setPage("freezone-skills");
     }
   }, [ceRuntime, page]);
@@ -204,6 +207,7 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account }: Set
     ] : []),
     ...(ceRuntime ? [
       { page: "models" as const, icon: Cpu, label: "settings.pages.models" },
+      { page: "profiles" as const, icon: SlidersHorizontal, label: "settings.pages.profiles" },
       { page: "storage" as const, icon: HardDrive, label: "settings.pages.storage" },
     ] : []),
     // CE servers do not provide agent keys, so the page only exists elsewhere.
@@ -318,6 +322,11 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account }: Set
                 <ModelConfigSection open={open && page === "models"} />
                 {SHOW_CODEX_BRIDGE && <CodexBridgeSection />}
               </ScrollArea>
+            </div>
+          ) : ceRuntime && page === "profiles" ? (
+            // A plain scroll container, so the page's save bar can stick to its bottom.
+            <div className="min-w-0 flex-1 overflow-y-auto">
+              <ModelProfileSettings open={open} />
             </div>
           ) : !ceRuntime && page === "agent-keys" ? (
             <div className="min-w-0 flex-1">

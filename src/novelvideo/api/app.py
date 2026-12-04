@@ -487,6 +487,9 @@ def create_app() -> FastAPI:
 
     @application.on_event("startup")
     async def startup() -> None:
+        from novelvideo.llm_call_log import install_litellm_call_log
+
+        install_litellm_call_log()
         from novelvideo.freezone.agent_canvas_config import agent_canvas_executor
         from novelvideo.freezone.canvas_core_pool import (
             canvas_core_unavailable_reason,

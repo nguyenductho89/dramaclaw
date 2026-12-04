@@ -231,8 +231,18 @@ def resolve_model_config(
     from novelvideo.task_backend.subprocesses import require_direct_model_egress_allowed
 
     require_direct_model_egress_allowed(egress_context)
-    from novelvideo.config import get_newapi_runtime_credentials
+    from novelvideo.config import (
+        claude_wrapper_enabled_for,
+        get_claude_wrapper_credentials,
+        get_claude_wrapper_model_name,
+        get_newapi_runtime_credentials,
+    )
     from novelvideo.model_gateway_settings import get_effective_llm_config
+
+    requested = str(request.get("model") or "").strip() or None
+    if claude_wrapper_enabled_for("STAGING_PROP_MODEL", requested):
+        api_key, base_url = get_claude_wrapper_credentials()
+        return get_claude_wrapper_model_name("STAGING_PROP_MODEL", requested), api_key, base_url
 
     llm_config = get_effective_llm_config()
     if llm_config.is_brainclaw and llm_config.api_key:
@@ -261,8 +271,10 @@ def create_staging_prop_agent(
     from pydantic_ai import Agent
 
     from novelvideo.config import (
+        _claude_wrapper_model_profile,
         _env_float,
         _get_newapi_text_model_profile,
+        _is_claude_model_name,
         _newapi_text_openai_model,
         get_newapi_structured_output_model_settings,
     )
@@ -285,7 +297,11 @@ def create_staging_prop_agent(
             api_key=api_key,
             base_url=base_url,
             timeout_seconds=_env_float("STAGING_PROP_TIMEOUT_SECONDS", 120.0),
-            profile=_get_newapi_text_model_profile(model),
+            profile=(
+                _claude_wrapper_model_profile()
+                if _is_claude_model_name(model)
+                else _get_newapi_text_model_profile(model)
+            ),
             **({"default_headers": brainclaw_headers} if brainclaw_headers else {}),
         ),
         system_prompt=SYSTEM_PROMPT,
@@ -575,7 +591,7 @@ def normalize_prop(
     user_hint = str(request.get("user_hint") or "").strip()
     hint_lower = user_hint.lower()
     name = str(
-        generated.get("name") or generated.get("prop_id") or user_hint or "staging道具"
+        generated.get("name") or generated.get("prop_id") or user_hint or "staging prop"
     )
     prop_id = stable_prop_id(str(generated.get("prop_id") or name))
     semantic_label = infer_semantic_label(user_hint, generated)

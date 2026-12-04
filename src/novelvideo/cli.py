@@ -24,7 +24,70 @@ from novelvideo.generators.video_composer import normalize_video_title
 
 app = typer.Typer(name="novelvideo", help="小说解说视频自动生成系统（Cognee 版）")
 app.add_typer(backup_app, name="backup")
+secrets_app = typer.Typer(help="本机密钥（环境变量或系统密钥库），不写入仓库或配置文件")
+gateway_app = typer.Typer(help="模型网关")
+app.add_typer(secrets_app, name="secrets")
+app.add_typer(gateway_app, name="gateway")
 console = Console()
+
+
+@secrets_app.command("set")
+def secrets_set(name: str = typer.Argument(..., help="例如 DEEPSEEK_API_KEY")):
+    """Prompt for a secret (input hidden) and save it in the OS secret store."""
+    import getpass
+
+    from novelvideo.shared.local_secrets import SecretStoreError, store_secret
+
+    try:
+        store = store_secret(name, getpass.getpass(f"{name} (input hidden): "))
+    except SecretStoreError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1)
+    console.print(f"[green]{name} saved to {store}[/green]")
+
+
+@secrets_app.command("check")
+def secrets_check():
+    """Report where each secret comes from. Values are never shown."""
+    from novelvideo.local_gateway import DEEPSEEK_KEY, GATEWAY_TOKEN, gateway_secret_source
+
+    missing = False
+    for name, required in ((DEEPSEEK_KEY, True), (GATEWAY_TOKEN, False)):
+        source, only_dotenv = gateway_secret_source(name)
+        fallback = "missing" if required else "not set yet (created on first start)"
+        note = "  (a plain-text copy in .env is ignored by the gateway)" if only_dotenv else ""
+        console.print(f"{name}: {source or fallback}{note}", soft_wrap=True)
+        missing = missing or (required and not source)
+    if missing:
+        raise typer.Exit(1)
+
+
+@gateway_app.command("use-local")
+def gateway_use_local(
+    url: str = typer.Option("http://127.0.0.1:8790", "--url", help="本机 fake gateway 地址"),
+    migrate_deepseek_key: bool = typer.Option(
+        False, "--migrate-deepseek-key", help="把 settings.db 里的 DeepSeek key 移入系统密钥库"
+    ),
+    discard_saved_key: bool = typer.Option(
+        False, "--discard-saved-key", help="丢弃 settings.db 里保存的旧 key"
+    ),
+):
+    """Send CE model traffic to the local fake gateway, storing only a local token."""
+    from novelvideo.local_gateway import GATEWAY_TOKEN, SavedKeyAtRisk, use_local_gateway
+    from novelvideo.shared.local_secrets import SecretStoreError, ensure_token
+
+    try:
+        for line in use_local_gateway(
+            ensure_token(GATEWAY_TOKEN),
+            url=url,
+            migrate_deepseek_key=migrate_deepseek_key,
+            discard_saved_key=discard_saved_key,
+        ):
+            console.print(f"[green]✓[/green] {line}")
+    except (SavedKeyAtRisk, SecretStoreError, ValueError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1)
+
 
 # nest_asyncio 延迟应用标记
 _nest_asyncio_applied = False
@@ -455,11 +518,15 @@ def api(
     api_host = host or os.environ.get("NOVELVIDEO_API_HOST", "0.0.0.0")
     api_port = port or int(os.environ.get("NOVELVIDEO_API_PORT", "8780"))
     console.print(f"[green]访问: http://{api_host}:{api_port}/api/v1[/green]")
+    # A supervised API restarts itself to apply settings. Open streams would
+    # otherwise keep the old process alive, so their shutdown wait is bounded.
+    supervised = os.environ.get("DRAMACLAW_API_SUPERVISED") == "1"
     uvicorn.run(
         "novelvideo.api.app:app",
         host=api_host,
         port=api_port,
         reload=reload,
+        timeout_graceful_shutdown=8 if supervised else None,
     )
 
 
@@ -472,9 +539,17 @@ def migrate_scene_names_cmd(
     output_dir: str = typer.Option("", "--output-dir", help="assets/scenes 所在项目目录"),
     apply: bool = typer.Option(False, "--apply", help="实际执行迁移；默认只 dry-run"),
     yes: bool = typer.Option(False, "--yes", help="确认执行 apply；必须与 --apply 同时使用"),
+    time_plates_en: bool = typer.Option(
+        False,
+        "--time-plates-en",
+        help="改为把英文项目的时间 plate 名从中文时间词改成英文（X_夜晚 -> X_night）",
+    ),
 ):
     """迁移旧项目中混入时间词的场景名。默认 dry-run，不写入。"""
-    from novelvideo.cognee.scene_name_migration import migrate_scene_names
+    from novelvideo.cognee.scene_name_migration import (
+        migrate_scene_names,
+        migrate_time_plate_names,
+    )
 
     async def do_migrate():
         db_dir, asset_dir, label = await _resolve_scene_migration_dirs(
@@ -492,7 +567,8 @@ def migrate_scene_names_cmd(
         console.print(f"  asset dir:   {asset_dir}")
         console.print(f"  mode:        {'APPLY' if apply else 'DRY-RUN'}")
 
-        report = await migrate_scene_names(
+        migrate = migrate_time_plate_names if time_plates_en else migrate_scene_names
+        report = await migrate(
             db_dir,
             asset_project_dir=asset_dir,
             dry_run=not apply,
@@ -514,6 +590,56 @@ def migrate_scene_names_cmd(
     except typer.BadParameter as exc:
         console.print(f"[red]参数错误: {exc}[/red]")
         raise typer.Exit(1)
+
+
+async def _forget_analysis_results(state_dir: str, label: str) -> None:
+    """Drop the stored character and scene analysis results of one project."""
+    from novelvideo.sqlite_store import SQLiteStore
+
+    store = SQLiteStore(label, output_dir=str(state_dir), state_dir=str(state_dir))
+    try:
+        await store.reset_character_analysis()
+        await store.reset_scene_analysis()
+    finally:
+        await store.close()
+
+
+@app.command("set-asset-language")
+def set_asset_language_cmd(
+    language: str = typer.Argument(..., help="en 或 zh"),
+    project_id: str = typer.Option("", "--project-id", help="control-plane 项目 ID"),
+    user: str = typer.Option("", "--user", help="项目所属用户，例如 admin"),
+    project: str = typer.Option("", "--project", "-p", help="项目名，例如 tayuta"),
+    state_dir: str = typer.Option("", "--state-dir", help="project_config.json 所在目录"),
+):
+    """修正旧项目的资产语言。新项目在创建时选定；缺省值是 en。已生成的内容不会改写。"""
+    from novelvideo.utils.source_language import (
+        project_asset_language,
+        set_project_asset_language,
+    )
+
+    async def resolve_dirs():
+        return await _resolve_scene_migration_dirs(
+            project_id=project_id,
+            user=user,
+            project=project,
+            state_dir=state_dir,
+            output_dir="",
+        )
+
+    try:
+        db_dir, _asset_dir, label = asyncio.run(resolve_dirs())
+        previous = project_asset_language(db_dir)
+        set_project_asset_language(db_dir, language)
+    except (typer.BadParameter, ValueError) as exc:
+        console.print(f"[red]参数错误: {exc}[/red]")
+        raise typer.Exit(1)
+    console.print(f"[green]✓ {label}: asset_language = {language}[/green]")
+    if previous != language:
+        # Stored chunk results, the settled cast and the scene caches were written
+        # in the old language and would be replayed into the new one.
+        asyncio.run(_forget_analysis_results(db_dir, label))
+        console.print("[dim]已清除旧语言的角色/场景分析缓存；已生成的内容不会改写[/dim]")
 
 
 @app.command("repair-asset-names")

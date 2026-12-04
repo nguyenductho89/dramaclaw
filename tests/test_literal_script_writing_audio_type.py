@@ -16,6 +16,14 @@ from novelvideo.workflows.literal_script_writing import (
 from novelvideo.workflows.script_writing import create_script_writing_workflow
 
 
+@pytest.fixture
+def _chinese_project(monkeypatch):
+    """Declare the project Chinese for a test whose fake store has no config file."""
+    monkeypatch.setattr(
+        "novelvideo.utils.source_language.project_asset_language", lambda _state_dir: "zh"
+    )
+
+
 def _payload(audio_type: str | None = None) -> dict:
     payload = {
         "speaker": "",
@@ -357,6 +365,24 @@ class _LiteralRunStore:
     async def persist_narration_script(self, script):
         self.persisted = script
 
+    async def get_beats_as_dicts(self, episode_num):
+        return [
+            {
+                "beat_number": b.beat_number,
+                "narration_segment": b.narration_segment,
+                "audio_type": b.audio_type,
+                "scene_ref": b.scene_ref.model_dump() if b.scene_ref else None,
+                "time_of_day": b.time_of_day,
+                "detected_identities": [],
+                "detected_props": [],
+                "camera_kind": b.camera_kind,
+            }
+            for b in self.persisted.beats
+        ]
+
+    async def replace_h3_takes(self, episode_num, takes):
+        self.takes = takes
+
 
 class _SequencedLiteralAgent:
     def __init__(self, outcomes):
@@ -490,6 +516,7 @@ async def test_literal_workflow_retries_one_line_with_a_fresh_model_call(monkeyp
     assert any("正在重新调用模型" in message for message in logs)
 
 
+@pytest.mark.usefixtures("_chinese_project")
 @pytest.mark.asyncio
 async def test_literal_workflow_falls_back_per_line_and_continues(monkeypatch):
     store = _LiteralRunStore()
@@ -527,6 +554,7 @@ async def test_literal_workflow_falls_back_per_line_and_continues(monkeypatch):
     assert any("后续行继续处理" in message for message in logs)
 
 
+@pytest.mark.usefixtures("_chinese_project")
 @pytest.mark.asyncio
 async def test_literal_workflow_does_not_retry_content_filter_and_uses_placeholder(
     monkeypatch,
@@ -570,6 +598,7 @@ async def test_literal_workflow_does_not_retry_content_filter_and_uses_placehold
     assert any("未重试" in message for message in logs)
 
 
+@pytest.mark.usefixtures("_chinese_project")
 @pytest.mark.asyncio
 async def test_literal_workflow_does_not_send_unprocessed_next_line(monkeypatch):
     store = _LiteralRunStore()
@@ -653,3 +682,239 @@ async def test_literal_workflow_does_not_degrade_malformed_gateway_response(
 
     assert agent.calls == 1
     assert store.persisted is None
+
+
+def test_both_annotator_prompts_keep_the_picture_in_the_current_location():
+    from novelvideo.workflows.literal_script_writing import (
+        LITERAL_SCRIPT_PROMPT,
+        LITERAL_SCRIPT_PROMPT_EN,
+    )
+
+    assert "current scene's location only" in LITERAL_SCRIPT_PROMPT_EN
+    assert "non-event" in LITERAL_SCRIPT_PROMPT_EN
+    assert "画面只发生在当前场次的地点" in LITERAL_SCRIPT_PROMPT
+    assert "无人回应" in LITERAL_SCRIPT_PROMPT
+
+
+def _literal_output(text: str, *, adds_picture: bool = True, dialogue_speaker: str = "") -> LiteralBeatMetaOutput:
+    return LiteralBeatMetaOutput(
+        audio_type="dialogue" if dialogue_speaker else "silence",
+        speaker=dialogue_speaker,
+        speaker_kind="character",
+        visual_description=text,
+        scene_id="",
+        adds_picture=adds_picture,
+    )
+
+
+async def _run_literal(monkeypatch, outputs, lines):
+    store = _LiteralRunStore()
+    agent = _SequencedLiteralAgent(outputs)
+    monkeypatch.setattr(LiteralScriptWritingWorkflow, "agent", property(lambda _workflow: agent))
+    workflow = LiteralScriptWritingWorkflow(cognee_store=store, sqlite_store=store)
+    script = await workflow.run(
+        episode_num=1,
+        source_text="SCENE 1 - ROOM\nLocation: Room\n" + "\n".join(lines),
+    )
+    return script, agent
+
+
+@pytest.mark.asyncio
+async def test_a_line_with_no_new_picture_is_attached_to_the_previous_beat(monkeypatch):
+    script, agent = await _run_literal(
+        monkeypatch,
+        [
+            _literal_output("Maya runs down the stairs."),
+            _literal_output("Her footsteps echo through the stairwell.", adds_picture=False),
+            _literal_output("Maya calls out into the stairwell.", dialogue_speaker="Maya"),
+            _literal_output("No one answers.", adds_picture=False),
+        ],
+        [
+            "Maya runs down the stairs.",
+            "Her footsteps echo through the stairwell.",
+            "MAYA: Hello? Is anyone here?",
+            "No one answers.",
+        ],
+    )
+
+    assert [beat.beat_number for beat in script.beats] == [1, 2]
+    assert script.beats[0].visual_description == (
+        "Maya runs down the stairs. Her footsteps echo through the stairwell."
+    )
+    assert script.beats[1].audio_type == "dialogue"
+    assert script.beats[1].visual_description.endswith("No one answers.")
+    # the model is shown what the previous beat already pictures
+    assert "The previous beat of this scene shows: Maya runs down the stairs." in agent.prompts[1]
+
+
+@pytest.mark.asyncio
+async def test_the_first_line_of_a_scene_and_a_third_quiet_line_still_get_a_beat(monkeypatch):
+    script, _ = await _run_literal(
+        monkeypatch,
+        [
+            _literal_output("A cold draft moves through the room.", adds_picture=False),
+            _literal_output("Maya waits.", adds_picture=True),
+            _literal_output("A pipe knocks.", adds_picture=False),
+            _literal_output("The lights hum.", adds_picture=False),
+            _literal_output("Silence settles.", adds_picture=False),
+        ],
+        ["A cold draft.", "Maya waits.", "A pipe knocks.", "The lights hum.", "Silence settles."],
+    )
+
+    assert [beat.visual_description for beat in script.beats] == [
+        "A cold draft moves through the room.",
+        "Maya waits. A pipe knocks. The lights hum.",
+        "Silence settles.",
+    ]
+
+
+def test_adds_picture_is_described_in_both_schemas_and_rules():
+    from novelvideo.workflows.literal_script_writing import (
+        LITERAL_SCRIPT_PROMPT,
+        LITERAL_SCRIPT_PROMPT_EN,
+        LiteralBeatMetaOutputEN,
+    )
+
+    assert LiteralBeatMetaOutput.model_fields["adds_picture"].default is True
+    assert "attaches it to the previous beat" in LiteralBeatMetaOutputEN.model_fields["adds_picture"].description
+    assert "adds_picture" in LITERAL_SCRIPT_PROMPT and "adds_picture" in LITERAL_SCRIPT_PROMPT_EN
+    assert '"No one answers."' in LITERAL_SCRIPT_PROMPT_EN and "也一样" in LITERAL_SCRIPT_PROMPT
+
+
+def test_new_sentences_drops_what_the_previous_beat_already_says():
+    from novelvideo.workflows.literal_script_writing import new_sentences, picture_overlap
+
+    previous = "The empty platform lies deserted at night, no one in sight."
+    assert new_sentences(previous, "The deserted empty platform at night, no one in sight. A cold draft stirs dust.") == (
+        "A cold draft stirs dust."
+    )
+    assert picture_overlap("Edith looks at Maya and speaks.", "Maya looks at Edith, puzzled, as she speaks.") >= 0.5
+    assert picture_overlap("{{Maya}} checks her [[phone]].", "Rain falls on the empty street.") == 0.0
+
+
+@pytest.mark.asyncio
+async def test_a_beat_that_repeats_the_previous_picture_is_asked_for_once_more(monkeypatch):
+    script, agent = await _run_literal(
+        monkeypatch,
+        [
+            _literal_output("Edith looks at Maya and speaks.", dialogue_speaker="Edith"),
+            _literal_output("Edith looks at Maya and speaks calmly.", dialogue_speaker="Edith"),
+            _literal_output("Tight on Edith's folded hands, her thumb tracing the paper edge.", dialogue_speaker="Edith"),
+            _literal_output("Maya turns her face to the window.", dialogue_speaker="Maya"),
+        ],
+        ["EDITH: Sit down.", "EDITH: Please.", "MAYA: No."],
+    )
+
+    assert agent.calls == 4 and agent.outcomes == []
+    assert len(script.beats) == 3
+    assert "Correction" in agent.prompts[2] and "Correction" not in agent.prompts[3]
+    assert script.beats[1].visual_description.startswith("Tight on Edith's folded hands")
+
+
+@pytest.mark.asyncio
+async def test_a_line_that_puts_the_picture_in_another_scene_moves_the_beat(monkeypatch):
+    store = _LiteralRunStore()
+    store.episode.scene_menu = [
+        SimpleNamespace(scene_id="Room", base_scene_id="", variant_id="", time_of_day=""),
+        SimpleNamespace(scene_id="Train", base_scene_id="", variant_id="", time_of_day=""),
+    ]
+    inside = _literal_output("A woman stands inside the train carriage.")
+    inside.scene_id = "Train"
+    agent = _SequencedLiteralAgent([_literal_output("Maya waits on the empty street."), inside])
+    monkeypatch.setattr(LiteralScriptWritingWorkflow, "agent", property(lambda _workflow: agent))
+    workflow = LiteralScriptWritingWorkflow(cognee_store=store, sqlite_store=store)
+
+    script = await workflow.run(
+        episode_num=1,
+        source_text="SCENE 1 - ROOM\nLocation: Room\nMaya waits.\nA woman stands inside the train.",
+    )
+
+    assert [beat.scene_ref.scene_id for beat in script.beats] == ["Room", "Train"]
+    assert "Other scenes of this episode" in agent.prompts[0] and "`Train`" in agent.prompts[0]
+
+
+def test_the_rules_ask_for_a_different_framing_and_for_other_scenes():
+    from novelvideo.workflows.literal_script_writing import LITERAL_SCRIPT_PROMPT, LITERAL_SCRIPT_PROMPT_EN
+
+    assert "must look different from the previous beat" in LITERAL_SCRIPT_PROMPT_EN
+    assert "inside another location" in LITERAL_SCRIPT_PROMPT_EN
+    assert "与本场次上一拍看起来不同" in LITERAL_SCRIPT_PROMPT and "另一个地点" in LITERAL_SCRIPT_PROMPT
+
+
+@pytest.mark.asyncio
+async def test_camera_kind_is_stored_and_takes_are_planned_after_the_script(monkeypatch):
+    long_move = _literal_output("Maya runs down the stairs, the camera following her.")
+    long_move.camera_kind = "long_move"
+    store_holder = {}
+
+    original = _LiteralRunStore.__init__
+
+    def keep(self):
+        original(self)
+        store_holder["store"] = self
+
+    monkeypatch.setattr(_LiteralRunStore, "__init__", keep)
+    script, _ = await _run_literal(
+        monkeypatch,
+        [_literal_output("Maya stands at the top."), long_move],
+        ["Maya stands at the top.", "Maya runs down the stairs, the camera following her."],
+    )
+
+    assert [beat.camera_kind for beat in script.beats] == ["", "long_move"]
+    takes = store_holder["store"].takes
+    assert [t["kind"] for t in takes] == ["continuous", "long_move"]
+    assert takes[1]["split_reason"] == "long_move"
+
+
+def test_camera_kind_is_in_both_schemas_and_prompts():
+    from novelvideo.workflows.literal_script_writing import (
+        LITERAL_SCRIPT_PROMPT,
+        LITERAL_SCRIPT_PROMPT_EN,
+        LiteralBeatMetaOutputEN,
+    )
+
+    assert LiteralBeatMetaOutput.model_fields["camera_kind"].default == "continuous"
+    assert "long_move" in LiteralBeatMetaOutputEN.model_fields["camera_kind"].description
+    assert "camera_kind" in LITERAL_SCRIPT_PROMPT and "camera_kind" in LITERAL_SCRIPT_PROMPT_EN
+
+
+def test_script_rules_say_which_way_a_held_screen_faces():
+    from novelvideo.workflows.literal_script_writing import LITERAL_SCRIPT_PROMPT, LITERAL_SCRIPT_PROMPT_EN
+
+    assert "screen or page faces" in LITERAL_SCRIPT_PROMPT_EN and "屏幕或书页朝向" in LITERAL_SCRIPT_PROMPT
+
+
+@pytest.mark.parametrize("line,kind", [
+    ("[MONTAGE] Quick cuts of the empty station.", "montage"),
+    ("[INSERT] A ticket stub on the floor.", "montage"),
+    ("A series of shots: the clock, the sign, the tracks.", "montage"),
+    ("The camera follows Maya down the stairs.", "long_move"),
+    ("A tracking shot along the platform.", "long_move"),
+    ("镜头跟随她走下楼梯。", "long_move"),
+    ("Maya checks her phone.", ""),
+    ("The adapter lies on the bench.", ""),
+    ('MAYA: Follow me, the camera follows nobody.', ""),            # a dialogue line moves no camera
+    ('She says "the camera pans" and turns away.', ""),            # quoted speech is ignored
+])
+def test_camera_kind_hint_reads_only_what_the_line_states(line, kind):
+    from novelvideo.workflows.literal_script_writing import camera_kind_hint
+
+    assert camera_kind_hint(line) == kind
+
+
+@pytest.mark.asyncio
+async def test_a_camera_kind_the_line_states_wins_over_a_continuous_label(monkeypatch):
+    script, _ = await _run_literal(
+        monkeypatch,
+        [_literal_output("Quick cuts of the empty station."), _literal_output("Maya waits.")],
+        ["[MONTAGE] Quick cuts of the empty station.", "Maya waits."],
+    )
+    assert [b.camera_kind for b in script.beats] == ["montage", ""]
+
+
+def test_both_prompts_give_examples_for_long_move_and_montage_and_do_not_push_toward_continuous():
+    from novelvideo.workflows.literal_script_writing import LITERAL_SCRIPT_PROMPT, LITERAL_SCRIPT_PROMPT_EN
+
+    assert "Maya runs down the station stairs" in LITERAL_SCRIPT_PROMPT_EN and "LAST TRAIN DEPARTED" in LITERAL_SCRIPT_PROMPT_EN
+    assert "Most lines are continuous" not in LITERAL_SCRIPT_PROMPT_EN and "绝大多数行是 continuous" not in LITERAL_SCRIPT_PROMPT
+    assert "跑下车站楼梯" in LITERAL_SCRIPT_PROMPT and "末班车已发出" in LITERAL_SCRIPT_PROMPT

@@ -23,7 +23,7 @@ from novelvideo.project_config import load_project_config_file_from_state_dir
 import json
 
 from novelvideo.story_analysis import SourceChunk, chunk_source_text
-from novelvideo.utils.source_language import AssetLanguage, detect_asset_language
+from novelvideo.utils.source_language import AssetLanguage, store_asset_language
 
 PROP_BUILD_DEFERRED_MESSAGE = "道具将在分集规划时按需生成"
 SCENE_BUILD_DEFERRED_MESSAGE = "解说剧场景将在分集规划时按需生成"
@@ -50,6 +50,7 @@ async def build_characters_structured(
         ChunkCharacterOutput,
         MergedCharacter,
         extract_characters_from_chunks,
+        normalize_character_name,
     )
 
     def report(progress: float, task: MessageLike) -> None:
@@ -62,7 +63,7 @@ async def build_characters_structured(
 
     novel_text = require_imported_novel(store.project_dir)
     template = spine_template_for(store)
-    output_language = detect_asset_language(novel_text)
+    output_language = store_asset_language(store)
 
     report(0.1, lmsg("tasks.progress.characters.chunking", "切分原文..."))
     chunks = chunk_source_text(novel_text, template)
@@ -128,7 +129,25 @@ async def build_characters_structured(
                 payload = json.loads(stored)
             except ValueError:
                 payload = None
+            # A cast stored before name normalization changed (e.g. "MOM (PHONE"
+            # kept as its own character) must be adjudicated again, not replayed.
+            if payload and any(
+                normalize_character_name(item["name"]) != item["name"]
+                for item in payload
+            ):
+                payload = None
             if payload:
+                # A cast stored before forms of address were refused as aliases
+                # still lists "Mom" or "my father" on someone; the replay must not
+                # republish them.
+                from novelvideo.structured_extraction import is_generic_appellation
+
+                for item in payload:
+                    item["aliases"] = [
+                        alias
+                        for alias in item.get("aliases") or []
+                        if not (str(alias).isascii() and is_generic_appellation(alias))
+                    ]
                 log(
                     lmsg(
                         "tasks.log.characters.reusingAdjudication",
@@ -166,6 +185,7 @@ async def build_characters_structured(
             await store.mark_analysis_chunk_failed(run_id, chunk.chunk_id, str(exc))
 
     report(0.2, lmsg("tasks.progress.characters.extracting", "逐片段抽取角色..."))
+    adjudication_failures: list[BaseException] = []
     merged, failures = await extract_characters_from_chunks(
         pending,
         on_log=log,
@@ -177,6 +197,7 @@ async def build_characters_structured(
         on_chunk_done=persist_done,
         on_chunk_failed=persist_failed,
         output_language=output_language,
+        adjudication_failures=adjudication_failures,
     )
     async def finish(status_error: tuple[str, str]) -> None:
         if run_id:
@@ -184,9 +205,12 @@ async def build_characters_structured(
                 run_id, status=status_error[0], error=status_error[1]
             )
 
-    outcome = (
-        ("partial", f"{len(failures)} chunks failed") if failures else ("completed", "")
-    )
+    if failures:
+        outcome = ("partial", f"{len(failures)} chunks failed")
+    elif adjudication_failures:
+        outcome = ("partial", f"adjudication failed: {adjudication_failures[0]}")
+    else:
+        outcome = ("completed", "")
 
     if not merged:
         # Nothing to publish, but the run still has to be closed out, or the
@@ -214,7 +238,7 @@ async def build_characters_structured(
     # failed chunks succeed on a later attempt, a stale artifact written here
     # would be replayed instead — publishing a cast that is missing exactly the
     # characters those chunks were carrying.
-    if run_id and not failures:
+    if run_id and not failures and not adjudication_failures:
         await store.save_analysis_artifact(
             run_id,
             "characters",
@@ -302,11 +326,10 @@ async def _repair_missing_appearances(
 ) -> int:
     """Fill the appearance fields an existing character still lacks.
 
-    Every field is guarded on its own emptiness, and on nothing else. Gating
-    the whole repair on a missing face was wrong: someone who typed a face by
-    hand and left the rest alone would never get a role or a build, because the
-    one field they filled locked the others out. A rebuild adds what is absent
-    and overwrites nothing.
+    Each text field is guarded on its own emptiness. Gating the whole repair on
+    a missing face was wrong: someone who typed a face by hand and left the rest
+    alone would never get a role or a build, because the one field they filled
+    locked the others out. A rebuild adds what is absent and overwrites nothing.
     """
     repaired = 0
     for name, appearance in appearances.items():
@@ -323,14 +346,25 @@ async def _repair_missing_appearances(
         if not str(existing.body_type or "").strip() and appearance.body_type:
             updates["body_type"] = appearance.body_type
         if not str(existing.fish_voice_id or "").strip():
-            # The age band has no empty state — it defaults to "youth" — so an
-            # unbound voice is what distinguishes a band nobody chose from one
-            # somebody did. Where nothing is bound, the band and the voice it
-            # selects are written together, so they cannot end up disagreeing.
-            updates["age_group"] = appearance.age_group
-            updates["fish_voice_id"] = voice_for(
-                appearance.age_group, existing.gender
+            # The age band has no empty state — it defaults to "youth" — so it
+            # only counts as unset while it still holds that default on a
+            # character with neither a role nor a build. An unbound voice alone
+            # proves nothing: no voice preset is configured by default, so a
+            # fully described character has none either. A face does not count,
+            # because typing one by hand says nothing about the band.
+            age_group = existing.age_group
+            undescribed = not (
+                str(existing.role or "").strip()
+                or str(existing.body_type or "").strip()
             )
+            if undescribed and age_group == "youth":
+                age_group = appearance.age_group
+                if age_group != existing.age_group:
+                    updates["age_group"] = age_group
+            # Chosen from the band being kept, so the two cannot disagree.
+            voice = voice_for(age_group, existing.gender)
+            if voice:
+                updates["fish_voice_id"] = voice
         # Whether this may be claimed at all was settled before the first row
         # was written; by here the flag is either the one nomination this build
         # is allowed to publish, or it is False. Left unwritten, a project built
@@ -357,7 +391,15 @@ async def _publish_characters(
     """Publish a settled cast, whether freshly built or replayed from cache."""
     from novelvideo.cognee.pipeline import NovelCharacter, StoreAnalysisItemCache
     from novelvideo.config import get_fish_voice_id
-    from novelvideo.structured_extraction import enrich_character_appearances
+    from novelvideo.structured_extraction import (
+        enrich_character_appearances,
+        fold_case_variants,
+    )
+
+    # Ahead of appearances and evidence, which are both keyed by name.
+    merged = fold_case_variants(
+        merged, (item.name for item in store.get_all_characters())
+    )
 
     # Extraction settles *who* exists; this settles what they look like. It runs
     # here rather than in the build so that a run replayed from its stored cast
@@ -373,6 +415,26 @@ async def _publish_characters(
     )
 
     _settle_narrator(store, appearances)
+
+    # A failed appearance batch only logs and returns nothing for its
+    # characters. Publishing them with empty face prompts and calling the run
+    # complete hides the gap, so say so and leave the run partial.
+    without_appearance = [item.name for item in merged if item.name not in appearances]
+    if without_appearance:
+        log(
+            lmsg(
+                "tasks.log.characters.appearanceMissing",
+                f"⚠️ {len(without_appearance)} 个角色没有生成形象设定: "
+                + ", ".join(without_appearance),
+                missingCount=len(without_appearance),
+                names=", ".join(without_appearance),
+            )
+        )
+        if outcome[0] == "completed":
+            outcome = (
+                "partial",
+                f"appearance missing for {len(without_appearance)} characters",
+            )
 
     report(0.8, lmsg("tasks.progress.characters.publishing", "发布角色..."))
     candidates = []
@@ -458,6 +520,7 @@ async def build_scenes_structured(
     from novelvideo.cognee.pipeline import (
         StoreSceneBuildCache,
         extract_scenes_from_script,
+        relabel_observed_times_note,
         should_repair_scene_placeholder,
     )
     from novelvideo.structured_extraction import adjudicate_scenes
@@ -493,6 +556,7 @@ async def build_scenes_structured(
         on_progress=lambda progress, task: report(0.1 + progress * 0.7, task),
         on_log=on_log,
         cache=cache,
+        output_language=store_asset_language(store),
     )
     if not scenes:
         log(
@@ -510,20 +574,42 @@ async def build_scenes_structured(
         occurrences=_scene_heading_counts(novel_text),
         on_log=log,
         cache=cache,
+        language=store_asset_language(store),
+        existing_names=[
+            scene.name
+            for scene in await store.list_scenes()
+            if not (getattr(scene, "base_scene_id", "") or getattr(scene, "variant_id", ""))
+        ],
     )
 
     report(0.85, lmsg("tasks.progress.scenes.saving", "保存新增场景..."))
     added = 0
     skipped = 0
     repaired = 0
+    relabelled_notes = 0
+    language = store_asset_language(store)
+    # One read of the table, not one per scene.
+    case_index = await _base_scenes_by_folded_name(store)
     for scene in scenes:
         # Existing base scenes and their derived plates are asset facts; a
         # rebuild adds what is missing and leaves the rest alone.
-        existing = await store.get_scene(scene.name)
+        existing = await store.get_scene(scene.name) or case_index.get(
+            _fold_scene_name(scene.name)
+        )
         if existing is None:
             await store.add_scene(scene)
             added += 1
             continue
+        # A scene built while headings kept their capitals is the same place as
+        # "Chicago L Platform"; it stays under its own name, because the name keys
+        # its assets and the shots that point at it, and is never inserted twice.
+        fixed = False
+        if language == "en":
+            relabelled = relabel_observed_times_note(existing.notes, scene.notes)
+            if relabelled is not None:
+                await store.update_scene(existing.name, notes=relabelled)
+                relabelled_notes += 1
+                fixed = True
         # One exception: a prompt this code generated because it could not use
         # the model's is not an asset fact, it is a placeholder. Those were
         # written for every scene while the contract validator rejected valid
@@ -531,21 +617,26 @@ async def build_scenes_structured(
         # boilerplate forever. A prompt the user wrote or edited never matches
         # this fingerprint and is never touched.  Same predicate as the legacy
         # track, so both repair exactly the same rows.
-        if should_repair_scene_placeholder(
+        placeholder_repaired = should_repair_scene_placeholder(
             existing.environment_prompt, scene.environment_prompt
-        ):
+        )
+        if placeholder_repaired:
             await store.update_scene(
                 existing.name, environment_prompt=scene.environment_prompt
             )
+            fixed = True
+        if fixed:
             repaired += 1
-            continue
-        skipped += 1
+        else:
+            skipped += 1
     log(
         lmsg(
             "tasks.log.scenes.published",
-            f"已新增 {added} 个场景，修复占位描述 {repaired} 个，跳过已有 {skipped} 个",
+            f"已新增 {added} 个场景，修复 {repaired} 个"
+            f"（其中更新备注 {relabelled_notes} 个），跳过已有 {skipped} 个",
             addedCount=added,
             repairedCount=repaired,
+            relabelledCount=relabelled_notes,
             skippedCount=skipped,
         )
     )
@@ -597,6 +688,32 @@ def _scene_heading_counts(novel_text: str) -> dict[str, int]:
         if location:
             counts[location] = counts.get(location, 0) + 1
     return counts
+
+
+def _fold_scene_name(name: Any) -> str:
+    return " ".join(str(name or "").casefold().split())
+
+
+async def _base_scenes_by_folded_name(store: Any) -> dict[str, Any]:
+    """Stored base scenes keyed by name apart from letter case and spacing.
+
+    Plates and variants are skipped: they are derived from a base scene and
+    must never stand in for one. When two stored scenes fold to the same key
+    the one that sorts first wins, so the choice does not depend on row order.
+    """
+    index: dict[str, Any] = {}
+    for item in sorted(await store.list_scenes(), key=lambda scene: str(scene.name)):
+        if getattr(item, "base_scene_id", "") or getattr(item, "variant_id", ""):
+            continue
+        key = _fold_scene_name(item.name)
+        if key:
+            index.setdefault(key, item)
+    return index
+
+
+async def _scene_differing_in_case(store: Any, name: str) -> Any:
+    """The stored base scene whose name is ``name`` apart from letter case."""
+    return (await _base_scenes_by_folded_name(store)).get(_fold_scene_name(name))
 
 
 async def _current_run(store: Any, novel_text: str, spine_template: str) -> dict | None:

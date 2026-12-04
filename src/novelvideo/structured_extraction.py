@@ -29,17 +29,23 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, Callable, Iterable, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from novelvideo.story_analysis import SourceChunk
+from novelvideo.story_analysis import SourceChunk, localize_section_label
 from novelvideo.utils.bounded_concurrency import (
     default_llm_concurrency,
     map_bounded,
 )
+from novelvideo.i18n_message import lmsg
+from novelvideo.utils.language_guard import (
+    attach_language_guard,
+    label_language_rule,
+    language_scope,
+)
 from novelvideo.utils.source_language import (
+    DEFAULT_ASSET_LANGUAGE,
     AssetLanguage,
     asset_language_instruction,
-    detect_asset_language,
 )
 
 # Titles and kinship terms refer to whoever is on stage at the time. The same
@@ -56,6 +62,21 @@ GENERIC_ADDRESS_TERMS = {
     "女主", "男主", "主角", "配角", "反派",
     "大小姐", "少爷", "小少爷", "校霸", "狗腿子", "保镖", "佣人",
 }
+
+# English forms of address. A script may well cast "MOM" or "DOCTOR" as a speaking
+# character, so these are NOT refused as character names. They are refused as
+# *appellations and aliases*: "Mom" or "sweetheart" is whoever the speaker means,
+# and recorded as an alias it would resolve to the wrong person elsewhere.
+GENERIC_APPELLATIONS_EN = frozenset({
+    "mom", "mum", "mommy", "mummy", "mama", "ma", "mother",
+    "dad", "daddy", "papa", "pa", "father",
+    "grandma", "grandpa", "granny", "grandmother", "grandfather",
+    "sis", "sister", "bro", "brother", "son", "daughter",
+    "honey", "sweetheart", "sweetie", "sweetpea", "darling", "dear", "baby", "babe", "love",
+    "sir", "madam", "ma'am", "miss", "mister", "lady", "lord", "majesty",
+    "doctor", "doc", "nurse", "officer", "teacher", "boss", "captain", "stranger",
+    "man", "woman", "boy", "girl", "kid", "child", "guy", "buddy", "pal",
+})
 
 # Job titles and honorifics that a script attaches to a name: "校长吴显德",
 # "孙海教授". A name plus only these tokens is the same person under a fuller
@@ -77,6 +98,7 @@ TITLE_TOKENS = (
 # Pronouns and possessives a script puts in front of a kinship word, giving
 # "你妈" or "他的母亲". These are the same non-characters as the bare terms.
 _POSSESSIVE_PREFIX_RE = re.compile(r"^(?:你|我|他|她|您|咱|其)(?:的)?")
+_POSSESSIVE_PREFIX_EN_RE = re.compile(r"^(?:my|your|his|her|our|their)\s+", re.IGNORECASE)
 
 # Explicit alias statements. Only these license an alias link; a model asserting
 # two names are the same without the text saying so is not enough.
@@ -84,6 +106,13 @@ _ALIAS_PATTERNS = [
     re.compile(r"(?P<a>[一-鿿]{2,6})\s*(?:又名|本名|原名|真名|化名|人称|人称是|即)\s*(?P<b>[一-鿿]{2,6})"),
     re.compile(r"(?P<a>[一-鿿]{2,6})\s*(?:又|也)\s*(?:叫|称|唤)(?:作|做)?\s*(?P<b>[一-鿿]{2,6})"),
     re.compile(r"(?P<a>[一-鿿]{2,6})\s*(?:小名|乳名|别号|外号|绰号)\s*(?:叫|是|为)?\s*(?P<b>[一-鿿]{2,6})"),
+    # English: "Maya, also known as Mo" / "Maya aka Mo" / "Maya, nicknamed Mo".
+    re.compile(
+        r"(?P<a>[A-Za-z][\w'.-]*(?: [A-Za-z][\w'.-]*){0,2})\s*,?\s*"
+        r"(?:also known as|a\.k\.a\.?|aka|also called|nicknamed|better known as)\s+"
+        r"(?P<b>[A-Za-z][\w'.-]*(?: [A-Za-z][\w'.-]*){0,2})",
+        re.IGNORECASE,
+    ),
 ]
 
 
@@ -108,6 +137,52 @@ class ChunkCharacterOutput(BaseModel):
     characters: list[CharacterCandidate] = Field(default_factory=list)
 
 
+class CharacterEvidenceEN(CharacterEvidence):
+    quote: str = Field(
+        description="One complete quotation from the source, copied verbatim from the input text"
+    )
+    kind: str = Field(default="mention", description="mention / dialogue / description")
+
+
+class CharacterCandidateEN(CharacterCandidate):
+    name: str = Field(description="How this excerpt refers to the character, as written in the source")
+    aliases: list[str] = Field(
+        default_factory=list, description="Only aliases this excerpt states outright"
+    )
+    appellations: list[str] = Field(
+        default_factory=list,
+        description="Other ways this excerpt addresses the character (nicknames, job titles, honorifics); each must appear verbatim in this excerpt",
+    )
+    gender: str = Field(default="", description="male / female / empty string when unknown")
+    description: str = Field(default="", description="A short description this excerpt supports")
+    evidence: list[CharacterEvidenceEN] = Field(default_factory=list)
+
+
+class ChunkCharacterOutputEN(ChunkCharacterOutput):
+    model_config = ConfigDict(title="ChunkCharacterOutput")
+
+    characters: list[CharacterCandidateEN] = Field(default_factory=list)
+
+
+CHARACTER_EXTRACTION_SYSTEM_PROMPT_EN = """You are a character extractor for scripts and novels. The input is one excerpt from a work.
+
+Judge only from this excerpt; do not infer anything beyond it.
+
+Rules:
+- name: use the form of address that appears in this excerpt, exactly as written; never translate or rewrite it.
+- Give every character at least one evidence.quote: a complete sentence that appears verbatim in this excerpt.
+- Never invent a quotation. Do not output a character that has no basis in the excerpt.
+- aliases: only aliases the excerpt states outright, for example "Lin Mo, also called Little Mo".
+- appellations: other ways the excerpt clearly addresses this character: nicknames, job titles, honorifics.
+  For example, if "Mrs. Zheng" and "Boss Zheng" in this excerpt both refer to Zheng Yuqin, list them under Zheng Yuqin's appellations.
+  Each one must appear verbatim in this excerpt; never invent one.
+  Fill it only when the context of this excerpt shows whom it points to; otherwise leave it out.
+- If you are unsure whether two forms of address are the same person, output two characters; do not merge them.
+- Narration, voice-over and camera directions are not characters.
+- Anonymous announcements and system voices (a station announcer, a PA system, an automated message) are not characters.
+- Groups (the crowd, the soldiers, the villagers) are not characters."""
+
+
 CHARACTER_EXTRACTION_SYSTEM_PROMPT = """你是剧本/小说的角色抽取器。输入是作品中的一个片段。
 
 只根据本片段判断，不要推测片段以外的信息。
@@ -123,6 +198,7 @@ CHARACTER_EXTRACTION_SYSTEM_PROMPT = """你是剧本/小说的角色抽取器。
   只有在本片段的上下文里能看出指向该角色时才填；看不出来就不要填。
 - 不确定两个称呼是不是同一个人时，分别输出两个角色，不要合并。
 - 旁白、画外音、镜头提示不是角色。
+- 匿名的广播和系统语音（车站广播、扩音器、自动播报）不是角色。
 - 群体（众人、士兵们、村民们）不是角色。"""
 
 
@@ -172,7 +248,9 @@ class StructuredOutputFailure(RuntimeError):
     """A structured run failed; ``str()`` carries the diagnosis."""
 
 
-def _create_character_extraction_agent(agent: Any = None):
+def _create_character_extraction_agent(
+    agent: Any = None, language: AssetLanguage = DEFAULT_ASSET_LANGUAGE
+):
     if agent is not None:
         return agent
 
@@ -184,17 +262,29 @@ def _create_character_extraction_agent(agent: Any = None):
     )
     from novelvideo.model_gateway_runtime import model_gateway_output_retries
 
-    return Agent(
-        get_newapi_text_pydantic_model(
-            "CHARACTER_BUILD_MODEL",
-            "gemini-3-flash-preview",
-            capability="text.generate.agent",
+    english = language == "en"
+    return attach_language_guard(
+        Agent(
+            get_newapi_text_pydantic_model(
+                "CHARACTER_BUILD_MODEL",
+                "gemini-3-flash-preview",
+                capability="text.generate.agent",
+            ),
+            system_prompt=(
+                CHARACTER_EXTRACTION_SYSTEM_PROMPT_EN
+                if english
+                else CHARACTER_EXTRACTION_SYSTEM_PROMPT
+            ),
+            model_settings=get_newapi_structured_output_model_settings(),
+            output_type=ChunkCharacterOutputEN if english else ChunkCharacterOutput,
+            retries={"output": model_gateway_output_retries(2)},
+            name="Structured Character Extractor",
         ),
-        system_prompt=CHARACTER_EXTRACTION_SYSTEM_PROMPT,
-        model_settings=get_newapi_structured_output_model_settings(),
-        output_type=ChunkCharacterOutput,
-        retries={"output": model_gateway_output_retries(2)},
-        name="Structured Character Extractor",
+        language,
+        # Names, aliases and quotes stay in the source's own words; only the
+        # description is written for the project.
+        lambda output: [item.description for item in output.characters],
+        fields_hint="description",
     )
 
 
@@ -212,9 +302,21 @@ async def _run_structured(agent: Any, prompt: str) -> Any:
             ) from exc
 
 
+# The closing bracket is optional: older builds stored "MOM (PHONE".
+_SPEAKER_EXTENSION_RE = re.compile(r"\s*[（(][^（）()]*[）)]?\s*[：:]?\s*$")
+
+
 def normalize_character_name(value: str) -> str:
-    """Collapse spacing and punctuation noise without altering the name."""
+    """Collapse spacing and punctuation noise without altering the name.
+
+    A trailing parenthetical is a speaker extension, not part of the name:
+    "MOM (PHONE)", "MAYA (V.O.)", "林默（画外音）" all name the same person as
+    the bare form. Stripping only the brackets used to leave "MOM (PHONE".
+    """
     cleaned = (value or "").replace("　", " ").strip()
+    without_extension = _SPEAKER_EXTENSION_RE.sub("", cleaned)
+    if without_extension.strip():
+        cleaned = without_extension
     cleaned = cleaned.strip("：:，,。.、·「」『』\"'()（）【】[]")
     return " ".join(cleaned.split())
 
@@ -230,6 +332,32 @@ def is_generic_address(name: str) -> bool:
         return True
     stripped = _POSSESSIVE_PREFIX_RE.sub("", normalized, count=1)
     return bool(stripped) and stripped in GENERIC_ADDRESS_TERMS
+
+
+def is_generic_appellation(name: str) -> bool:
+    """Whether a nickname or form of address refers to whoever is being spoken to.
+
+    Everything ``is_generic_address`` refuses, plus English forms ("Mom", "sweetheart",
+    "my father", "Doctor"). Used for aliases and appellations only; see
+    ``GENERIC_APPELLATIONS_EN`` for why character names are not held to it.
+    """
+    if is_generic_address(name):
+        return True
+    normalized = normalize_character_name(name).casefold()
+    stripped = _POSSESSIVE_PREFIX_EN_RE.sub("", normalized, count=1)
+    return normalized in GENERIC_APPELLATIONS_EN or stripped in GENERIC_APPELLATIONS_EN
+
+
+def _without_generic_aliases(items: list["MergedCharacter"]) -> list["MergedCharacter"]:
+    """Drop forms of address from every alias set.
+
+    Merges fold a candidate's name in as an alias, and English screenplays cast
+    ``MOM`` or ``DOCTOR`` as speakers, so those names reach the merge. As an
+    alias they would resolve "Mom" to whichever character absorbed them.
+    """
+    for item in items:
+        item.aliases = {a for a in item.aliases if not is_generic_appellation(a)}
+    return items
 
 
 def title_qualified_of(long_name: str, short_name: str) -> bool:
@@ -282,12 +410,30 @@ def _resolve_side(capture: str, known: dict[str, str], *, suffix: bool) -> str:
         return ""
     if text in known:
         return known[text]
+    folded = text.casefold()
     best = ""
     for candidate in known:
-        matches = text.endswith(candidate) if suffix else text.startswith(candidate)
+        key = candidate.casefold()
+        matches = folded.endswith(key) if suffix else folded.startswith(key)
+        if matches and not _on_word_boundary(folded, key, suffix=suffix):
+            continue
         if matches and len(candidate) > len(best):
             best = candidate
     return known.get(best, "")
+
+
+def _on_word_boundary(text: str, key: str, *, suffix: bool) -> bool:
+    """Whether ``key`` at one end of ``text`` is a whole word, not part of one.
+
+    Only ASCII letters and digits count as word characters, so this leaves Han
+    names alone: "Susanna" must not resolve to a known "Anna", but "家都知道林默"
+    still resolves to "林默".
+    """
+    if len(text) == len(key):
+        return True
+    neighbour = text[-len(key) - 1] if suffix else text[len(key)]
+    edge = key[0] if suffix else key[-1]
+    return not (neighbour.isascii() and neighbour.isalnum() and edge.isascii() and edge.isalnum())
 
 
 def find_explicit_aliases(
@@ -324,6 +470,11 @@ def find_explicit_aliases(
             first = _resolve_side(match.group("a"), known, suffix=True)
             second = _resolve_side(match.group("b"), known, suffix=False)
             if first and second and first != second:
+                if any(
+                    side.isascii() and is_generic_appellation(side)
+                    for side in (first, second)
+                ):
+                    continue  # "Mom, aka Maya" names a relation, not an alias
                 pairs.add((first, second))
     return pairs
 
@@ -365,7 +516,8 @@ async def extract_characters_from_chunks(
     on_log: Optional[Callable[[str], None]] = None,
     on_chunk_done: Optional[Callable[[SourceChunk, ChunkCharacterOutput], Any]] = None,
     on_chunk_failed: Optional[Callable[[SourceChunk, BaseException], Any]] = None,
-    output_language: AssetLanguage | None = None,
+    output_language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
+    adjudication_failures: Optional[list[BaseException]] = None,
 ) -> tuple[list[MergedCharacter], list[tuple[SourceChunk, BaseException]]]:
     """Extract and merge characters across chunks.
 
@@ -379,15 +531,7 @@ async def extract_characters_from_chunks(
             on_log(message)
 
     replayed = list(cached_outcomes or [])
-    language = output_language or detect_asset_language(
-        source_text
-        or "\n".join(
-            [
-                *(chunk.text for chunk in chunks),
-                *(chunk.text for chunk, _ in replayed),
-            ]
-        )
-    )
+    language = output_language
     if not chunks:
         # Everything was replayed from a previous run; merging still has to run,
         # because merging is what turns per-chunk candidates into characters.
@@ -395,18 +539,24 @@ async def extract_characters_from_chunks(
         if adjudicate:
             merged = await adjudicate_characters(
                 merged, source_text=source_text, roster=roster,
-                agent=adjudication_agent, on_log=log,
+                agent=adjudication_agent, on_log=log, language=language,
+                failures=adjudication_failures,
             )
         return merged, []
 
-    runner = _create_character_extraction_agent(agent)
+    runner = _create_character_extraction_agent(agent, language)
 
     async def analyse(chunk: SourceChunk) -> tuple[SourceChunk, ChunkCharacterOutput]:
-        output = await _run_structured(
-            runner,
-            f"{asset_language_instruction(language)}\n\n"
-            f"【片段 {chunk.section_label}】\n{chunk.text}",
-        )
+        with language_scope(language, supplied=[chunk.text, chunk.section_label]):
+            output = await _run_structured(
+                runner,
+                f"{asset_language_instruction(language)}\n\n"
+                + (
+                    f"[Excerpt {localize_section_label(chunk.section_label, language)}]\n{chunk.text}"
+                    if language == "en"
+                    else f"【片段 {chunk.section_label}】\n{chunk.text}"
+                ),
+            )
         if on_chunk_done:
             await _maybe_await(on_chunk_done(chunk, output))
         return chunk, output
@@ -440,7 +590,8 @@ async def extract_characters_from_chunks(
         # set, not another pass over the source.
         merged = await adjudicate_characters(
             merged, source_text=source_text, roster=roster,
-            agent=adjudication_agent, on_log=log,
+            agent=adjudication_agent, on_log=log, language=language,
+                failures=adjudication_failures,
         )
     return merged, failures
 
@@ -493,7 +644,77 @@ def name_is_attested(name: str, source: str) -> bool:
     normalized = normalize_character_name(name)
     if not normalized:
         return False
-    return normalized in source or str(name or "").strip() in source
+    if normalized in source or str(name or "").strip() in source:
+        return True
+    # A screenplay cues speakers as MAYA and writes Maya in the action lines;
+    # the model's spelling is attested by either.
+    if normalized.isascii():
+        pattern = r"(?<![A-Za-z0-9_])" + re.escape(normalized) + r"(?![A-Za-z0-9_])"
+        return re.search(pattern, source, re.IGNORECASE) is not None
+    return normalized.casefold() in source.casefold()
+
+
+def _spelling_rank(name: str) -> tuple[int, str]:
+    """Order spellings of one name: mixed case, then all caps, then the rest.
+
+    A screenplay writes speaker cues in capitals and action lines in sentence
+    case, so a mixed-case form is the one that reads as a name. The name itself
+    breaks ties, which keeps the choice independent of chunk order.
+    """
+    if name.islower():
+        return (2, name)
+    return (1 if name.isupper() else 0, name)
+
+
+def _spellings_by_case(names: Iterable[str]) -> dict[str, str]:
+    """Map each case-folded name to the one spelling to use for it."""
+    chosen: dict[str, str] = {}
+    for name in sorted(names, key=_spelling_rank):
+        chosen.setdefault(name.casefold(), name)
+    return chosen
+
+
+def fold_case_variants(
+    items: list[MergedCharacter], stored_names: Iterable[str] = ()
+) -> list[MergedCharacter]:
+    """Fit a settled cast to the spellings the character table already uses.
+
+    Names are case-sensitive primary keys, so a cast spelling "Maya" would be
+    inserted beside a stored "MAYA". An exact stored name is left alone, which
+    keeps rows that already differ only in case apart: a rebuild never deletes
+    or renames one. Anything else takes the stored spelling when there is one,
+    and entries that land on the same name become one.
+
+    This also covers a cast replayed from a run stored before extraction
+    ignored case, which would otherwise restore a deleted variant.
+    """
+    stored = set(stored_names)
+    stored_spellings = _spellings_by_case(stored)
+    own_spellings = _spellings_by_case(item.name for item in items)
+    folded: dict[str, MergedCharacter] = {}
+    for item in items:
+        key = item.name.casefold()
+        target = (
+            item.name
+            if item.name in stored
+            else stored_spellings.get(key) or own_spellings[key]
+        )
+        entry = folded.get(target)
+        if entry is None:
+            entry = folded[target] = MergedCharacter(name=target)
+        entry.evidence.extend(item.evidence)
+        entry.chunk_ids |= item.chunk_ids
+        entry.aliases |= item.aliases
+        entry.ambiguous_with |= item.ambiguous_with
+        entry.gender = entry.gender or item.gender
+        entry.description = entry.description or item.description
+    for entry in folded.values():
+        own = entry.name.casefold()
+        entry.aliases = {name for name in entry.aliases if name.casefold() != own}
+        entry.ambiguous_with = {
+            name for name in entry.ambiguous_with if name.casefold() != own
+        }
+    return list(folded.values())
 
 
 def merge_character_candidates(
@@ -501,7 +722,8 @@ def merge_character_candidates(
 ) -> list[MergedCharacter]:
     """Merge per-chunk candidates using rules only, no model judgement.
 
-    Identical names merge. Explicit alias statements merge. Everything else stays
+    Names that are identical apart from letter case merge. Explicit alias
+    statements merge. Everything else stays
     separate, because a wrong merge silently destroys data while a wrong split
     is a visible duplicate the user can fix.
     """
@@ -522,6 +744,7 @@ def merge_character_candidates(
         if name_is_attested(candidate.name, source)
         and not is_generic_address(normalize_character_name(candidate.name))
     }
+    spellings = _spellings_by_case(proposed_names)
     # appellation -> character -> the source positions attributing it there.
     appellation_claims: dict[str, dict[str, set[tuple[int, int]]]] = {}
 
@@ -538,6 +761,8 @@ def merge_character_candidates(
             # table, which is the exact failure the quote check exists to stop.
             if not name_is_attested(name, source):
                 continue
+
+            name = spellings.get(name.casefold(), name)
 
             verified: list[dict] = []
             for item in candidate.evidence:
@@ -580,8 +805,8 @@ def merge_character_candidates(
                 normalized = normalize_character_name(appellation)
                 if (
                     not normalized
-                    or normalized == name
-                    or is_generic_address(normalized)
+                    or normalized.casefold() == name.casefold()
+                    or is_generic_appellation(normalized)
                 ):
                     continue
                 # Votes are counted per position in the source, not per chunk.
@@ -600,7 +825,7 @@ def merge_character_candidates(
 
             for alias in candidate.aliases:
                 normalized_alias = normalize_character_name(alias)
-                if not normalized_alias or normalized_alias == name:
+                if not normalized_alias or normalized_alias.casefold() == name.casefold():
                     continue
                 # A model-proposed alias is only a suggestion unless the text
                 # states it. Record it as ambiguity for the user to resolve.
@@ -609,13 +834,15 @@ def merge_character_candidates(
                     name,
                 ) in alias_pairs:
                     entry.aliases.add(normalized_alias)
-                elif not is_generic_address(normalized_alias):
+                elif not is_generic_appellation(normalized_alias):
                     entry.ambiguous_with.add(normalized_alias)
 
     _apply_appellation_claims(merged, appellation_claims)
     _apply_explicit_alias_merges(merged, alias_pairs)
     _apply_title_qualified_merges(merged)
-    return sorted(merged.values(), key=lambda item: (-len(item.evidence), item.name))
+    return _without_generic_aliases(
+        sorted(merged.values(), key=lambda item: (-len(item.evidence), item.name))
+    )
 
 
 def _apply_appellation_claims(
@@ -635,8 +862,9 @@ def _apply_appellation_claims(
     alias resolves confidently to the wrong person while a missing one merely
     fails to resolve.
     """
+    characters = {name.casefold() for name in merged}
     for appellation, owners in claims.items():
-        if appellation in merged:
+        if appellation.casefold() in characters:
             # Already a character in its own right, not an alias for anyone.
             continue
         live = {
@@ -786,6 +1014,42 @@ class CharacterAdjudication(BaseModel):
     )
 
 
+class SamePersonGroupEN(SamePersonGroup):
+    canonical_name: str = Field(description="The group's main name; must come from the candidate list")
+    alias_names: list[str] = Field(
+        default_factory=list,
+        description="Other candidate names that refer to the same person; must come from the candidate list",
+    )
+    reason: str = Field(default="", description="The basis for the decision, citing clues in the evidence")
+
+
+class CharacterAdjudicationEN(CharacterAdjudication):
+    model_config = ConfigDict(title="CharacterAdjudication")
+
+    groups: list[SamePersonGroupEN] = Field(default_factory=list)
+    non_characters: list[str] = Field(
+        default_factory=list,
+        description="Candidates that are not people at all, such as titles, groups or insults",
+    )
+
+
+ADJUDICATION_SYSTEM_PROMPT_EN = """You are a character identity adjudicator.
+
+The input is character candidates extracted excerpt by excerpt from the same work. Each candidate comes with how often it appears in the source and a few quotations from it.
+
+You have two tasks only:
+1. Decide which candidates actually refer to the same person, group them, and choose the canonical name.
+2. Point out which candidates are not people at all.
+
+Rules:
+- Use only candidate names that appear in the input; never invent a new name.
+- canonical_name must be one of the group's candidates; prefer the one that appears most often in the source and looks most like a formal name.
+- Merge only when the evidence supports it. "Mr. Chen" and "Chen Qing" may be merged only if there is a clue that they are the same person.
+- Do not merge two candidates that both have plenty of independent evidence and show no link.
+- A title, job, group or insult (such as "young miss", "school bully", "jinx") that only addresses a known character should be merged into that character; if you cannot tell whom it addresses, put it in non_characters.
+- When unsure whether two candidates are one person, neither merge them nor put them in non_characters (a bare title or insult that points to nobody still goes in non_characters). Missing a merge only leaves a duplicate; a wrong merge destroys data."""
+
+
 ADJUDICATION_SYSTEM_PROMPT = """你是角色归一裁决器。
 
 输入是从同一部作品中逐段抽取出的角色候选，每个候选附带它在原文中的出现次数和几条原文引用。
@@ -801,10 +1065,12 @@ ADJUDICATION_SYSTEM_PROMPT = """你是角色归一裁决器。
 - 两个都有大量独立证据、且看不出关联的候选，不要合并。
 - 称号、职务、群体、骂人的话（如"大小姐""校霸""扫把星"）如果只是用来称呼某个已知角色，
   应该并入那个角色；如果无法确定指向谁，放进 non_characters。
-- 不确定就不要合并，也不要放进 non_characters。漏合并只是留下重复项，错合并会毁掉数据。"""
+- 不确定两个候选是不是同一人时，不要合并，也不要放进 non_characters（无法指向任何人的称号/骂人话仍放进 non_characters）。漏合并只是留下重复项，错合并会毁掉数据。"""
 
 
-def _create_adjudication_agent(agent: Any = None):
+def _create_adjudication_agent(
+    agent: Any = None, language: AssetLanguage = DEFAULT_ASSET_LANGUAGE
+):
     if agent is not None:
         return agent
 
@@ -814,6 +1080,7 @@ def _create_adjudication_agent(agent: Any = None):
         get_newapi_structured_output_model_settings,
         get_newapi_text_pydantic_model,
     )
+    from novelvideo.model_gateway_runtime import model_gateway_output_retries
 
     return Agent(
         get_newapi_text_pydantic_model(
@@ -821,15 +1088,20 @@ def _create_adjudication_agent(agent: Any = None):
             "gemini-3-flash-preview",
             capability="text.generate.agent",
         ),
-        system_prompt=ADJUDICATION_SYSTEM_PROMPT,
+        system_prompt=(
+            ADJUDICATION_SYSTEM_PROMPT_EN if language == "en" else ADJUDICATION_SYSTEM_PROMPT
+        ),
         model_settings=get_newapi_structured_output_model_settings(),
-        output_type=CharacterAdjudication,
+        output_type=CharacterAdjudicationEN if language == "en" else CharacterAdjudication,
+        retries={"output": model_gateway_output_retries(2)},
         name="Structured Character Adjudicator",
     )
 
 
 def _adjudication_prompt(
-    merged: list[MergedCharacter], source_text: str = ""
+    merged: list[MergedCharacter],
+    source_text: str = "",
+    language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
 ) -> str:
     """Describe every candidate, with enough context to link nicknames to names.
 
@@ -839,13 +1111,21 @@ def _adjudication_prompt(
     get a window of the source around their occurrences — the same co-occurrence
     signal a graph search would surface, taken straight from the text.
     """
+    english = language == "en"
     lines: list[str] = []
     for item in merged:
-        detail = f"- {item.name}（出现 {len(item.evidence)} 次）"
-        if item.gender:
-            detail += f"，性别 {item.gender}"
-        if item.description:
-            detail += f"，{item.description}"
+        if english:
+            detail = f"- {item.name} (appears {len(item.evidence)} times)"
+            if item.gender:
+                detail += f", gender {item.gender}"
+            if item.description:
+                detail += f", {item.description}"
+        else:
+            detail = f"- {item.name}（出现 {len(item.evidence)} 次）"
+            if item.gender:
+                detail += f"，性别 {item.gender}"
+            if item.description:
+                detail += f"，{item.description}"
         lines.append(detail)
 
         rare = len(item.evidence) <= _CONTEXT_WINDOW_EVIDENCE_THRESHOLD
@@ -855,9 +1135,21 @@ def _adjudication_prompt(
                 start = max(0, int(evidence["source_start"]) - _CONTEXT_WINDOW_CHARS)
                 end = min(len(source_text), int(evidence["source_end"]) + _CONTEXT_WINDOW_CHARS)
                 window = source_text[start:end].replace("\n", " ")
-                lines.append(f"    上下文：…{window}…")
+                lines.append(
+                    f"    Context: ...{window}..." if english else f"    上下文：…{window}…"
+                )
             else:
-                lines.append(f"    原文：{evidence['evidence_text']}")
+                lines.append(
+                    f"    Source: {evidence['evidence_text']}"
+                    if english
+                    else f"    原文：{evidence['evidence_text']}"
+                )
+    if english:
+        return (
+            "Below are the character candidates from the same work. A candidate that "
+            "appears rarely is usually a nickname, job title or honorific of a main "
+            "character; use the context to decide whom it points to:\n" + "\n".join(lines)
+        )
     return (
         "以下是同一部作品的角色候选。出现次数少的候选通常是某个主要角色的"
         "昵称、职务或称号，请利用上下文判断它指向谁：\n" + "\n".join(lines)
@@ -872,7 +1164,8 @@ def _roster_protects(name: str, roster: set[str]) -> bool:
     """
     if not name:
         return False
-    return any(name == entry or name in entry for entry in roster)
+    wanted = name.casefold()
+    return any(wanted in entry.casefold() for entry in roster)
 
 
 async def adjudicate_characters(
@@ -882,6 +1175,8 @@ async def adjudicate_characters(
     roster: Optional[set[str]] = None,
     agent: Any = None,
     on_log: Optional[Callable[[str], None]] = None,
+    language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
+    failures: Optional[list[BaseException]] = None,
 ) -> list[MergedCharacter]:
     """Resolve cross-chunk identity that per-chunk extraction cannot see.
 
@@ -903,11 +1198,24 @@ async def adjudicate_characters(
 
     by_name = {item.name: item for item in merged}
     try:
-        result = (await _create_adjudication_agent(agent).run(
-            _adjudication_prompt(merged, source_text)
-        )).output
+        with language_scope(
+            language,
+            supplied=[
+                source_text,
+                *(e.get("evidence_text", "") for m in merged for e in m.evidence),
+                *(m.name for m in merged),
+                *(m.description for m in merged),
+            ],
+        ):
+            result = (await _create_adjudication_agent(agent, language).run(
+                _adjudication_prompt(merged, source_text, language)
+            )).output
     except Exception as exc:  # noqa: BLE001 - degrade to the rule-only result
         log(f"⚠️ 归一裁决失败，保留规则归一结果: {exc}")
+        # The caller must know the cast is only rule-merged, or it would store
+        # it as the run's final answer and never ask the model again.
+        if failures is not None:
+            failures.append(exc)
         return merged
 
     cast = roster or set()
@@ -977,7 +1285,9 @@ async def adjudicate_characters(
 
     survivors = [item for item in merged if item.name not in removed]
     log(f"裁决完成: {len(merged)} → {len(survivors)} 个角色")
-    return sorted(survivors, key=lambda item: (-len(item.evidence), item.name))
+    return _without_generic_aliases(
+        sorted(survivors, key=lambda item: (-len(item.evidence), item.name))
+    )
 
 
 # ── character appearance ────────────────────────────────────────────────────
@@ -1015,6 +1325,54 @@ class CharacterAppearanceList(BaseModel):
     characters: list[CharacterAppearance] = Field(default_factory=list)
 
 
+class CharacterAppearanceEN(CharacterAppearance):
+    name: str = Field(description="The character's main name; must match the supplied name exactly")
+    role: str = Field(
+        default="",
+        description="The character's role, such as protagonist, best friend, ex-boyfriend, queen",
+    )
+    is_main: bool = Field(
+        default=False, description="Whether this is the narrating protagonist or first-person narrator"
+    )
+    age_group: str = Field(
+        default="youth", description="Age band; must be one of child / youth / middle / elder"
+    )
+    body_type: str = Field(
+        default="",
+        description="Build, such as slim and tall, sturdy and broad-shouldered, petite and delicate",
+    )
+    face_prompt: str = Field(
+        default="",
+        description="Face features only (hair, eyes, skin, face shape), with no clothing",
+    )
+
+
+class CharacterAppearanceListEN(CharacterAppearanceList):
+    model_config = ConfigDict(title="CharacterAppearanceList")
+
+    characters: list[CharacterAppearanceEN] = Field(default_factory=list)
+
+
+CHARACTER_APPEARANCE_SYSTEM_PROMPT_EN = """You are a character appearance designer. The input is characters already confirmed in a work, plus excerpts from the source about them.
+
+Complete the appearance profile for each character. Reasonable inference is allowed at this step, but it must agree with the excerpts given and never contradict the source.
+role, body_type and face_prompt must use the output language the user message specifies.
+
+For each character give:
+1. name: must match the supplied name letter for letter; never rewrite, translate or merge it.
+2. role: the character's role (for example protagonist, best friend, ex-boyfriend, queen, homeroom teacher).
+3. is_main: whether this is the narrating protagonist or first-person narrator. At most one in the whole batch may be true; if you cannot tell, make them all false.
+4. age_group: must be one of child / youth / middle / elder.
+   Do not split a character's childhood or old-age form into another entry; take the age band of the period that matters most in the story.
+5. body_type: a description of the build.
+6. face_prompt: face features only.
+   Format: [gender], [age band], [hair style and color], [eye features], [skin tone], [face shape / bone structure]
+   Example: "female, in her twenties, long black hair in a ponytail, black almond eyes, wheat-toned skin, oval face"
+   ⚠️ Never describe clothing, accessories or setting in face_prompt. Clothing is handled separately by the later identity planning step.
+
+Do not add characters, remove characters or merge characters. Return as many as the input gives."""
+
+
 CHARACTER_APPEARANCE_SYSTEM_PROMPT = """你是角色形象设定师。输入是一部作品中已经确认的角色，以及原文中关于他们的片段。
 
 为每个角色补全形象设定。这一步允许合理推断，但推断必须与给出的原文片段一致，不要与原文冲突。
@@ -1035,7 +1393,29 @@ role、body_type、face_prompt 必须使用用户消息指定的输出语言。
 不要新增角色，不要删除角色，不要合并角色。输入给几个就返回几个。"""
 
 
-def _create_character_appearance_agent(agent: Any = None):
+_APPEARANCE_LABEL_EXAMPLES = (
+    "role: protagonist, best friend, ex-boyfriend, queen; "
+    "body_type: slim and tall, sturdy and broad-shouldered; "
+    "face_prompt: female, in her twenties, long black hair in a ponytail, "
+    "black almond eyes, wheat-toned skin, oval face."
+)
+
+
+def appearance_label_rule(language: AssetLanguage) -> str:
+    """The language rule for the short fields the shared instruction leaves out.
+
+    ``asset_language_instruction`` speaks of prose, and a model reads a role or a
+    face prompt as a label. The output schema's field descriptions are Chinese,
+    so without this rule an English project got Chinese labels.
+    """
+    return label_language_rule(
+        language, ("role", "body_type", "face_prompt"), _APPEARANCE_LABEL_EXAMPLES
+    )
+
+
+def _create_character_appearance_agent(
+    agent: Any = None, language: AssetLanguage = DEFAULT_ASSET_LANGUAGE
+):
     if agent is not None:
         return agent
 
@@ -1046,16 +1426,34 @@ def _create_character_appearance_agent(agent: Any = None):
         get_newapi_text_pydantic_model,
     )
 
-    return Agent(
-        get_newapi_text_pydantic_model(
-            "CHARACTER_BUILD_MODEL",
-            "gemini-3-flash-preview",
-            capability="text.generate.agent",
+    from novelvideo.model_gateway_runtime import model_gateway_output_retries
+
+    return attach_language_guard(
+        Agent(
+            get_newapi_text_pydantic_model(
+                "CHARACTER_BUILD_MODEL",
+                "gemini-3-flash-preview",
+                capability="text.generate.agent",
+            ),
+            system_prompt=(
+                CHARACTER_APPEARANCE_SYSTEM_PROMPT_EN
+                if language == "en"
+                else CHARACTER_APPEARANCE_SYSTEM_PROMPT
+            ),
+            model_settings=get_newapi_structured_output_model_settings(),
+            output_type=(
+                CharacterAppearanceListEN if language == "en" else CharacterAppearanceList
+            ),
+            retries={"output": model_gateway_output_retries(2)},
+            name="Structured Character Appearance",
         ),
-        system_prompt=CHARACTER_APPEARANCE_SYSTEM_PROMPT,
-        model_settings=get_newapi_structured_output_model_settings(),
-        output_type=CharacterAppearanceList,
-        name="Structured Character Appearance",
+        language,
+        lambda output: [
+            text
+            for entry in output.characters
+            for text in (entry.role, entry.body_type, entry.face_prompt)
+        ],
+        fields_hint="role, body_type and face_prompt",
     )
 
 
@@ -1065,11 +1463,26 @@ def _create_character_appearance_agent(agent: Any = None):
 #
 # 2: ``is_main`` left the payload for the cast-level key below.
 # 4: pass verified extraction evidence_text into appearance prompts.
-CHARACTER_APPEARANCE_CACHE_VERSION = 4
+# 5: role / body_type / face_prompt follow the project language; older English
+#    projects stored Chinese labels that must not be replayed.
+# 6: English projects get an English prompt, scaffolding and schema descriptions.
+CHARACTER_APPEARANCE_CACHE_VERSION = 6
 
 CHARACTER_APPEARANCE_CACHE_TYPE = "character_appearance"
 
 AGE_GROUPS = ("child", "youth", "middle", "elder")
+
+# English answers the model gives for the four bands; anything else is "youth".
+_AGE_GROUP_SYNONYMS = {
+    "kid": "child", "children": "child", "boy": "child", "girl": "child",
+    "toddler": "child", "infant": "child", "baby": "child", "preteen": "child",
+    "young": "youth", "teen": "youth", "teenager": "youth", "teenage": "youth",
+    "adolescent": "youth", "young-adult": "youth", "adult": "youth",
+    "middle-aged": "middle", "middle-age": "middle", "midlife": "middle",
+    "mature": "middle",
+    "elderly": "elder", "old": "elder", "senior": "elder", "aged": "elder",
+    "old-age": "elder",
+}
 
 _APPEARANCE_BATCH_SIZE = 5
 
@@ -1085,14 +1498,16 @@ def normalize_age_group(value: str) -> str:
     and identity planning derives per-identity bands from it, so an unknown
     value would silently disable both rather than fail loudly.
     """
-    cleaned = str(value or "").strip().lower()
-    return cleaned if cleaned in AGE_GROUPS else "youth"
+    cleaned = str(value or "").strip().lower().replace("_", "-").replace(" ", "-")
+    if cleaned in AGE_GROUPS:
+        return cleaned
+    return _AGE_GROUP_SYNONYMS.get(cleaned, "youth")
 
 
 def character_appearance_cache_key(
     item: "MergedCharacter",
     synopsis: str = "",
-    output_language: AssetLanguage | None = None,
+    output_language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
 ) -> str:
     """Hash the exact input one character's appearance call is made from.
 
@@ -1103,17 +1518,7 @@ def character_appearance_cache_key(
     every stored appearance — which is right, since that block is what most of
     them were written from.
     """
-    language = output_language or detect_asset_language(
-        "\n".join(
-            [
-                item.name,
-                item.description,
-                *sorted(item.aliases),
-                *_appearance_quotes(item),
-                str(synopsis or ""),
-            ]
-        )
-    )
+    language = output_language
     payload = {
         "v": CHARACTER_APPEARANCE_CACHE_VERSION,
         "language": language,
@@ -1362,7 +1767,7 @@ async def enrich_character_appearances(
     cache: Any = None,
     on_log: Optional[Callable[[str], None]] = None,
     concurrency: Optional[int] = None,
-    output_language: AssetLanguage | None = None,
+    output_language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
 ) -> dict[str, CharacterAppearance]:
     """Write the creative half of a character: face, role, build, age band.
 
@@ -1383,23 +1788,7 @@ async def enrich_character_appearances(
     if not merged:
         return {}
 
-    language = output_language or detect_asset_language(
-        "\n".join(
-            [
-                str(synopsis or ""),
-                *(
-                    value
-                    for item in merged
-                    for value in [
-                        item.name,
-                        item.description,
-                        *sorted(item.aliases),
-                        *_appearance_quotes(item),
-                    ]
-                ),
-            ]
-        )
-    )
+    language = output_language
     order = [item.name for item in merged]
     keys = {
         item.name: character_appearance_cache_key(item, synopsis, language)
@@ -1426,14 +1815,28 @@ async def enrich_character_appearances(
         await _settle_narrator_nomination(results, order, cache, narrator_key, keys)
         return results
 
-    llm = _create_character_appearance_agent(agent)
+    llm = _create_character_appearance_agent(agent, language)
     # A screenplay's pre-scene block is its character bible — it names hair,
     # build and bearing outright. Extraction already chunks it, but only as one
     # span among many; handing it to this stage whole is what legacy did, and
     # it is the densest appearance source the source text has.
-    synopsis_section = f"\n\n【剧本梗概与人物设定原文】\n{synopsis}" if synopsis else ""
+    english = language == "en"
+    synopsis_header = (
+        "[Script synopsis and character bible, verbatim]" if english else "【剧本梗概与人物设定原文】"
+    )
+    synopsis_section = f"\n\n{synopsis_header}\n{synopsis}" if synopsis else ""
 
     def describe(item: "MergedCharacter") -> str:
+        if english:
+            aliases = ", ".join(sorted(item.aliases)) or "none"
+            quotes = "\n".join(f"- {quote}" for quote in _appearance_quotes(item)) or "- none"
+            return (
+                f"### Character: {item.name}\n"
+                f"Aliases: {aliases}\n"
+                f"Gender: {item.gender or 'unknown'}\n"
+                f"Known description: {item.description or 'none'}\n"
+                f"Source excerpts:\n{quotes}"
+            )
         aliases = "、".join(sorted(item.aliases)) or "无"
         quotes = "\n".join(f"- {quote}" for quote in _appearance_quotes(item)) or "- 无"
         return (
@@ -1447,20 +1850,44 @@ async def enrich_character_appearances(
     async def run_batch(batch: list["MergedCharacter"]) -> dict[str, CharacterAppearance]:
         prompt = (
             asset_language_instruction(language)
-            + "\n\n请为下面每一个角色补全形象设定，"
-            "name 必须与给出的角色名完全一致，不要合并或遗漏：\n\n"
+            + "\n"
+            + appearance_label_rule(language)
+            + (
+                "\n\nComplete the appearance profile for each character below. name must "
+                "match the supplied name exactly; do not merge or omit any:\n\n"
+                if english
+                else "\n\n请为下面每一个角色补全形象设定，"
+                "name 必须与给出的角色名完全一致，不要合并或遗漏：\n\n"
+            )
             + "\n\n".join(describe(item) for item in batch)
             + synopsis_section
         )
         produced: dict[str, CharacterAppearance] = {}
         try:
-            result = (await llm.run(prompt)).output
+            with language_scope(
+                language,
+                supplied=[
+                    synopsis,
+                    *(item.name for item in batch),
+                    *(item.description for item in batch),
+                    *(alias for item in batch for alias in item.aliases),
+                    *(quote for item in batch for quote in _appearance_quotes(item)),
+                ],
+            ):
+                result = (await llm.run(prompt)).output
             by_name = {
                 normalize_character_name(entry.name): entry
                 for entry in (result.characters or [])
             }
         except Exception as exc:  # noqa: BLE001 - a failed batch degrades, never raises
-            log(f"⚠️ 角色形象设定失败（{len(batch)} 个角色）：{exc}")
+            log(
+                lmsg(
+                    "tasks.log.characters.appearanceFailed",
+                    f"⚠️ 角色形象设定失败（{len(batch)} 个角色）：{exc}",
+                    batchCount=len(batch),
+                    error=str(exc),
+                )
+            )
             return produced
 
         for item in batch:
@@ -1539,6 +1966,36 @@ class SceneAdjudication(BaseModel):
     groups: list[SameLocationGroup] = Field(default_factory=list)
 
 
+class SameLocationGroupEN(SameLocationGroup):
+    canonical_name: str = Field(description="The group's main name; must come from the candidate list")
+    alias_names: list[str] = Field(
+        default_factory=list,
+        description="Other candidate names that point to the same location; must come from the candidate list",
+    )
+    reason: str = Field(default="", description="The basis for the decision")
+
+
+class SceneAdjudicationEN(SceneAdjudication):
+    model_config = ConfigDict(title="SceneAdjudication")
+
+    groups: list[SameLocationGroupEN] = Field(default_factory=list)
+
+
+SCENE_ADJUDICATION_SYSTEM_PROMPT_EN = """You are a scene identity adjudicator.
+
+The input is location candidates parsed from the scene headings of the same screenplay, each with the number of scenes it appears in.
+
+You have one task only: decide which candidates are really the same physical location, group them, and choose a main name.
+
+Rules:
+- Use only candidate names that appear in the input; never invent a new name.
+- canonical_name must be one of the group's candidates; prefer the one that appears in the most scenes and is the most complete and specific.
+- Merge different spellings of the same location, for example "Dance studio in front of the mirror" and "Dance studio looking in the mirror", "Zheng Yuqin's office" and "Zheng Yuqin's office, inside".
+- Different rooms in the same building are different locations and must never be merged: "Zheng villa living room" and "Zheng villa dining room" are two scenes, and so are "Zheng villa exterior" and "Zheng villa living room".
+- Time, weather and damage do not make a new location, but every candidate here is already a base location, so ignore those.
+- When unsure, do not merge. An extra duplicate scene is only redundant assets; a wrong merge makes two different stretches of the story share one scene image."""
+
+
 SCENE_ADJUDICATION_SYSTEM_PROMPT = """你是场景归一裁决器。
 
 输入是从同一部剧本的场次头中解析出的地点候选，每个附带它在剧本中出现的场次数。
@@ -1549,14 +2006,16 @@ SCENE_ADJUDICATION_SYSTEM_PROMPT = """你是场景归一裁决器。
 - 只能使用输入中出现过的候选名，不许发明新名字。
 - canonical_name 必须是该组候选之一，优先选出现场次最多、最完整具体的那个。
 - 同一地点的不同写法要合并，例如“舞蹈室镜子前”和“舞蹈室照镜子”，
-  “郑玉琴办公室”和“郑玉琴办公室内”，“学校教室”和“名门高级人才学院教室”。
+  “郑玉琴办公室”和“郑玉琴办公室内”。
 - 同一建筑里的不同房间是不同地点，绝不能合并：
   “郑家别墅客厅”和“郑家别墅餐厅”是两个场景，“郑家别墅外”和“郑家别墅客厅”也是。
 - 时间、天气、损毁状态不构成新地点，但这里的候选都已经是基础地点，不用管这些。
 - 不确定就不要合并。多留一个重复场景只是资产冗余，错误合并会让两处戏共用一个场景图。"""
 
 
-def _create_scene_adjudication_agent(agent: Any = None):
+def _create_scene_adjudication_agent(
+    agent: Any = None, language: AssetLanguage = DEFAULT_ASSET_LANGUAGE
+):
     if agent is not None:
         return agent
 
@@ -1566,6 +2025,7 @@ def _create_scene_adjudication_agent(agent: Any = None):
         get_newapi_structured_output_model_settings,
         get_newapi_text_pydantic_model,
     )
+    from novelvideo.model_gateway_runtime import model_gateway_output_retries
 
     return Agent(
         get_newapi_text_pydantic_model(
@@ -1573,9 +2033,14 @@ def _create_scene_adjudication_agent(agent: Any = None):
             "gemini-3-flash-preview",
             capability="text.generate.agent",
         ),
-        system_prompt=SCENE_ADJUDICATION_SYSTEM_PROMPT,
+        system_prompt=(
+            SCENE_ADJUDICATION_SYSTEM_PROMPT_EN
+            if language == "en"
+            else SCENE_ADJUDICATION_SYSTEM_PROMPT
+        ),
         model_settings=get_newapi_structured_output_model_settings(),
-        output_type=SceneAdjudication,
+        output_type=SceneAdjudicationEN if language == "en" else SceneAdjudication,
+        retries={"output": model_gateway_output_retries(2)},
         name="Structured Scene Adjudicator",
     )
 
@@ -1592,8 +2057,15 @@ async def adjudicate_scenes(
     agent: Any = None,
     on_log: Optional[Callable[[str], None]] = None,
     cache: Any = None,
+    language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
+    existing_names: Iterable[str] = (),
 ) -> list:
     """Fold differently-written spellings of one location into a single scene.
+
+    ``existing_names`` are scenes already stored. A spelling that is already a
+    stored scene wins the canonical name over a more frequent one, so a rebuild
+    folds new spellings into the scene that exists instead of adding a second row
+    for the same place.
 
     Scene headings are written by hand, so the same room appears as
     "郑玉琴办公室" and "郑玉琴办公室内". Each spelling otherwise becomes its own
@@ -1611,20 +2083,49 @@ async def adjudicate_scenes(
     if len(scenes) < 2:
         return scenes
 
-    counts = occurrences or {}
+    # Headings are counted as written ("CHICAGO L PLATFORM") while stored names
+    # may be read-friendly ("Chicago L Platform"), so look counts up by case-folded key.
+    folded_counts: dict[str, int] = {}
+    for location, total in (occurrences or {}).items():
+        key = " ".join(str(location or "").casefold().split())
+        folded_counts[key] = folded_counts.get(key, 0) + int(total or 0)
+
+    stored = {" ".join(str(n or "").casefold().split()) for n in existing_names}
+
+    def occurrences_of(name: str) -> int:
+        return folded_counts.get(" ".join(str(name or "").casefold().split()), 0)
+
     by_name = {scene.name: scene for scene in scenes}
-    listing = "\n".join(
-        f"- {scene.name}（出现 {counts.get(scene.name, 0)} 场）"
-        f"{'，别名 ' + '、'.join(scene.aliases) if scene.aliases else ''}"
-        for scene in scenes
-    )
+    if language == "en":
+        listing = "\n".join(
+            f"- {scene.name} (appears in {occurrences_of(scene.name)} scenes)"
+            f"{', aliases ' + ', '.join(scene.aliases) if scene.aliases else ''}"
+            for scene in scenes
+        )
+    else:
+        listing = "\n".join(
+            f"- {scene.name}（出现 {occurrences_of(scene.name)} 场）"
+            f"{'，别名 ' + '、'.join(scene.aliases) if scene.aliases else ''}"
+            for scene in scenes
+        )
 
     # Only the model's grouping is cached, never the merge that follows it. The
     # occurrence ceiling and the canonical-name choice are code, so re-applying
     # them to a cached grouping is free and always uses the current rules.
     cache_key = hashlib.sha256(
         json.dumps(
-            {"v": SCENE_ADJUDICATION_CACHE_VERSION, "listing": listing},
+            {
+                "v": SCENE_ADJUDICATION_CACHE_VERSION,
+                "listing": listing,
+                # A grouping made under another prompt is not this prompt's answer.
+                "prompt": hashlib.sha256(
+                    (
+                        SCENE_ADJUDICATION_SYSTEM_PROMPT_EN
+                        if language == "en"
+                        else SCENE_ADJUDICATION_SYSTEM_PROMPT
+                    ).encode("utf-8")
+                ).hexdigest()[:16],
+            },
             ensure_ascii=False,
             sort_keys=True,
         ).encode("utf-8")
@@ -1651,9 +2152,15 @@ async def adjudicate_scenes(
 
     if groups is None:
         try:
-            result = (await _create_scene_adjudication_agent(agent).run(
-                "以下是同一部剧本的地点候选：\n" + listing
-            )).output
+            with language_scope(language, supplied=[listing]):
+                result = (await _create_scene_adjudication_agent(agent, language).run(
+                    (
+                        "Here are the location candidates of the same screenplay:\n"
+                        if language == "en"
+                        else "以下是同一部剧本的地点候选：\n"
+                    )
+                    + listing
+                )).output
         except Exception as exc:  # noqa: BLE001 - degrade to the unmerged result
             log(f"⚠️ 场景归一裁决失败，保留原始场景: {exc}")
             return scenes
@@ -1690,17 +2197,23 @@ async def adjudicate_scenes(
 
         # Decided here rather than by the model: the spelling the script uses
         # most is the canonical one.
-        primary = max(members, key=lambda s: counts.get(s.name, 0))
+        primary = max(
+            members,
+            key=lambda s: (
+                " ".join(str(s.name or "").casefold().split()) in stored,
+                occurrences_of(s.name),
+            ),
+        )
         for secondary in members:
             if secondary is primary or secondary.name in removed:
                 continue
             # A location the script keeps returning to is a real place, not a
             # spelling variant. Folding one away would leave those scenes
             # pointing at another room's art.
-            if counts.get(secondary.name, 0) > _MERGEABLE_SCENE_OCCURRENCES:
+            if occurrences_of(secondary.name) > _MERGEABLE_SCENE_OCCURRENCES:
                 log(
                     f"  拒绝归并场景 {secondary.name} → {primary.name}："
-                    f"出现 {counts.get(secondary.name, 0)} 场"
+                    f"出现 {occurrences_of(secondary.name)} 场"
                 )
                 continue
             merged_aliases = list(primary.aliases)

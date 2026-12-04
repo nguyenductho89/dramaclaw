@@ -155,6 +155,28 @@ COMMON_REVERSE_ENV_ALLOWLIST: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 CE_REVERSE_ENV_ALLOWLIST: tuple[tuple[re.Pattern[str], str], ...] = (
     (
+        re.compile(
+            r"^(?:GATEWAY_PORT|DRAMACLAW_API_SUPERVISED|DRAMACLAW_MODEL_PROFILE)$"
+        ),
+        "Variables scripts/start-gpu-stack.sh sets for itself and for the API it supervises, "
+        "not operator configuration.",
+    ),
+    (
+        re.compile(r"^(?:CONTAINER_ID|CONTAINER_API_KEY|MAX_MIN|IDLE_MIN|GRACE_MIN)$"),
+        "Read by scripts/gpu_pod/*.sh on the rented pod itself: the container id and key come from the pod's "
+        "own environment, the minutes are set on the command line that starts each guard.",
+    ),
+    (
+        re.compile(r"^DEEPSEEK_API_KEY$"),
+        "Provider secret read only by the local fake gateway from the environment or OS secret "
+        "store; deliberately absent from env templates so it is not written to a file.",
+    ),
+    (
+        re.compile(r"^(?:COMFY_URL|FAKE_GATEWAY_.+|RUNPOD_(?:H3|QWEN_IMAGE)_.+|VAST_API_KEY)$"),
+        "Developer-only settings of the test tools under scripts/ (fake media gateway, "
+        "rented GPU box); the product runtime does not read them.",
+    ),
+    (
         re.compile(r"^ST_MEDIA_ARCHIVE_COPY_ENABLED$"),
         "EE-only archive copy switch checked by shared CE delivery code; "
         "CE does not expose it as operator configuration.",

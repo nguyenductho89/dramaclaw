@@ -55,6 +55,7 @@ async def run_sketch_select(
     score_gap_for_auto_select: float = 1.0,
     color_prefilter: bool = True,
     fact_check: bool = True,
+    language: str = "zh",
 ) -> dict:
     """原子工具：对整集所有 beat 执行候选择优。
 
@@ -77,9 +78,9 @@ async def run_sketch_select(
     from novelvideo.generators.sketch_color_detector import detect_sketch_colors as detect_colors
 
     grids_dir = project_dir / "grids" / f"ep{episode_num:03d}"
-    scorer = SketchScorer()
-    comparer = SketchComparer()
-    verifier = ImageVerifier() if fact_check else None
+    scorer = SketchScorer(language)
+    comparer = SketchComparer(language)
+    verifier = ImageVerifier(language) if fact_check else None
 
     # 预计算 beat content hash（含配色）用于 stale 判断
     beat_hashes: dict[int, str] = {}

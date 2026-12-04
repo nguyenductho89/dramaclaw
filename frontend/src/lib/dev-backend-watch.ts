@@ -53,6 +53,20 @@ async function fetchBackendIdentity(): Promise<BackendIdentity | null> {
   }
 }
 
+let plannedRestartDeadline = 0;
+
+/**
+ * Call when this page itself asked the backend to restart: the next new instance
+ * is then adopted in place, so the open dialog and its result stay on screen.
+ * Returns a function that withdraws the expectation.
+ */
+export function expectBackendRestart(withinMs: number): () => void {
+  plannedRestartDeadline = Date.now() + withinMs;
+  return () => {
+    plannedRestartDeadline = 0;
+  };
+}
+
 export function initDevBackendWatch(): () => void {
   if (!import.meta.env.DEV) return () => {};
   if (!shouldWatchDevBackend(import.meta.env.VITE_API_URL)) return () => {};
@@ -71,7 +85,13 @@ export function initDevBackendWatch(): () => void {
         return;
       }
       if (hasChanged(current, next)) {
+        const planned =
+          current.edition === next.edition && Date.now() < plannedRestartDeadline;
         current = next;
+        if (planned) {
+          plannedRestartDeadline = 0;
+          return;
+        }
         if (isPreauthPath(window.location.pathname)) {
           return;
         }

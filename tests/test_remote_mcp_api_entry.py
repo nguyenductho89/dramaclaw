@@ -1150,6 +1150,8 @@ def test_listed_tools_and_instructions_match_the_stdio_key_server(
     python = ROOT / ".venv/bin/python"
     if not python.exists():
         pytest.skip("The stdio server requires the repository .venv/bin/python")
+    # Both sides must agree on the host-dependent tools whatever the repository .env says.
+    monkeypatch.setenv("SUPERTALE_OPENFILM_STUDIO_ENABLED", "0")
     exchange = exchange_factory(projects=projects)
     mode = path.split("/")[2]
     env = clean_env() | scope | {

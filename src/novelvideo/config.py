@@ -3,7 +3,9 @@
 独立的配置系统，不依赖 SuperScript。
 """
 
+import asyncio
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -115,6 +117,7 @@ CLAUDE_WRAPPER_MODEL_BY_ENV = {
     "CONTENT_REWRITER_MODEL": "opus",
     "SEEDANCE2_PROMPT_COMPOSER_MODEL": "opus",
     "H3_PROMPT_COMPOSER_MODEL": "opus",
+    "QWEN_RENDER_PROMPT_MODEL": "opus",
     "GLOBAL_VIDEO_OPTIMIZER_MODEL": "opus",
     # structured extraction, prompt building, vision
     "SCENE_BUILD_MODEL": "sonnet",
@@ -146,6 +149,21 @@ def claude_wrapper_enabled() -> bool:
     )
 
 
+def claude_wrapper_enabled_for(
+    model_env: str, model_name_override: str | None = None
+) -> bool:
+    """Whether this task's text call goes to the Claude wrapper.
+
+    True under the global ``TEXT_LLM_BACKEND`` switch, or when the task's own
+    model (call-site override or ``model_env``) names a Claude model.
+    """
+    return (
+        claude_wrapper_enabled()
+        or _is_claude_model_name(model_name_override)
+        or _is_claude_model_name(_clean_env_value(model_env))
+    )
+
+
 def get_claude_wrapper_credentials() -> tuple[str, str]:
     """Return ``(api_key, base_url)`` for the local Claude wrapper."""
     base_url = (
@@ -166,8 +184,8 @@ def get_claude_wrapper_model_name(
 ) -> str:
     """Pick the Claude model for one task.
 
-    Order: Claude-looking explicit override, ``CLAUDE_<MODEL_ENV>``, the task's
-    entry in ``CLAUDE_WRAPPER_MODEL_BY_ENV``, then
+    Order: Claude-looking explicit override, ``CLAUDE_<MODEL_ENV>``, a
+    Claude-looking ``<MODEL_ENV>`` value, the task's entry in ``CLAUDE_WRAPPER_MODEL_BY_ENV``, then
     ``CLAUDE_WRAPPER_DEFAULT_MODEL``. Gateway aliases (``DC-*``, ``gemini-*``)
     from ``*_MODEL`` envs or call-site overrides are not Claude models and are
     ignored on this route.
@@ -176,10 +194,18 @@ def get_claude_wrapper_model_name(
         return str(model_name_override).strip()
     return (
         _clean_env_value(f"CLAUDE_{model_env}")
+        or (
+            _clean_env_value(model_env)
+            if _is_claude_model_name(_clean_env_value(model_env))
+            else None
+        )
         or CLAUDE_WRAPPER_MODEL_BY_ENV.get(model_env)
         or _clean_env_value("CLAUDE_WRAPPER_DEFAULT_MODEL")
         or DEFAULT_CLAUDE_WRAPPER_MODEL
     )
+
+
+CLAUDE_WRAPPER_HTTP_RETRIES = 2
 
 
 def _claude_wrapper_model_profile():
@@ -268,7 +294,7 @@ def get_effective_newapi_text_model_name(
     model_name_override: str | None = None,
 ) -> str:
     """Resolve one text route without silently falling back across editions."""
-    if claude_wrapper_enabled():
+    if claude_wrapper_enabled_for(model_env, model_name_override):
         return get_claude_wrapper_model_name(model_env, model_name_override)
 
     from novelvideo.model_gateway_settings import get_effective_llm_config
@@ -345,6 +371,7 @@ def _newapi_text_openai_provider(
     base_url: str,
     timeout_seconds: float,
     default_headers: dict[str, str] | None = None,
+    max_retries: int = 0,
 ):
     from openai import AsyncOpenAI
     from pydantic_ai.providers.openai import OpenAIProvider
@@ -360,7 +387,7 @@ def _newapi_text_openai_provider(
                     api_key=api_key,
                     base_url=base_url,
                     timeout=timeout_seconds,
-                    max_retries=0,
+                    max_retries=max_retries,
                     http_client=http_client,
                     default_headers=default_headers,
                 ),
@@ -371,6 +398,79 @@ def _newapi_text_openai_provider(
     return _LifecycleManagedOpenAIProvider()
 
 
+def _inspect_request_language(messages: Any, parameters: Any):
+    """Chinese template text in an English project's request, as ``(violations, exempt)``."""
+    try:
+        from novelvideo.utils import language_guard
+
+        template, carried = language_guard.pydantic_ai_request_texts(messages, parameters)
+        return language_guard.inspect_request(template, carried)
+    except Exception:
+        return [], ""
+
+
+def _enforce_request_language(
+    model_name: str, messages: Any, violations: list[dict[str, Any]], exempt: str
+) -> None:
+    """Warn about, or in block mode refuse, a request that is not in the project language."""
+    from novelvideo.utils import language_guard
+
+    head = ""
+    for message in messages or []:
+        for part in getattr(message, "parts", []):
+            if getattr(part, "part_kind", "") == "system-prompt":
+                head = str(part.content)[:60].replace("\n", " ")
+                break
+        if head:
+            break
+    language_guard.enforce_request_language(
+        violations, site=f"{model_name}: {head}" if head else model_name, exempt=exempt
+    )
+
+
+async def _log_pydantic_ai_call(
+    model_name: str,
+    messages: Any,
+    settings: Any,
+    parameters: Any,
+    started: float,
+    *,
+    response: Any = None,
+    error: BaseException | None = None,
+    violations: list[dict[str, Any]] | None = None,
+) -> None:
+    """Record one text model request on the LLM Logs screen; never raises."""
+    # A cancelled task must unwind without awaiting more work.
+    if isinstance(error, (asyncio.CancelledError, GeneratorExit)):
+        return
+    try:
+        from novelvideo import llm_call_log
+
+        if not llm_call_log.enabled():
+            return
+        dumped = None
+        input_tokens = output_tokens = None
+        if response is not None:
+            dumped, input_tokens, output_tokens = (
+                llm_call_log.pydantic_ai_response_payload(response)
+            )
+        await llm_call_log.record_call_async(
+            source="pydantic_ai",
+            model=model_name,
+            request=llm_call_log.pydantic_ai_request_payload(
+                messages, settings, parameters
+            ),
+            response=dumped,
+            error=error,
+            duration_ms=int((time.monotonic() - started) * 1000),
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            violations=violations,
+        )
+    except Exception:
+        pass
+
+
 def _newapi_text_openai_model(
     model_name: str,
     *,
@@ -379,11 +479,17 @@ def _newapi_text_openai_model(
     timeout_seconds: float,
     profile: Any,
     default_headers: dict[str, str] | None = None,
+    max_retries: int = 0,
+    repair_prompted_json: bool = False,
 ):
     from contextlib import asynccontextmanager
 
     from pydantic_ai.models.openai import OpenAIChatModel
     from novelvideo.utils.model_context_budget import TextContextBudget
+    from novelvideo.utils.tool_call_json import (
+        repair_prompted_json_answer,
+        repair_tool_call_arguments,
+    )
 
     context_budget = TextContextBudget.from_env()
 
@@ -428,7 +534,16 @@ def _newapi_text_openai_model(
             )
 
             token = begin_request_outcomes()
+            started = time.monotonic()
+            checked = model_settings
+            violations, exempt = _inspect_request_language(
+                messages, model_request_parameters
+            )
             try:
+                if violations:
+                    _enforce_request_language(
+                        self.model_name, messages, violations, exempt
+                    )
                 async with self:
                     checked = await self._checked_settings(
                         messages, model_settings, model_request_parameters
@@ -436,10 +551,21 @@ def _newapi_text_openai_model(
                     result = await super().request(
                         messages, checked, model_request_parameters
                     )
+                    repair_tool_call_arguments(result)
+                    if repair_prompted_json:
+                        repair_prompted_json_answer(result)
                 report_request_outcomes(passed=True)
+                await _log_pydantic_ai_call(
+                    self.model_name, messages, checked, model_request_parameters,
+                    started, response=result, violations=violations,
+                )
                 return result
-            except BaseException:
+            except BaseException as exc:
                 report_request_outcomes(passed=False)
+                await _log_pydantic_ai_call(
+                    self.model_name, messages, checked, model_request_parameters,
+                    started, error=exc, violations=violations,
+                )
                 raise
             finally:
                 reset_request_outcomes(token)
@@ -460,7 +586,16 @@ def _newapi_text_openai_model(
             )
 
             token = begin_request_outcomes()
+            started = time.monotonic()
+            checked = model_settings
+            violations, exempt = _inspect_request_language(
+                messages, model_request_parameters
+            )
             try:
+                if violations:
+                    _enforce_request_language(
+                        self.model_name, messages, violations, exempt
+                    )
                 async with self:
                     checked = await self._checked_settings(
                         messages, model_settings, model_request_parameters
@@ -470,8 +605,16 @@ def _newapi_text_openai_model(
                     ) as response:
                         yield response
                 report_request_outcomes(passed=True)
-            except BaseException:
+                await _log_pydantic_ai_call(
+                    self.model_name, messages, checked, model_request_parameters,
+                    started, response=response.get(), violations=violations,
+                )
+            except BaseException as exc:
                 report_request_outcomes(passed=False)
+                await _log_pydantic_ai_call(
+                    self.model_name, messages, checked, model_request_parameters,
+                    started, error=exc, violations=violations,
+                )
                 raise
             finally:
                 reset_request_outcomes(token)
@@ -483,6 +626,7 @@ def _newapi_text_openai_model(
             base_url=base_url,
             timeout_seconds=timeout_seconds,
             default_headers=default_headers,
+            max_retries=max_retries,
         ),
         profile=profile,
     )
@@ -516,7 +660,7 @@ def get_newapi_text_pydantic_model(
             _env_float("NEWAPI_TEXT_TIMEOUT_SECONDS", 300.0),
         )
     )
-    if claude_wrapper_enabled() and credential_override is None:
+    if claude_wrapper_enabled_for(model_env, model_name_override) and credential_override is None:
         wrapper_key, wrapper_base_url = get_claude_wrapper_credentials()
         return _newapi_text_openai_model(
             get_claude_wrapper_model_name(model_env, model_name_override),
@@ -524,6 +668,12 @@ def get_newapi_text_pydantic_model(
             base_url=wrapper_base_url,
             timeout_seconds=timeout_seconds,
             profile=_claude_wrapper_model_profile(),
+            # The wrapper answers 502 when Claude is overloaded or rate limited
+            # (it no longer hides that as an answer), so a transient failure is
+            # retried here; the gateway route keeps its own policy.
+            max_retries=CLAUDE_WRAPPER_HTTP_RETRIES,
+            # Prompted JSON is plain text, and Claude sometimes puts a raw line break in a string.
+            repair_prompted_json=True,
         )
 
     llm_config = get_effective_llm_config()
@@ -804,6 +954,7 @@ INDEXTTS2_RECORD_MODEL = (
 )
 NEWAPI_IMAGE_MODEL = os.environ.get("NEWAPI_IMAGE_MODEL", "LingShan-G2")
 NEWAPI_NANOBANANA2_MODEL = os.environ.get("NEWAPI_NANOBANANA2_MODEL", "LingShan-NB-2")
+NEWAPI_QWEN_IMAGE_MODEL = os.environ.get("NEWAPI_QWEN_IMAGE_MODEL", "Qwen-Image-2.1")
 SCENE_MASTER_IMAGE_PROVIDER = (
     os.environ.get("SCENE_MASTER_IMAGE_PROVIDER", "").strip().lower() or "newapi"
 )
@@ -971,6 +1122,10 @@ VOLCENGINE_TTS_ENDPOINT = os.environ.get(
 COSYVOICE_MODEL = os.environ.get("COSYVOICE_MODEL", "cosyvoice-v3-flash")
 COSYVOICE_VOICE = os.environ.get("COSYVOICE_VOICE", "longxiaoxia_v3")
 DASHSCOPE_API_KEY = os.environ.get("DASHSCOPE_API_KEY")
+
+# Claude vision: reads the storyboard frame for H3 prompts. Haiku only, by design.
+CLAUDE_API_KEY = os.environ.get("CLAUDE_API_KEY", "").strip()
+CLAUDE_VISION_MODEL = "claude-haiku-5-5"
 
 # CosyVoice 语速倍率（范围 [0.5, 2.0]，1.0 为标准速度）
 COSYVOICE_SPEECH_RATE = float(os.environ.get("COSYVOICE_SPEECH_RATE", "1.2"))
@@ -1265,11 +1420,19 @@ IMAGE_GENERATION_SELECTIONS: dict[str, dict[str, str]] = {
         "provider": "newapi",
         "model": NEWAPI_NANOBANANA2_MODEL,
     },
+    "newapi_qwen_image21": {  # QWEN_IMAGE_GENERATION_SELECTION
+        "label": "Qwen-Image 2.1",
+        "provider": "newapi",
+        "model": NEWAPI_QWEN_IMAGE_MODEL,
+    },
 }
+
+QWEN_IMAGE_GENERATION_SELECTION = "newapi_qwen_image21"
 
 VISIBLE_IMAGE_GENERATION_SELECTION_KEYS = (
     "newapi_gpt_image2",
     "newapi_nanobanana2",
+    "newapi_qwen_image21",
 )
 
 LEGACY_IMAGE_GENERATION_SELECTION_ALIASES = {

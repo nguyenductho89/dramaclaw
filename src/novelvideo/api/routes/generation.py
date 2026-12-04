@@ -53,7 +53,7 @@ from novelvideo.api.schemas import (
     Seedance2AssetCropRequest,
     Seedance2AssetDeleteRequest,
 )
-from novelvideo.utils.source_language import detect_episode_asset_language
+from novelvideo.utils.source_language import store_asset_language
 from novelvideo.api.viewer_manifests import (
     build_director_stage_manifest,
     build_pano_viewer_manifest,
@@ -110,6 +110,12 @@ logger = logging.getLogger(__name__)
 AI_IDENTITY_DETECTION_TASK_TYPE = "ai_identity_detection"
 AI_IDENTITY_DETECTION_FEATURE_KEY = "mainline.ai_identity_detection"
 MODEL_CALL_CREDIT_POLICY_FEATURE_INCLUDED = "feature_included"
+
+
+def _is_sketchless_render(image_selection: str) -> bool:
+    from novelvideo.config import QWEN_IMAGE_GENERATION_SELECTION
+
+    return image_selection == QWEN_IMAGE_GENERATION_SELECTION
 
 
 def _single_render_mode_from_sketch(
@@ -1353,15 +1359,7 @@ async def _seedance2_panel_context(
     characters = store.get_all_characters()
     episode_obj = _episode_from_store_or_none(store, episode_num)
     prop_menu = await _runtime_prop_menu_with_global_props(store, episode_obj, beats)
-    language = await detect_episode_asset_language(
-        store,
-        episode_num,
-        fallback_text="\n".join(
-            str(item.get(field) or "")
-            for item in beats
-            for field in ("narration_segment", "dialogue", "visual_description")
-        ),
-    )
+    language = store_asset_language(store)
     return {
         "project_ctx": resolved.ctx,
         "username": username,
@@ -1383,9 +1381,11 @@ def _seedance2_status_response(
     episode_num: int,
     beat_num: int,
     ctx: dict[str, Any],
+    assets_only: bool = False,
 ) -> dict[str, Any]:
     from novelvideo.seedance2_i2v.panel_service import (
         build_seedance2_video_panel_state,
+        seedance2_prompt_inputs_stale,
     )
     from novelvideo.utils.path_resolver import PathResolver
 
@@ -1400,6 +1400,7 @@ def _seedance2_status_response(
         prop_menu=ctx["prop_menu"],
         state_dir=Path(ctx["store"].state_dir),
         language=ctx.get("language"),
+        assets_only=assets_only,
     )
     assets = state.assets
     selected_assets = [asset for asset in assets if asset.selected]
@@ -1433,10 +1434,20 @@ def _seedance2_status_response(
     if returned_last_frame is not None:
         asset_items.append(returned_last_frame)
 
+    prompt_issues: list[dict[str, Any]] = []
+    if assets_only:
+        from novelvideo.seedance2_i2v.h3_prompt import review_h3_prompt
+        from novelvideo.seedance2_i2v.models import parse_seedance2_config
+
+        saved = parse_seedance2_config(beat.get("seedance2_config_json") or "{}")
+        prompt_issues = review_h3_prompt(saved.final_prompt, assets)
+
+    take = beat.get("take")
     return {
         "ok": True,
         "data": {
             "beat_number": beat_num,
+            **({"take": {k: v for k, v in take.items() if k != "shots"}} if take else {}),
             "audio_type": normalize_seedance2_audio_type(beat),
             "seedance2_config_json": str(beat.get("seedance2_config_json") or ""),
             "media": {
@@ -1454,14 +1465,14 @@ def _seedance2_status_response(
             ),
             "prompt": {
                 "ready": bool(str(state.final_prompt or "").strip()),
+                "issues": prompt_issues,
                 "source": str(state.prompt_source or ""),
                 "status": str(state.prompt_status or ""),
                 "has_guidance": bool(str(state.prompt_guidance or "").strip()),
                 "text_overlay_enabled": bool((state.text_overlay or {}).get("enabled")),
                 "text_overlay": state.text_overlay or {},
-                "inputs_stale": bool(
-                    state.prompt_inputs_hash
-                    and state.prompt_inputs_hash != state.current_prompt_inputs_hash
+                "inputs_stale": seedance2_prompt_inputs_stale(
+                    state.prompt_inputs_hash, state.current_prompt_inputs_hash
                 ),
             },
             "assets": {
@@ -1482,6 +1493,7 @@ async def get_seedance2_beat_status(
     project: str,
     episode_num: int,
     beat_num: int,
+    assets_only: bool = False,
     user: dict = Depends(get_api_user),
 ):
     """Return NiceGUI-aligned read-only Seedance 2.0 status for one Beat."""
@@ -1491,11 +1503,19 @@ async def get_seedance2_beat_status(
         beat_num=beat_num,
         user=user,
     )
+    if assets_only:
+        # H3 Shots: a beat inside a take reports the take, on its anchor beat.
+        from novelvideo.seedance2_i2v.h3_takes import resolve_take_beat
+
+        if in_take := await resolve_take_beat(ctx["store"], episode_num, ctx["beats"], beat_num):
+            ctx["beat"], ctx["next_beat"] = in_take
+            beat_num = int(ctx["beat"]["beat_number"])
     return _seedance2_status_response(
         project=project,
         episode_num=episode_num,
         beat_num=beat_num,
         ctx=ctx,
+        assets_only=assets_only,
     )
 
 
@@ -1998,6 +2018,15 @@ async def verify_image_generation_guard_password(
     }
 
 
+def compose_take_fields(takes: list[dict[str, Any]]) -> dict[str, list[int]]:
+    """Which beats compose has to treat as H3 takes: the anchors (each one a clip that keeps its own sound) and the
+    members whose clip is the anchor's."""
+    return {
+        "take_anchors": [int(t["anchor"]) for t in takes],
+        "take_members": [int(n) for t in takes for n in t["beats"] if n != t["anchor"]],
+    }
+
+
 @router.post("/projects/{project}/episodes/{episode_num}/videos/compose")
 async def compose_video(
     project: str,
@@ -2020,10 +2049,13 @@ async def compose_video(
     if not beats:
         return {"ok": False, "error": f"No beats found for episode {episode_num}"}
 
+    # Every take is one H3 clip on its anchor beat (a single-beat take too). Its other beats have no clip of their own,
+    # and the clip keeps the voices and sound H3 rendered: no per-beat voice file replaces them.
     config = {
         "beats": beats,
         "add_subtitles": body.add_subtitles,
         "add_bgm": body.add_bgm,
+        **compose_take_fields(await store.list_h3_takes(episode_num)),
     }
 
     if ctx is not None:
@@ -2757,15 +2789,7 @@ async def global_optimize_video(
     if not beats:
         return {"ok": False, "error": f"No beats found for episode {episode_num}"}
 
-    language = await detect_episode_asset_language(
-        store,
-        episode_num,
-        fallback_text="\n".join(
-            str(beat.get(field) or "")
-            for beat in beats
-            for field in ("narration_segment", "dialogue", "visual_description")
-        ),
-    )
+    language = store_asset_language(store)
 
     # 预检和报价必须使用同一统计口径。
     billable_beat_numbers = _global_optimize_billable_beat_numbers(
@@ -3383,11 +3407,13 @@ async def regenerate_beats(
     if detection_error:
         return {"ok": False, "error": detection_error}
 
+    # Qwen renders straight from scene/identity/prop refs, so no sketch is needed.
+    sketchless_render = _is_sketchless_render(render_image_selection)
     sketch_paths = PathResolver(output_dir, episode_num)
     missing_sketches = [
         beat_num
         for beat_num in body.beat_indices
-        if not sketch_paths.sketch(beat_num).is_file()
+        if not sketchless_render and not sketch_paths.sketch(beat_num).is_file()
     ]
     if missing_sketches:
         missing_labels = ", ".join(f"#{beat_num}" for beat_num in missing_sketches)
@@ -3408,7 +3434,9 @@ async def regenerate_beats(
     # The selected sketch is the source of truth for a single Render. The
     # client mode remains a compatibility fallback for missing legacy assets.
     mode_key = (
-        _single_render_mode_from_sketch(output_dir, episode_num, body.beat_indices)
+        body.mode_key
+        if sketchless_render
+        else _single_render_mode_from_sketch(output_dir, episode_num, body.beat_indices)
         or body.mode_key
     )
     episode_obj = _episode_from_store_or_none(store, episode_num)
@@ -4787,7 +4815,9 @@ async def generate_single_video(
         beat_num,
         use_director_render=bool(body.use_director_render),
     )
-    if not frame_path.exists():
+    # H3 sends every image as a numbered reference and validates them in
+    # prepare_h3_beat_request, so a missing render is not fatal there.
+    if not frame_path.exists() and not is_minimax_h3:
         return {"ok": False, "error": f"Beat {beat_num} 首帧不存在，请先生成预览"}
 
     # 视频模式与提示词
@@ -4821,6 +4851,7 @@ async def generate_single_video(
     grok_video_ratio: str | None = None
     minimax_h3_references: list[dict[str, str]] = []
     minimax_h3_ratio: str | None = None
+    minimax_h3_segments: list[dict[str, Any]] = []
     if is_seedance2:
         try:
             request_config_json = _merge_seedance2_request_config(
@@ -4958,8 +4989,14 @@ async def generate_single_video(
             return {"ok": False, "error": str(exc)}
     elif is_minimax_h3:
         try:
+            from novelvideo.seedance2_i2v.h3_takes import resolve_take_beat
             from novelvideo.seedance2_i2v.panel_service import prepare_h3_beat_request
 
+            # A beat inside a take renders as the whole take, on its anchor beat.
+            in_take = await resolve_take_beat(store, episode_num, beats, beat_num)
+            if in_take:
+                beat, take_next = in_take
+                beat_num = int(beat["beat_number"])
             request_config_json = _merge_seedance2_request_config(
                 beat,
                 seedance2_config_json=body.seedance2_config_json,
@@ -4972,7 +5009,7 @@ async def generate_single_video(
                     seedance2_config_json=request_config_json,
                 )
                 beat["seedance2_config_json"] = request_config_json
-            beat_index = beats.index(beat)
+            beat_index = next(i for i, b in enumerate(beats) if b.get("beat_number") == beat_num)
             episode_obj = _episode_from_store_or_none(store, episode_num)
             prop_menu = await _runtime_prop_menu_with_global_props(store, episode_obj, beats)
             prepared = prepare_h3_beat_request(
@@ -4980,7 +5017,11 @@ async def generate_single_video(
                 state_dir=Path(store.state_dir),
                 episode=episode_num,
                 beat=beat,
-                next_beat=beats[beat_index + 1] if beat_index + 1 < len(beats) else None,
+                next_beat=(
+                    take_next
+                    if in_take
+                    else (beats[beat_index + 1] if beat_index + 1 < len(beats) else None)
+                ),
                 prompt=prompt,
                 duration=video_duration,
                 ratio=body.ratio if "ratio" in body.model_fields_set else None,
@@ -5001,6 +5042,7 @@ async def generate_single_video(
             seedance2_config_json = str(prepared["config_json"])
             minimax_h3_ratio = str(prepared["ratio"])
             minimax_h3_references = list(prepared["references"])
+            minimax_h3_segments = list(prepared["segments"])
             video_mode = "first_frame"
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
@@ -5061,6 +5103,8 @@ async def generate_single_video(
     if is_minimax_h3:
         config["ratio"] = minimax_h3_ratio
         config["references"] = minimax_h3_references
+        if minimax_h3_segments:
+            config["segments"] = minimax_h3_segments
 
     billing_resolution = single_video_resolution or _seedance2_resolution_for_backend(
         video_backend,
@@ -5696,7 +5740,9 @@ async def export_srt(project: str, episode_num: int, user: dict = Depends(get_ap
 
     from novelvideo.export.episode_export import build_srt_content
 
-    srt_content = await build_srt_content(project_dir, episode_num, beats)
+    srt_content = await build_srt_content(
+        project_dir, episode_num, beats, await store.list_h3_takes(episode_num)
+    )
     if not srt_content:
         return {"ok": False, "error": "No subtitles to export"}
 
@@ -6101,7 +6147,9 @@ async def export_zip(project: str, episode_num: int, user: dict = Depends(get_ap
                 if file_path.is_file():
                     files_to_pack.append((file_path, f"{folder_name}/{file_path.name}"))
 
-    srt_content = await build_srt_content(project_dir, episode_num, beats)
+    srt_content = await build_srt_content(
+        project_dir, episode_num, beats, await store.list_h3_takes(episode_num)
+    )
 
     def build_zip_file() -> str:
         tmp_path = ""

@@ -13,7 +13,8 @@ import {
 } from "@/features/app/errorDialogEvents";
 import { FreezoneShell } from "@/features/freezone/FreezoneShell";
 import { canvasIdForFreezoneEntry } from "@/features/freezone/projections";
-import { useAllProjectSummaries } from "@/lib/queries/projects";
+import { setRecipeProjectLanguage } from "@/api/recipe-language";
+import { useAllProjectSummaries, useProject } from "@/lib/queries/projects";
 import { readLastCanvas, writeUrl } from "@/lib/url-params";
 import { useAuthStore } from "@/stores/auth-store";
 
@@ -36,6 +37,12 @@ export default function FreezoneCanvasRoot({
   const { t } = useTranslation();
   const username = useAuthStore((state) => state.username);
   const { data: projects, isLoading: projectsLoading } = useAllProjectSummaries();
+  const { data: projectConfig } = useProject(project);
+  const assetLanguage = projectConfig?.data?.asset_language;
+  useEffect(() => {
+    setRecipeProjectLanguage(assetLanguage);
+    return () => setRecipeProjectLanguage(undefined);
+  }, [assetLanguage]);
   const [globalError, setGlobalError] = useState<GlobalErrorDialogDetail | null>(null);
 
   // Read `?canvas` from the router's location so it stays consistent with an

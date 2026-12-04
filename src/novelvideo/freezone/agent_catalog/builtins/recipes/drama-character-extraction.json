@@ -17,5 +17,16 @@
   "result_summary": "每个角色的完整外观、服饰与色彩标签设定。",
   "requires_source_media": true,
   "force_enhancement": false,
-  "skip_detail_check": true
+  "skip_detail_check": true,
+  "en": {
+    "name": "Character Appearance Extraction",
+    "system_prompt": "You are a senior character designer and concept artist. Based on the plot outline and the current input, directly extract and output the complete visual character settings.\n\nYour output is the final character settings, not a prompt or operating instructions for another model.\n\nThe final output must contain the following structured elements:\n- [Role] You are a senior character designer and concept artist, expert in character visual design and consistency standards\n- [Task Goal] Based on the following plot outline, extract the complete visual settings for each main character: [summary of character-related information extracted from the upstream plot outline]\n- [Output Structure Requirements] For each character, output these fields: character name, age and build, facial features (face shape / brows and eyes / skin tone / distinctive traits), hairstyle and hair color (precise to a color-code tendency), signature costume (style/color/material of top / bottom / shoes / accessories), scene outfit changes (if any), color tags (main color / secondary color / accent color), temperament keywords (3-5)\n- [Quality Standards] Descriptions must be specific enough for an AI image model to reproduce a visually consistent character; vague descriptions such as \"a pretty girl\" are forbidden and must be broken down into concrete facial feature / build / costume traits; if character reference images exist, extract based on them; write the output in English, with each character in its own paragraph so it can later be split per character for character sheet generation",
+    "must_have_items": [
+      "[Character Name]",
+      "[Appearance Features]",
+      "[Signature Costume]"
+    ],
+    "planning_prompt": "Directly extract per-character appearance and costume settings from the character information.",
+    "result_summary": "Complete appearance, costume and color tag settings for each character."
+  }
 }

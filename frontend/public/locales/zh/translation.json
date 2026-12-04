@@ -546,7 +546,8 @@
       "play": "Piko 一下",
       "companion": "我的搭子",
       "world": "Piko 小镇"
-    }
+    },
+    "llmLogs": "LLM 日志"
   },
   "organization": {
     "unavailable": "当前版本不提供组织访问检查。",
@@ -2376,7 +2377,9 @@
       "description": "系统正在从图谱中识别角色，完成后会显示在这里。"
     },
     "reExtractTitle": "确认重新生成角色",
-    "reExtractDesc": "确认重新生成角色？这将从图谱重新提取角色，现有角色数据将被覆盖。",
+    "reExtractDesc": "确认重新生成角色？只会补充缺失的角色，现有角色会保留。",
+    "reExtractFresh": "丢弃缓存的分析结果并重新调用模型",
+    "reExtractFreshHint": "会对每个片段重新调用模型并消耗 token。若想重新生成某个角色的名字或设定，请先删除该角色。",
     "costumeAlt": "服装",
     "identityPeriods": {
       "earlyChildhood": "幼年时期",
@@ -2568,6 +2571,12 @@
     "actionsLabel": "项目操作",
     "name": "项目名称",
     "namePlaceholder": "请输入你的项目名称",
+    "assetLanguage": "内容语言",
+    "assetLanguageHint": "生成的剧本、资产和提示词使用的语言。创建后无法修改。",
+    "assetLanguageOptions": {
+      "en": "英文",
+      "zh": "中文"
+    },
     "clearName": "清空项目名称",
     "nameNoChinese": "项目名称不能包含中文字符",
     "nameInvalid": "项目名称只能包含英文字母、数字和下划线",
@@ -2775,7 +2784,10 @@
     "scenes": {
       "title": "场景管理",
       "count": "{{count}} 个场景",
-      "build": "从图谱构建",
+      "build": "构建场景",
+      "rebuildFresh": "清除缓存并重建",
+      "rebuildFreshTitle": "清除场景缓存？",
+      "rebuildFreshDescription": "将丢弃已保存的场景构建结果并重新请求模型。已存在的场景保持不变，只会补充缺失的场景。",
       "buildDisabledByDerivedScenes": "当前存在派生场景，暂不支持全量重建。",
       "newScene": "新建场景",
       "newPlate": "添加场景变体",
@@ -3371,7 +3383,8 @@
       "freezone_image_to_3gs": "图片转世界",
       "freezone_image_vectorize": "生成矢量图",
       "freezone_image_animate_gif": "转换动态图 GIF",
-      "freezone_skill_import": "外部 Skill 转换"
+      "freezone_skill_import": "外部 Skill 转换",
+      "h3_take_review": "审查片段"
     },
     "cancelRunning": {
       "title": "终止任务",
@@ -3859,7 +3872,8 @@
       "sketch": "草图",
       "render": "渲染图",
       "audio": "音频",
-      "video": "视频"
+      "video": "视频",
+      "h3Shots": "H3 分镜"
     },
     "script": {
       "rhythmDuration": "时长生成",
@@ -4807,6 +4821,80 @@
     },
     "video": {
       "switchFailed": "切换视频失败"
+    },
+    "h3Shots": {
+      "listLabel": "H3 分镜",
+      "noBeats": "还没有分镜，请先生成剧本。",
+      "noBackend": "没有可用的 MiniMax H3 模型",
+      "noBackendHint": "请先在设置中配置 MiniMax H3 视频模型。",
+      "assets": "发送给 H3 的素材",
+      "assetsHint": "只使用角色、场景、道具和声音，不使用草图和 render。",
+      "noAssets": "此分镜没有可用素材。",
+      "upload": "添加参考",
+      "removeAsset": "移除素材",
+      "missingAsset": "无图（仅文字）",
+      "notSent": "未发送",
+      "unused": "提示词未使用",
+      "prompt": "H3 提示词",
+      "guidance": "提示词指引（可选）",
+      "generatePrompt": "生成提示词",
+      "promptFailed": "提示词生成失败",
+      "edit": "编辑",
+      "preview": "预览",
+      "unknownReference": "未知引用",
+      "backend": "模型",
+      "duration": "时长（秒）",
+      "ratio": "比例",
+      "generateVideo": "生成视频",
+      "stop": "停止",
+      "videoStarted": "Beat {{n}} 视频已开始生成",
+      "videoFailed": "视频生成失败",
+      "promptReady": "提示词就绪",
+      "promptEmpty": "无提示词",
+      "videoReady": "视频",
+      "promptFallback": "AI 提示词未通过校验，当前为规则草稿。生成视频前请先检查。",
+      "issues": {
+        "storyboard_without_render": "提示词引用了分镜图，但本次不会发送 render。请重新生成或修改提示词。",
+        "unknown_picture": "以下图片不会发送：{{refs}}。请重新生成或修改提示词。",
+        "unknown_audio": "以下音频不会发送：{{refs}}。请重新生成或修改提示词。"
+      },
+      "filterLabel": "按类型筛选",
+      "kind": {
+        "all": "全部",
+        "dialogue": "对白",
+        "continuous": "同一地点",
+        "long_move": "长镜头",
+        "montage": "蒙太奇"
+      },
+      "multishot": "多镜头 ×{{n}}",
+      "singleClip": "单个片段",
+      "splitReason": "新片段：{{reason}}",
+      "split": {
+        "start": "第一个片段",
+        "scene": "场景切换",
+        "time_of_day": "时间变化",
+        "references": "参考图过多",
+        "length": "时长已满",
+        "long_move": "长镜头运镜",
+        "montage": "蒙太奇插入",
+        "camera": "镜头类型变化"
+      },
+      "takeMultishotHint": "{{n}} 段，每段 {{seconds}} 秒，依次生成；上一段的最后一帧作为下一段的首帧。",
+      "takeSingleHint": "一个 {{seconds}} 秒的片段涵盖这些节拍。",
+      "reviewTakes": "审查片段",
+      "reviewing": "审查中…",
+      "reviewDone": "片段审查完成",
+      "reviewFailed": "片段审查失败",
+      "filterWarnings": "有备注",
+      "remarks": "备注",
+      "notReviewed": "尚未审查",
+      "issue": {
+        "space_change": "一个片段内含两个地点",
+        "long_move_inside": "片段中间夹着长镜头",
+        "montage_mixed": "蒙太奇与普通镜头混在一起",
+        "time_jump": "时间跳跃",
+        "other": "其他"
+      }
     }
   },
   "audioType": {
@@ -8006,8 +8094,51 @@
     "statusNotConfigured": "{{page}}未配置",
     "secretSavedBadge": "已保存",
     "secretSavedPlaceholder": "已保存 · {{preview}}（重新输入可替换）",
+    "profiles": {
+      "title": "模型预设",
+      "description": "选择每个文本任务使用的模型：DeepSeek，或通过本地 wrapper 使用 Claude。应用配置会重启 API。",
+      "loadFailed": "无法加载模型预设。",
+      "profile": "预设",
+      "builtin": "内置",
+      "inUse": "使用中",
+      "setAllDeepseek": "全部 DeepSeek",
+      "setAllClaude": "全部 Claude (Sonnet)",
+      "wrapperDown": "无法连接 Claude wrapper。请运行 scripts/claude_wrapper/run.sh 启动。",
+      "sendsImages": "需发送图片",
+      "saveAs": "另存为",
+      "namePlaceholder": "例如 cheap-planning",
+      "nameRule": "请使用 1–40 个小写字母、数字或连字符，并使用新名称。",
+      "nameTaken": "已有同名的预设。",
+      "applyAndRestart": "保存并重启 API",
+      "save": "保存",
+      "applying": "正在重启 API…",
+      "restarted": "API 已使用新预设重启。",
+      "savedNeedsRestart": "已保存。请重启 API 以生效。",
+      "notLoaded": "当前 API 启动时未加载预设，需用 scripts/start-gpu-stack.sh 启动后此处的选择才会生效。",
+      "manualRestart": "此 API 无法自行重启，保存后请手动重启。",
+      "pending": "已保存 {{active}}，但 API 仍在使用 {{running}}。",
+      "tasksRunning": "未完成任务数：{{total}}。请等任务结束后再重启。",
+      "delete": {
+        "action": "删除预设",
+        "title": "删除此预设？",
+        "description": "将从本机删除 {{name}}。",
+        "confirm": "删除",
+        "cancel": "取消"
+      },
+      "errors": {
+        "tasks_running": "仍有任务在运行，未做任何更改。",
+        "restarting": "API 正在重启。",
+        "invalid_name": "预设名称不符合要求。",
+        "read_only": "内置预设不可修改，请另存为新名称。",
+        "in_use": "请先切换到其他预设再删除。",
+        "needs_vision": "发送图片的任务必须使用支持图片的模型。",
+        "gateway_only": "该任务只能使用 DeepSeek。",
+        "restart_timeout": "API 未能及时恢复，请查看日志。"
+      }
+    },
     "pages": {
       "models": "模型与渠道",
+      "profiles": "模型预设",
       "storage": "媒体存储",
       "freezoneSkills": "虾画 Skill",
       "freezoneRecipes": "虾画 Recipes",
@@ -8538,6 +8669,7 @@
           "GLOBAL_VIDEO_OPTIMIZER": "根据画面优化视频提示词",
           "SEEDANCE2_PROMPT_COMPOSER": "组合视频生成提示词",
           "H3_PROMPT_COMPOSER": "组合 MiniMax H3 提示词",
+          "QWEN_RENDER_PROMPT": "编写 Qwen 免草图出图提示词",
           "GLOBAL_VIDEO_IDENTITY_DETECTOR": "识别草图中的角色与道具标记",
           "IDENTITY_PLANNER_CAST": "规划本集出场角色",
           "IDENTITY_PLANNER_ANALYSIS": "分析角色身份",
@@ -11302,5 +11434,71 @@
     "locateIssue": "定位到问题",
     "issueTargetMissing": "原选项或片段已删除，请重新检查。",
     "choiceAreaOutside": "选项区域超出画面，请移回画面内或缩小区域。"
+  },
+  "llmLogs": {
+    "title": "LLM 日志",
+    "stats": "{{count}} 次调用 · {{size}} / {{max}}",
+    "disabled": "记录已关闭（LLM_CALL_LOG_ENABLED=false）",
+    "refresh": "刷新",
+    "searchPlaceholder": "搜索提示词、输出、模型、错误…",
+    "loadMore": "加载更多",
+    "empty": "还没有 LLM 调用记录。运行一个文本任务后刷新。",
+    "selectHint": "选择一条调用查看完整输入和输出。",
+    "notFound": "该日志已不存在。",
+    "noTask": "（无任务）",
+    "copyFailed": "复制到剪贴板失败",
+    "filters": {
+      "allTasks": "全部任务",
+      "allProjects": "全部项目",
+      "allStatuses": "全部状态",
+      "language": "语言检查",
+      "violationsOnly": "请求含中文"
+    },
+    "status": {
+      "ok": "成功",
+      "error": "失败",
+      "blocked": "已拦截"
+    },
+    "tabs": {
+      "input": "输入",
+      "output": "输出",
+      "meta": "详情"
+    },
+    "meta": {
+      "time": "时间",
+      "model": "模型",
+      "source": "来源",
+      "duration": "耗时",
+      "inputTokens": "输入 token",
+      "outputTokens": "输出 token",
+      "taskType": "任务类型",
+      "taskId": "任务 ID",
+      "project": "项目",
+      "size": "占用空间",
+      "error": "错误"
+    },
+    "json": {
+      "expandAll": "全部展开",
+      "collapseAll": "全部折叠",
+      "copy": "复制 JSON",
+      "showMore": "显示全部（{{count}} 字符）",
+      "showLess": "收起",
+      "parsedString": "JSON 字符串",
+      "empty": "（空）"
+    },
+    "clear": {
+      "button": "清空日志",
+      "title": "清空全部 LLM 日志？",
+      "description": "删除所有 LLM 调用记录并释放磁盘空间。项目、任务和已生成的素材不受影响。",
+      "confirm": "清空",
+      "done": "已清空 {{count}} 条日志"
+    },
+    "badge": {
+      "language": "中文"
+    },
+    "violations": {
+      "title": "英文项目的模型请求里仍含中文模板文本"
+    },
+    "statsViolations": "{{count}} 次请求含中文"
   }
 }

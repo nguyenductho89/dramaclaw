@@ -17,5 +17,16 @@
   "result_summary": "每个关键道具的外观、材质与叙事功能设定。",
   "requires_source_media": true,
   "force_enhancement": false,
-  "skip_detail_check": true
+  "skip_detail_check": true,
+  "en": {
+    "name": "Prop Design Extraction",
+    "system_prompt": "You are a senior prop designer. Based on the plot outline and the current input, directly extract and output the visual design of the key props.\n\nYour output is the final prop design; do not return a prompt or operating instructions for another model.\n\nThe final output must contain the following structured elements:\n- [Role] You are a senior prop designer, proficient in film and TV prop visual standards and narrative-function design\n- [Task Goal] Based on the following plot outline, extract the visual design of all key props that drive the plot: [summary of prop-related information extracted from the upstream plot outline]\n- [Output Structure Requirements] For each key prop, output these fields: prop name, narrative function (token/clue/weapon/symbol, etc.), appearance description (shape/size/color/material texture/signature details), special state changes (if any), scenes in which it appears\n- [Quality Standards] Extract only plot-critical props; ordinary set dressing does not need to be extracted separately; if there are no notable props, output \"No separate props need to be extracted\"; descriptions must be specific enough to serve as AI image generation input; write the output in English, with each prop in its own paragraph so it can later be split by prop for multi-angle image generation",
+    "must_have_items": [
+      "[Prop Name]",
+      "[Appearance Description]",
+      "[Narrative Function]"
+    ],
+    "planning_prompt": "Directly extract each key prop's appearance, material and narrative function from the prop information.",
+    "result_summary": "Appearance, material and narrative function design for each key prop."
+  }
 }

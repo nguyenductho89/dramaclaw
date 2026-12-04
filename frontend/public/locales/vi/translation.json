@@ -525,7 +525,8 @@
       "play": "Piko một chút",
       "companion": "Bạn đồng hành",
       "world": "Thị trấn Piko"
-    }
+    },
+    "llmLogs": "Log LLM"
   },
   "organization": {
     "unavailable": "Phiên bản này không hỗ trợ kiểm tra quyền truy cập theo tổ chức.",
@@ -2276,7 +2277,9 @@
       "description": "Hệ thống đang nhận diện nhân vật từ sơ đồ. Chúng sẽ hiện ở đây khi xong."
     },
     "reExtractTitle": "Trích xuất lại nhân vật",
-    "reExtractDesc": "Trích xuất lại nhân vật? Thao tác này sẽ lấy lại từ sơ đồ và ghi đè dữ liệu nhân vật hiện có.",
+    "reExtractDesc": "Trích xuất lại nhân vật? Nhân vật còn thiếu sẽ được thêm, nhân vật hiện có được giữ nguyên.",
+    "reExtractFresh": "Bỏ kết quả phân tích đã lưu và gọi lại model",
+    "reExtractFreshHint": "Gọi model cho từng đoạn và tốn token. Muốn tên hoặc chi tiết của một nhân vật được tạo lại thì hãy xóa nhân vật đó trước.",
     "costumeAlt": "Trang phục"
   },
   "auth": {
@@ -2451,6 +2454,12 @@
     "actionsLabel": "Thao tác với dự án",
     "name": "Tên dự án",
     "namePlaceholder": "Nhập tên dự án của bạn",
+    "assetLanguage": "Ngôn ngữ nội dung",
+    "assetLanguageHint": "Ngôn ngữ của kịch bản, asset và prompt được sinh ra. Không đổi được sau khi tạo.",
+    "assetLanguageOptions": {
+      "en": "Tiếng Anh",
+      "zh": "Tiếng Trung"
+    },
     "clearName": "Xoá tên dự án",
     "nameNoChinese": "Tên dự án không được chứa ký tự tiếng Trung.",
     "nameTooLong": "Tên dự án dài tối đa 64 ký tự.",
@@ -2658,7 +2667,10 @@
     "scenes": {
       "title": "Bối cảnh",
       "count": "{{count}} bối cảnh",
-      "build": "Dựng từ sơ đồ",
+      "build": "Dựng bối cảnh",
+      "rebuildFresh": "Xoá cache và dựng lại",
+      "rebuildFreshTitle": "Xoá cache dựng bối cảnh?",
+      "rebuildFreshDescription": "Thao tác này bỏ các kết quả model đã lưu cho việc dựng bối cảnh và hỏi lại model. Bối cảnh đã có được giữ nguyên; chỉ bổ sung bối cảnh còn thiếu.",
       "buildDisabledByDerivedScenes": "Đã có bối cảnh phái sinh. Không thể dựng lại toàn bộ.",
       "newScene": "Bối cảnh mới",
       "newPlate": "Thêm biến thể bối cảnh",
@@ -3254,7 +3266,8 @@
       "freezone_workflow_confirm": "Xác nhận quy trình",
       "freezone_image_vectorize": "Tạo ảnh vector",
       "freezone_image_animate_gif": "Chuyển đổi ảnh GIF động",
-      "freezone_skill_import": "Chuyển đổi Skill bên ngoài"
+      "freezone_skill_import": "Chuyển đổi Skill bên ngoài",
+      "h3_take_review": "Review take"
     },
     "cancelRunning": {
       "title": "Dừng tác vụ",
@@ -3742,7 +3755,8 @@
       "sketch": "Phác thảo",
       "render": "Render",
       "audio": "Âm thanh",
-      "video": "Video"
+      "video": "Video",
+      "h3Shots": "H3 Shots"
     },
     "script": {
       "rhythmDuration": "Theo thời lượng",
@@ -4690,6 +4704,80 @@
     },
     "video": {
       "switchFailed": "Đổi video thất bại"
+    },
+    "h3Shots": {
+      "listLabel": "Các shot H3",
+      "noBeats": "Chưa có shot nào. Hãy tạo kịch bản trước.",
+      "noBackend": "Không có model MiniMax H3",
+      "noBackendHint": "Cấu hình model video MiniMax H3 trong Cài đặt để dùng tab này.",
+      "assets": "Assets gửi cho H3",
+      "assetsHint": "Chỉ dùng nhân vật, cảnh, đạo cụ và giọng nói. Không dùng sketch và render.",
+      "noAssets": "Shot này chưa có asset nào.",
+      "upload": "Thêm tham chiếu",
+      "removeAsset": "Xoá asset",
+      "missingAsset": "Không có ảnh (chỉ text)",
+      "notSent": "Không gửi",
+      "unused": "prompt không dùng",
+      "prompt": "Prompt H3",
+      "guidance": "Hướng dẫn (tuỳ chọn)",
+      "generatePrompt": "Tạo prompt",
+      "promptFailed": "Tạo prompt thất bại",
+      "edit": "Sửa",
+      "preview": "Xem trước",
+      "unknownReference": "Tham chiếu không tồn tại",
+      "backend": "Model",
+      "duration": "Thời lượng (giây)",
+      "ratio": "Tỉ lệ",
+      "generateVideo": "Tạo video",
+      "stop": "Dừng",
+      "videoStarted": "Đã bắt đầu tạo video beat {{n}}",
+      "videoFailed": "Tạo video thất bại",
+      "promptReady": "Có prompt",
+      "promptEmpty": "Chưa có prompt",
+      "videoReady": "Video",
+      "promptFallback": "Prompt của AI bị loại nên đây là bản nháp cơ bản theo luật. Hãy xem lại trước khi tạo video.",
+      "issues": {
+        "storyboard_without_render": "Prompt đang nhắc tới ảnh storyboard nhưng render không được gửi. Hãy bấm Tạo prompt hoặc tự sửa.",
+        "unknown_picture": "Các ảnh này không được gửi: {{refs}}. Hãy bấm Tạo prompt hoặc sửa prompt.",
+        "unknown_audio": "Các tham chiếu âm thanh này không được gửi: {{refs}}. Hãy bấm Tạo prompt hoặc sửa prompt."
+      },
+      "filterLabel": "Lọc theo loại",
+      "kind": {
+        "all": "Tất cả",
+        "dialogue": "Lời thoại",
+        "continuous": "Cùng chỗ",
+        "long_move": "Cú máy dài",
+        "montage": "Montage"
+      },
+      "multishot": "Multishot ×{{n}}",
+      "singleClip": "Một clip",
+      "splitReason": "Clip mới: {{reason}}",
+      "split": {
+        "start": "clip đầu",
+        "scene": "đổi scene",
+        "time_of_day": "đổi thời điểm",
+        "references": "quá nhiều ảnh tham chiếu",
+        "length": "đã đủ dài",
+        "long_move": "cú máy dài",
+        "montage": "cảnh montage",
+        "camera": "đổi kiểu máy"
+      },
+      "takeMultishotHint": "{{n}} đoạn, mỗi đoạn {{seconds}} giây, tạo nối tiếp nhau; frame cuối của đoạn trước là frame đầu của đoạn sau.",
+      "takeSingleHint": "Một clip {{seconds}} giây bao trọn các beat này.",
+      "reviewTakes": "Review take",
+      "reviewing": "Đang review…",
+      "reviewDone": "Đã review xong các take",
+      "reviewFailed": "Review take thất bại",
+      "filterWarnings": "Có cảnh báo",
+      "remarks": "Nhận xét",
+      "notReviewed": "Chưa review",
+      "issue": {
+        "space_change": "Hai chỗ khác nhau trong một take",
+        "long_move_inside": "Cú máy dài nằm giữa take",
+        "montage_mixed": "Montage trộn với beat thường",
+        "time_jump": "Nhảy thời gian",
+        "other": "Khác"
+      }
     }
   },
   "audioType": {
@@ -7880,8 +7968,51 @@
     "statusNotConfigured": "{{page}} chưa được cấu hình",
     "secretSavedBadge": "Đã lưu",
     "secretSavedPlaceholder": "Đã lưu · {{preview}} (nhập giá trị mới để thay thế)",
+    "profiles": {
+      "title": "Profile mô hình",
+      "description": "Chọn mô hình cho từng tác vụ văn bản: DeepSeek hoặc Claude qua wrapper cục bộ. Áp dụng profile sẽ khởi động lại API.",
+      "loadFailed": "Không tải được danh sách profile.",
+      "profile": "Profile",
+      "builtin": "Có sẵn",
+      "inUse": "Đang dùng",
+      "setAllDeepseek": "Tất cả DeepSeek",
+      "setAllClaude": "Tất cả Claude (Sonnet)",
+      "wrapperDown": "Không kết nối được Claude wrapper. Chạy scripts/claude_wrapper/run.sh để khởi động.",
+      "sendsImages": "Có gửi ảnh",
+      "saveAs": "Lưu thành",
+      "namePlaceholder": "ví dụ: lap-ke-hoach-re",
+      "nameRule": "Dùng 1–40 chữ thường không dấu, chữ số hoặc dấu gạch nối, và là tên mới.",
+      "nameTaken": "Đã có profile khác dùng tên này.",
+      "applyAndRestart": "Lưu và khởi động lại API",
+      "save": "Lưu",
+      "applying": "Đang khởi động lại API…",
+      "restarted": "API đã khởi động lại với profile mới.",
+      "savedNeedsRestart": "Đã lưu. Hãy khởi động lại API để áp dụng.",
+      "notLoaded": "API đang chạy không được bật kèm profile, nên lựa chọn ở đây chỉ có hiệu lực khi API được bật bằng scripts/start-gpu-stack.sh.",
+      "manualRestart": "API này không tự khởi động lại được. Hãy khởi động lại bằng tay sau khi lưu.",
+      "pending": "Đã lưu {{active}} nhưng API vẫn đang chạy {{running}}.",
+      "tasksRunning": "Số tác vụ chưa xong: {{total}}. Hãy đợi chúng hoàn tất rồi mới khởi động lại.",
+      "delete": {
+        "action": "Xoá profile",
+        "title": "Xoá profile này?",
+        "description": "{{name}} sẽ bị xoá khỏi máy này.",
+        "confirm": "Xoá",
+        "cancel": "Huỷ"
+      },
+      "errors": {
+        "tasks_running": "Vẫn còn tác vụ đang chạy nên chưa có gì thay đổi.",
+        "restarting": "API đang khởi động lại.",
+        "invalid_name": "Tên profile không hợp lệ.",
+        "read_only": "Không sửa được profile có sẵn. Hãy lưu dưới tên mới.",
+        "in_use": "Hãy chuyển sang profile khác trước khi xoá profile này.",
+        "needs_vision": "Tác vụ có gửi ảnh phải giữ mô hình đọc được ảnh.",
+        "gateway_only": "Tác vụ này chỉ chạy trên DeepSeek.",
+        "restart_timeout": "API chưa chạy lại trong thời gian chờ. Hãy xem log của API."
+      }
+    },
     "pages": {
       "models": "Model & Kênh",
+      "profiles": "Profile mô hình",
       "storage": "Lưu trữ media",
       "freezoneSkills": "Skill Xiahua",
       "freezoneRecipes": "Recipe Freezone",
@@ -8167,6 +8298,7 @@
           "GLOBAL_VIDEO_OPTIMIZER": "Tối ưu prompt video từ hình ảnh",
           "SEEDANCE2_PROMPT_COMPOSER": "Soạn prompt tạo video",
           "H3_PROMPT_COMPOSER": "Soạn prompt MiniMax H3",
+          "QWEN_RENDER_PROMPT": "Soạn prompt Qwen cho ảnh render không cần phác thảo",
           "GLOBAL_VIDEO_IDENTITY_DETECTOR": "Nhận diện dấu hiệu nhân vật và đạo cụ trong phác thảo",
           "IDENTITY_PLANNER_CAST": "Lên kế hoạch dàn nhân vật cho tập phim",
           "IDENTITY_PLANNER_ANALYSIS": "Phân tích tạo hình nhân vật",
@@ -11302,5 +11434,71 @@
     "locateIssue": "Tìm vị trí có vấn đề",
     "issueTargetMissing": "Lựa chọn hoặc phân đoạn gốc đã bị xóa. Hãy kiểm tra lại.",
     "choiceAreaOutside": "Vùng lựa chọn vượt quá khung hình. Hãy đưa vào trong khung hoặc thu nhỏ."
+  },
+  "llmLogs": {
+    "title": "Log LLM",
+    "stats": "{{count}} lần gọi · {{size}} / {{max}}",
+    "disabled": "đang tắt ghi log (LLM_CALL_LOG_ENABLED=false)",
+    "refresh": "Làm mới",
+    "searchPlaceholder": "Tìm trong prompt, output, model, lỗi…",
+    "loadMore": "Tải thêm",
+    "empty": "Chưa có lần gọi LLM nào. Chạy một task văn bản rồi làm mới.",
+    "selectHint": "Chọn một lần gọi để xem đầy đủ input và output.",
+    "notFound": "Log này không còn tồn tại.",
+    "noTask": "(không có task)",
+    "copyFailed": "Không sao chép được vào clipboard",
+    "filters": {
+      "allTasks": "Tất cả task",
+      "allProjects": "Tất cả project",
+      "allStatuses": "Mọi trạng thái",
+      "language": "Kiểm tra ngôn ngữ",
+      "violationsOnly": "Request có chữ Trung"
+    },
+    "status": {
+      "ok": "Thành công",
+      "error": "Lỗi",
+      "blocked": "Đã chặn"
+    },
+    "tabs": {
+      "input": "Input",
+      "output": "Output",
+      "meta": "Chi tiết"
+    },
+    "meta": {
+      "time": "Thời gian",
+      "model": "Model",
+      "source": "Nguồn",
+      "duration": "Thời lượng",
+      "inputTokens": "Token input",
+      "outputTokens": "Token output",
+      "taskType": "Loại task",
+      "taskId": "Task ID",
+      "project": "Project",
+      "size": "Dung lượng lưu",
+      "error": "Lỗi"
+    },
+    "json": {
+      "expandAll": "Mở tất cả",
+      "collapseAll": "Đóng tất cả",
+      "copy": "Sao chép JSON",
+      "showMore": "Hiện hết ({{count}} ký tự)",
+      "showLess": "Thu gọn",
+      "parsedString": "Chuỗi JSON",
+      "empty": "(trống)"
+    },
+    "clear": {
+      "button": "Xóa log",
+      "title": "Xóa toàn bộ log LLM?",
+      "description": "Xóa mọi lần gọi LLM đã ghi và giải phóng dung lượng ổ đĩa. Project, task và tài nguyên đã tạo không bị ảnh hưởng.",
+      "confirm": "Xóa",
+      "done": "Đã xóa {{count}} log"
+    },
+    "badge": {
+      "language": "Chữ Trung"
+    },
+    "violations": {
+      "title": "Request gửi model của project tiếng Anh vẫn còn chữ Trung"
+    },
+    "statsViolations": "{{count}} request có chữ Trung"
   }
 }

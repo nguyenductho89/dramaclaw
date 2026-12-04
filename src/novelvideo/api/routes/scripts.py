@@ -30,7 +30,7 @@ from novelvideo.api.schemas import (
 from novelvideo.models import sync_beat_asset_refs
 from novelvideo.ports import get_task_backend, get_usage_meter
 from novelvideo.task_identity import project_task_state_key
-from novelvideo.utils.source_language import detect_episode_asset_language
+from novelvideo.utils.source_language import store_asset_language
 from novelvideo.video_prompt_prerequisite import (
     VideoPromptPrerequisiteError,
     video_prompt_prerequisite_response,
@@ -206,7 +206,7 @@ async def _generate_single_beat_keyframe_prompt(
     narration = str(beat.get("narration_segment") or "")
     next_narration = str(next_beat.get("narration_segment") or "")
     speaker = str(beat.get("speaker") or "")
-    narration_text = format_beat_narration(audio_type, speaker, narration)
+    narration_text = format_beat_narration(audio_type, speaker, narration, language)
 
     return await get_keyframe_prompt_builder().build(
         first_frame_path=first_frame_path,
@@ -499,14 +499,7 @@ async def generate_beat_video_prompt(
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
 
-    language = await detect_episode_asset_language(
-        store,
-        episode_num,
-        fallback_text="\n".join(
-            str(target.get(field) or "")
-            for field in ("narration_segment", "dialogue", "visual_description")
-        ),
-    )
+    language = store_asset_language(store)
 
     if resolved.ctx is not None:
         queued = await get_task_backend().enqueue_project_task(
@@ -565,6 +558,63 @@ async def generate_beat_video_prompt(
     }
 
 
+async def _take_store(project: str, user: dict, role: str):
+    resolved = await resolve_project_scope(project, user, required_role=role)
+    store = (
+        await make_sqlite_store_for_context(resolved.ctx)
+        if resolved.ctx
+        else await make_sqlite_store(resolved.username, resolved.project_name)
+    )
+    return store
+
+
+@router.get("/projects/{project}/episodes/{episode_num}/h3-takes")
+async def list_h3_takes(project: str, episode_num: int, user: dict = Depends(get_api_user)):
+    """The episode's H3 takes: runs of beats rendered as one clip, with kind, note and why each one starts."""
+    store = await _take_store(project, user, "viewer")
+    return {"ok": True, "data": {"takes": await store.list_h3_takes(episode_num)}}
+
+
+@router.post("/projects/{project}/episodes/{episode_num}/h3-takes/plan")
+async def plan_h3_takes_for_episode(project: str, episode_num: int, user: dict = Depends(get_api_user)):
+    """Plan the takes again from the stored beats (the script run does this too)."""
+    from novelvideo.seedance2_i2v.h3_takes import refresh_h3_takes
+
+    store = await _take_store(project, user, "editor")
+    if not await store.get_beats_as_dicts(episode_num):
+        raise HTTPException(status_code=404, detail="Script not found")
+    takes = await refresh_h3_takes(store, episode_num, store_asset_language(store))
+    return {"ok": True, "data": {"takes": [take.to_dict() for take in takes]}}
+
+
+@router.post("/projects/{project}/episodes/{episode_num}/h3-takes/review")
+async def review_h3_takes(project: str, episode_num: int, user: dict = Depends(get_api_user)):
+    """Have a model read each take and report where it was cut badly (reports only; takes are not changed)."""
+    resolved = await resolve_project_scope(project, user, required_role="editor")
+    store = await _take_store(project, user, "editor")
+    if not await store.list_h3_takes(episode_num):
+        return {"ok": False, "error": "No takes planned for this episode: plan the takes first"}
+    if resolved.ctx is None:
+        return {"ok": False, "error": "Reviewing takes needs a project context"}
+    queued = await get_task_backend().enqueue_project_task(
+        resolved.ctx,
+        product_surface="mainline",
+        task_type="h3_take_review",
+        queue_kind="default",
+        episode=episode_num,
+        payload={"episode": episode_num},
+    )
+    return {
+        "ok": True,
+        "task_type": "h3_take_review",
+        "task_id": queued.task_state.task_id,
+        "task_key": project_task_state_key("h3_take_review", resolved.ctx.project_id, episode_num),
+        "backend": queued.backend,
+        "queue": queued.queue,
+        "message": f"Take review for episode {episode_num} queued",
+    }
+
+
 @router.post("/projects/{project}/episodes/{episode_num}/beats/{beat_num}/seedance2-prompt/generate")
 async def generate_seedance2_prompt(
     project: str,
@@ -596,14 +646,7 @@ async def generate_seedance2_prompt(
         (beat for beat in beats if int(beat.get("beat_number") or 0) == beat_num + 1),
         None,
     )
-    language = await detect_episode_asset_language(
-        store,
-        episode_num,
-        fallback_text="\n".join(
-            str(target.get(field) or "")
-            for field in ("narration_segment", "dialogue", "visual_description")
-        ),
-    )
+    language = store_asset_language(store)
 
     from novelvideo.seedance2_i2v.models import parse_seedance2_config
 
@@ -614,6 +657,18 @@ async def generate_seedance2_prompt(
     from novelvideo.seedance2_i2v.pipeline import is_minimax_h3_backend
 
     is_h3 = is_minimax_h3_backend(body.video_backend)
+    if is_h3:
+        # A beat inside a take is prompted as the whole take, on its anchor beat.
+        from novelvideo.seedance2_i2v.h3_takes import resolve_take_beat
+
+        if in_take := await resolve_take_beat(store, episode_num, beats, beat_num):
+            target, next_beat = in_take
+            config = parse_seedance2_config(target.get("seedance2_config_json"))
+            beat_num = int(target["beat_number"])
+    if body.assets_only and not is_h3:
+        return {"ok": False, "error": "仅使用素材（H3 Shots）需要选择 MiniMax H3 模型"}
+    if body.assets_only:
+        mode = "multimodal_reference"
     if is_h3 and mode not in {"first_frame", "multimodal_reference"}:
         return {
             "ok": False,
@@ -679,6 +734,7 @@ async def generate_seedance2_prompt(
             language=language,
             prop_menu=list(script_data.get("prop_menu") or []),
             video_backend=body.video_backend if is_h3 else None,
+            assets_only=body.assets_only,
         )
     except ValueError as exc:
         if reservation_id:

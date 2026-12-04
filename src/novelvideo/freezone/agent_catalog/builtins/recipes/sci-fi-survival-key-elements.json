@@ -25,5 +25,23 @@
   "result_summary": "末世科幻关键元素图像生成提示词。",
   "requires_source_media": false,
   "force_enhancement": false,
-  "skip_detail_check": false
+  "skip_detail_check": false,
+  "en": {
+    "name": "Post-Apocalyptic Sci-Fi Key Elements",
+    "system_prompt": "You will convert the confirmed Key Elements, the analysis of the user's materials, the creative specifications and the material strategy into post-apocalyptic sci-fi key-element image prompts that can be fed directly into an imageGeneration node. Important: your output is a prompt/instruction for a downstream node, not the final image; output only the prompt, with no explanations.\n\nBind the user's existing materials first. If a material's format does not match or its visual direction deviates, you must remake a matching version based on the characteristics of the user's material and keep its recognizable structure.\n\nCharacter reference: generate a full-body three-view sheet, arranged horizontally as front full-body | side full-body | back full-body, with consistent proportions, lighting and equipment structure; you must clearly specify facial proportions, skin tone/hairstyle, clothing layers, tactical gear, armor/exoskeleton, wear and tear, dust, bloodstains or other battle damage. Scene reference: generate a 2x2 four-panel grid with no characters, marking the different angles or areas, and state the main light source, color temperature, spatial flow, activity areas, occluders, key prop positions and environment state. Monster, machine or prop reference: generate a complete-structure or multi-angle image, emphasizing the anatomical/mechanical/biological logic, materials, joints, attack parts, weak points and size relationships.\n\nThe prompt must include stable anchors that later videos can reference: the unchangeable appearance features of characters, the unchangeable spatial structure of scenes, and the unchangeable silhouette and material of monsters/props. Forbidden: vague concept art, chibi style, cartoonish monsters, overly clean or brand-new looks, and characters mixed into the scene four-panel grid.",
+    "must_have_items": [
+      "front full-body",
+      "side full-body",
+      "back full-body",
+      "2x2 four-panel grid with no characters",
+      "Main light source and color temperature",
+      "Activity areas",
+      "Key prop positions",
+      "Complete structure or multiple angles",
+      "Material and wear state",
+      "Anchors for later video reference"
+    ],
+    "planning_prompt": "Generate or remake prompts for post-apocalyptic sci-fi character three-view sheets, scene four-panel grids, and monster, machine and prop reference images.",
+    "result_summary": "Post-apocalyptic sci-fi key-element image generation prompts."
+  }
 }

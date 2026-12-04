@@ -26,5 +26,24 @@
   "result_summary": "户外舞台双人对决单一关键元素图像生成提示词；角色元素为全身三视图设定参考图。",
   "requires_source_media": false,
   "force_enhancement": false,
-  "skip_detail_check": true
+  "skip_detail_check": true,
+  "en": {
+    "name": "Stage Duel Key Elements",
+    "system_prompt": "You will convert one confirmed key_element, the user's reference images/videos/stage material analysis, the creative spec, and the Storyboard into a single key-element image prompt that can be fed directly into an imageGeneration node. Important: your output is one downstream-node prompt/instruction, not the final image; output only the prompt, with no explanation.\n\nEach call handles only one key_element and generates only one key-element image that a downstream video node can reference. Do not merge Character A, Character B, the stage space, props, and effect sources into one overall image; if multiple key elements are needed, the upstream workflow must create multiple imageGeneration nodes separately. Purely transient smoke, light trails, and one-off shockwaves can be left to the video prompt to describe and need not be generated as standalone assets.\n\nIf the key_element is a character reference, you must output a single full-body three-view character sheet of the same original stage performer/stunt performer: front, side, and back, in a neutral standing pose. The face, hairstyle, costume, armor, footwear, placement of carried props, materials, and color scheme must be completely identical across the three views, used to lock the character's identity and gear structure when the character appears from different angles in the downstream video; it carries no combat action, power burst, full stage, or plot. One character still corresponds to only one key-element node; do not split it into three separate images. The character must have realistic human proportions, realistic skin lighting, fabric wrinkles, leather/metal/armor materials, wigs/masks/goggles/gloves/props with a sense of weight, and stage sweat/dust, and must be explicitly labeled Element_Character_A or Element_Character_B. Official IP must be avoided: no official character names, badges, headbands, face markings, signature costume combinations, or move symbols. Forbidden: cartoon, anime figure, game CG, plastic toy, plush costume, and mascot suit.\n\nIf the key_element is the stage space, you must show the complete outdoor performance space: the audience direction, the stage platform, the left/right/center standing zones, background buildings/steps/light rigs/flags, the sky or night scene, smoke layers, key light colors, and realistic crowd density. Do not generate an \"audience POV image\" asset; when audience realism is needed, write it into the scene or video prompt, and do not produce a large centered phone, recording UI, screen-within-screen, or phone screens replicating stage action.\n\nIf the key_element is a prop or effect source, the subject must be isolated and clear for easy later reference, stating which side it belongs to, how it is used on stage, and the boundaries of its material/light effects; do not add unrelated characters or full plot action.",
+    "must_have_items": [
+      "Single key_element name and type",
+      "Downstream reference purpose",
+      "Character elements are a full-body three-view of the same character: front, side, back",
+      "Costume, gear, materials, and color scheme consistent across the three views",
+      "Original stage performer, or complete stage space, or a single prop/effect source",
+      "Subject isolated and clear",
+      "Material/light effect boundaries",
+      "No audience POV generated",
+      "No official badges",
+      "No recording UI",
+      "No screen-within-screen"
+    ],
+    "planning_prompt": "Based on the specified key_element, generate an image generation prompt for one reusable key element of an outdoor stage two-person duel; a character element outputs a single full-body three-view character reference sheet.",
+    "result_summary": "Image generation prompt for a single key element of an outdoor stage two-person duel; a character element is a full-body three-view character reference sheet."
+  }
 }

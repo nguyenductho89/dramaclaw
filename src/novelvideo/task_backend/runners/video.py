@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from novelvideo.seedance2_i2v.h3_takes import video_max_polls
 from novelvideo.shared.failure_signals import with_upstream_status
 from novelvideo.project_context import ProjectContext
 from novelvideo.task_backend.cancel import (
@@ -19,6 +20,7 @@ from novelvideo.task_backend.registry import register_project_task_runner
 from novelvideo.task_backend.subprocesses import run_project_subprocess
 from novelvideo.task_identity import project_task_state_key
 from novelvideo.task_state import get_task_manager
+from novelvideo.utils.source_language import project_asset_language
 
 logger = logging.getLogger(__name__)
 
@@ -228,6 +230,10 @@ async def _run_single_video_async(
         generate_kwargs["egress_context"] = egress_context
     if model_references:
         generate_kwargs["references"] = model_references
+    if config.get("segments"):
+        # A multishot H3 take: one prompt per segment, rendered one after the other by the gateway.
+        generate_kwargs["processing_metadata"] = {"segments": config["segments"]}
+        generate_kwargs["max_polls"] = video_max_polls(config["segments"])
     if config.get("audio_setting"):
         generate_kwargs["audio_setting"] = str(config["audio_setting"])
     if is_seedance2_backend:
@@ -474,6 +480,8 @@ def run_compose_episode(
     beats = list(payload.get("beats") or [])
     resolution = str(payload.get("resolution") or "720x1280")
     add_subtitles = bool(payload.get("add_subtitles"))
+    take_anchors = {int(n) for n in payload.get("take_anchors") or []}
+    take_members = {int(n) for n in payload.get("take_members") or []}
     manager = get_task_manager()
     paths = PathResolver(output_dir, episode)
     final_dir = Path(output_dir) / "videos" / "episodes"
@@ -515,6 +523,8 @@ def run_compose_episode(
         for index, beat in enumerate(beats):
             check_cancel()
             beat_num = int(beat.get("beat_number") or index + 1)
+            if beat_num in take_members:
+                continue  # rendered inside the clip of its take, even if an older clip of its own is still on disk
             video_path = paths.video(beat_num)
             audio_path = paths.audio(beat_num)
             if not video_path.exists():
@@ -550,7 +560,7 @@ def run_compose_episode(
             )
             cmd = ["ffmpeg", "-y", "-i", str(video_path)]
             has_embedded_audio = False
-            if audio_path.exists():
+            if audio_path.exists() and beat_num not in take_anchors:
                 cmd.extend(["-i", str(audio_path)])
                 cmd.extend(
                     [
@@ -735,7 +745,7 @@ async def _run_global_optimize_video_async(
     beats = list(payload.get("beats") or [])
     characters = list(payload.get("characters") or [])
     output_dir = str(payload.get("output_dir") or ctx.output_dir)
-    language = str(payload.get("language") or "zh")
+    language = str(payload.get("language") or project_asset_language(ctx.state_dir))
     manager = get_task_manager()
 
     def log(message: str, *, progress: float | None = None) -> None:

@@ -38,6 +38,7 @@ from novelvideo.director_world.blockout.scene_ir import (
     SceneIR,
 )
 from novelvideo.egress_context import TrustedEgressContext
+from novelvideo.utils.language_guard import language_scope
 from novelvideo.shared.runtime_env import uses_local_ce_runtime
 
 DEFAULT_BLOCKOUT_MODEL = "DC-previz-blockout-LLM"
@@ -215,8 +216,12 @@ async def generate_blockout_from_image(
     render_check: bool = False,
     model: str | None = None,
     egress_context: TrustedEgressContext | None = None,
+    language: str = "zh",
 ) -> BlockoutGeneration:
     """Write a blockout for one picture.
+
+    `language` is the project's asset language: an English project gets the English
+    prompts, and the model is asked to name objects in English.
 
     `model` is the gateway model the user picked for this job; None means the
     configured default (see `resolve_blockout_model`).
@@ -268,7 +273,10 @@ async def generate_blockout_from_image(
         raise unreadable("文件不是有效的图片", sha256=image_sha256) from exc
     image_aspect = image_size[0] / image_size[1]
     base_prompt = build_blockout_prompt(
-        description=description, image_size=image_size, picture_check=picture_check
+        description=description,
+        image_size=image_size,
+        picture_check=picture_check,
+        language=language,
     )
 
     attempts: list[BlockoutAttempt] = []
@@ -295,15 +303,23 @@ async def generate_blockout_from_image(
         nonlocal calls
         calls += 1
         started = time.monotonic()
-        text = await _ask_model(
-            prompt=prompt,
-            images=list(images),
-            model=model,
-            model_settings=model_settings,
-            timeout_seconds=timeout_seconds,
-            egress_context=egress_context,
-            operation_tag=f"call-{calls}",
-        )
+        # The user's note, and the program and validator messages echoed back in a
+        # retry, are carried data; everything else in the request is the template.
+        carried = [
+            description,
+            *(attempt.program for attempt in attempts),
+            *(error for attempt in attempts for error in attempt.errors),
+        ]
+        with language_scope(language, supplied=carried):
+            text = await _ask_model(
+                prompt=prompt,
+                images=list(images),
+                model=model,
+                model_settings=model_settings,
+                timeout_seconds=timeout_seconds,
+                egress_context=egress_context,
+                operation_tag=f"call-{calls}",
+            )
         return extract_program(text), round(time.monotonic() - started, 3)
 
     chosen: _Candidate | None = None
@@ -333,7 +349,10 @@ async def generate_blockout_from_image(
         ):
             fallback = candidate
         prompt = build_blockout_retry_prompt(
-            base_prompt=base_prompt, previous_program=program, errors=errors
+            base_prompt=base_prompt,
+            previous_program=program,
+            errors=errors,
+            language=language,
         )
 
     if chosen is None:
@@ -366,7 +385,9 @@ async def generate_blockout_from_image(
             renders.append(png)
             program, seconds = await ask(
                 build_blockout_review_prompt(
-                    base_prompt=base_prompt, previous_program=chosen.program
+                    base_prompt=base_prompt,
+                    previous_program=chosen.program,
+                    language=language,
                 ),
                 image,
                 VisionInput(data=png, media_type="image/png"),
@@ -377,7 +398,10 @@ async def generate_blockout_from_image(
                 # 不然评审这一轮花的时间就白扔了。只补一次：补了还不行就按改坏处理。
                 program, seconds = await ask(
                     build_blockout_retry_prompt(
-                        base_prompt=base_prompt, previous_program=program, errors=errors
+                        base_prompt=base_prompt,
+                        previous_program=program,
+                        errors=errors,
+                        language=language,
                     ),
                     image,
                 )

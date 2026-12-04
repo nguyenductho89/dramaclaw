@@ -8,23 +8,36 @@
 
 from __future__ import annotations
 
+import logging
 import hashlib
 import json
 import re
 from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Protocol, TypeVar
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from novelvideo.scene_headings import (
+    SCENE_HEADING_MARKER_RE,
+    SCENE_HEADING_RE,
+    scene_heading_key,
+)
 from novelvideo.i18n_message import MessageLike, lmsg
 from novelvideo.shared.env_guard import preserve_st_env
 from novelvideo.config import get_newapi_structured_output_litellm_kwargs
+from novelvideo.time_of_day import time_of_day_label
+from novelvideo.utils.language_guard import (  # noqa: F401
+    attach_language_guard,
+    foreign_han_runs,
+    language_scope,
+)
 from novelvideo.utils.bounded_concurrency import (
     default_llm_concurrency,
     map_bounded,
 )
 from novelvideo.utils.source_language import (
+    DEFAULT_ASSET_LANGUAGE,
     AssetLanguage,
     asset_language_instruction,
-    detect_asset_language,
+    project_asset_language,
 )
 from novelvideo.models import (
     CharacterIdentity,
@@ -617,6 +630,23 @@ class SceneEnrichmentList(BaseModel):
     scenes: List[SceneEnrichment]
 
 
+class SceneEnrichmentEN(SceneEnrichment):
+    name: str = Field(..., description="The scene's main name")
+    aliases: List[str] = Field(default_factory=list, description="List of aliases")
+    scene_type: str = Field(default="interior", description="interior/exterior/nature")
+    environment_prompt: str = Field(
+        default="",
+        description="The scene's 7-section spatial contract (FRONT, LEFT, RIGHT, BACK, LIGHTING, MATERIALS/STYLE, FORBIDDEN), 250-340 words in total, static neutral state only, consistent with the script layout, no people",
+    )
+    description: str = Field(default="", description="A short narrative description of the scene")
+
+
+class SceneEnrichmentListEN(SceneEnrichmentList):
+    model_config = ConfigDict(title="SceneEnrichmentList")
+
+    scenes: List[SceneEnrichmentEN]
+
+
 class GraphSceneCandidate(BaseModel):
     """Stable physical scene discovered from Cognee graph context."""
 
@@ -657,26 +687,64 @@ SCENE_ENRICHMENT_SYSTEM_PROMPT = """你是场景环境设计专家。
    禁止元素：
 
 environment_prompt 规则：
+- 七个固定标题保持中文原样，仅作结构标记；标题之后的正文必须使用本次指定的输出语言（输出语言为英文时正文全部写英文，不得夹杂中文）。
 - 正面/左侧/右侧/背面必须分别说明该方向的固定空间、墙体/边界、门窗/入口、固定陈设或外部延展。
 - 正面是 master 图要看的主方向；背面是 reverse 图要看的方向；左右侧是两者边缘需要连续拼接的空间。
 - 如果剧本没有明确某一方向，必须基于场景类型和原文证据合理补全，不能留空，不能写“未提及”。
 - 描述中性默认状态；不要把临时剧情动作、天气、人物情绪当成固定环境。
+- 描述静止的中性状态：不要写闪烁、忽明忽暗、摇曳、飘动等动态或随时间变化的效果，光线保持稳定。
+- 空间布局必须与剧本一致（楼层、楼梯是上还是下、物体在哪一侧）；剧本没写的架高、下沉、封闭结构不要自行添加；剧本没写年代就不要写具体年份或年代，用无年代感的措辞。
+- 禁止元素只能排除其他段落都没有提到的东西；不要禁止你在前面已经描述的元素。
 - 不含人物，不含临时剧情道具，不含镜头调度。
 - 总长度约 220-320 字，可超过 200 字以保证四向完整。
 5. description: 场景叙述性描述（使用本次指定的输出语言，简短，不超过约 50 字）"""
 
 
-# Every heading the contract may carry, in the order they must appear.
-SCENE_ENVIRONMENT_ALL_HEADINGS = (
-    "正面", "左侧", "右侧", "背面", "光源", "材质/风格", "禁止元素",
-)
+# English projects get the whole brief in English: a Chinese brief with one language
+# line appended is not enough to keep the bodies in English. The section markers are
+# English too: the contract parser reads both sets and stores them as Chinese keys.
+SCENE_ENRICHMENT_SYSTEM_PROMPT_EN = """You are a scene environment design expert.
+From the scene name and the script excerpts, describe the scene's visual environment.
 
-# A heading may open the text or follow a newline or a sentence break. Models
-# routinely emit the whole contract on one line, and rejecting that discards a
-# perfectly good description in favour of boilerplate.
-_SCENE_HEADING_RE = re.compile(
-    r"(?:^|[\n。；;])\s*(" + "|".join(re.escape(h) for h in SCENE_ENVIRONMENT_ALL_HEADINGS) + r")\s*[:：]"
-)
+Produce:
+1. name: the supplied scene name, returned unchanged
+2. aliases: empty list
+3. scene_type: interior/exterior/nature, judged from the scene
+4. environment_prompt: a complete 360-degree spatial contract using exactly these fixed
+   section markers, each on its own line; never omit, rename, or merge them:
+   FRONT:
+   LEFT:
+   RIGHT:
+   BACK:
+   LIGHTING:
+   MATERIALS/STYLE:
+   FORBIDDEN:
+
+environment_prompt rules:
+- The markers are machine-readable labels and mean, in order: front, left, right, back,
+  lighting, materials/style, forbidden elements. Everything after a marker is English.
+- Front, left, right, and back each describe that direction's fixed space, walls or
+  boundaries, doors, windows, entrances, fixed furnishings, or exterior extent.
+- Front is the main direction of the master image; back is what the reverse image shows;
+  the two sides must join continuously at their edges.
+- Where the script says nothing about a direction, complete it plausibly from the scene
+  type and the source evidence. Never leave it empty or say it is not mentioned.
+- Describe the neutral default state as a still, static environment. Do not write
+  flicker, flickering, pulsing, dimming, blinking, swaying, drifting, or any other
+  animated or time-varying effect; light is steady. Temporary story action, weather,
+  time-of-day mood, and character emotion are not fixed environment.
+- The spatial layout must agree with the script excerpts (levels, whether stairs go up
+  or down, which side things are on). Do not add an elevated, sunken, or enclosed
+  arrangement the script does not state. Do not state a specific year, decade, or era
+  unless the script does; otherwise use period-neutral wording.
+- FORBIDDEN may only exclude things that no other section mentions. Never forbid an
+  element you described above.
+- No people, no temporary story props, no camera direction.
+- Length is checked. FRONT, LEFT, RIGHT and BACK must each be two full sentences of
+  25-35 words (name the fixed objects, their materials and their positions). LIGHTING,
+  MATERIALS/STYLE and FORBIDDEN must each be 15-25 words. The whole answer is 250-340 words.
+5. description: a short narrative description in English, at most about 30 words"""
+
 
 # The first line of the generated fallback. Distinctive enough to recognise a
 # prompt the system wrote when it could not use the model's.
@@ -686,6 +754,7 @@ SCENE_FALLBACK_FINGERPRINTS = (
     SCENE_FALLBACK_FINGERPRINT,
     SCENE_FALLBACK_FINGERPRINT_EN,
 )
+
 
 
 def parse_scene_environment_sections(prompt: str) -> list[tuple[str, str]]:
@@ -698,7 +767,7 @@ def parse_scene_environment_sections(prompt: str) -> list[tuple[str, str]]:
     if not text:
         return []
 
-    matches = list(_SCENE_HEADING_RE.finditer(text))
+    matches = list(SCENE_HEADING_RE.finditer(text))
     if not matches:
         return []
 
@@ -706,7 +775,7 @@ def parse_scene_environment_sections(prompt: str) -> list[tuple[str, str]]:
     for index, match in enumerate(matches):
         end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
         body = text[match.end() : end].strip().strip("。；;")
-        sections.append((match.group(1), body))
+        sections.append((scene_heading_key(match.group("marker")), body))
     return sections
 
 
@@ -729,6 +798,59 @@ def _has_required_scene_environment_headings(prompt: str) -> bool:
         except ValueError:
             return False
     return True
+
+
+# A scene prompt is asked for 250-340 words; below this it is thin enough to retry.
+SCENE_PROMPT_MIN_WORDS_EN = 150
+
+# Animated or time-varying effects have no place in a reusable base environment.
+_DYNAMIC_STATE_RE_EN = re.compile(
+    r"\b(flicker\w*|puls(?:e|es|ing|ating)|dimm(?:ing|ed)|blink\w*|sway\w*|drift\w*)\b",
+    re.IGNORECASE,
+)
+
+
+def _scene_prompt_quality_issues(prompt: str) -> list[str]:
+    """Problems a heading-valid English scene prompt still has, as retry hints.
+
+    Only a prompt that already satisfies the heading contract is judged: anything
+    else is replaced by the fallback contract, and judging it would only add a
+    retry. The words forbidden in other sections may legitimately appear in
+    FORBIDDEN ("no flickering lights"), so that section is not scanned.
+    """
+    text = str(prompt or "")
+    if not _has_required_scene_environment_headings(text):
+        return []
+    issues: list[str] = []
+    words = len(text.split())
+    if words < SCENE_PROMPT_MIN_WORDS_EN:
+        issues.append(
+            f"it is only {words} words; write 250-340 words in total "
+            "(two sentences of 25-35 words for each of FRONT, LEFT, RIGHT and BACK)"
+        )
+    animated = sorted(
+        {
+            match.group(0).lower()
+            for heading, body in parse_scene_environment_sections(text)
+            if heading != "禁止元素"
+            for match in _DYNAMIC_STATE_RE_EN.finditer(body)
+        }
+    )
+    if animated:
+        issues.append(
+            "it describes animated or time-varying effects ("
+            + ", ".join(animated)
+            + "); describe a still, steady environment instead"
+        )
+    return issues
+
+
+def _scene_enrichment_quality_hints(output: Any) -> list[str]:
+    hints: list[str] = []
+    for scene in getattr(output, "scenes", None) or []:
+        for issue in _scene_prompt_quality_issues(scene.environment_prompt):
+            hints.append(f"Scene {scene.name}: {issue}.")
+    return hints
 
 
 def normalize_scene_environment_prompt(prompt: str) -> str:
@@ -778,6 +900,13 @@ def _compact_scene_context(
     return raw[:limit].rstrip()
 
 
+def _scene_synopsis_section(synopsis: str, language: AssetLanguage) -> str:
+    if not synopsis:
+        return ""
+    title = "Story synopsis and characters:" if language == "en" else "【故事梗概与人物设定】"
+    return f"\n\n{title}\n{synopsis}"
+
+
 def _ensure_directional_environment_prompt(
     *,
     prompt: str,
@@ -785,12 +914,18 @@ def _ensure_directional_environment_prompt(
     scene_type: str,
     time_of_day: str,
     context_lines: list[str],
-    output_language: AssetLanguage = "zh",
+    output_language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
 ) -> str:
     """Ensure graph-built scene prompts are usable as a 360 spatial contract."""
     text = str(prompt or "").strip()
     if _has_required_scene_environment_headings(text):
         return normalize_scene_environment_prompt(text)
+    logging.getLogger(__name__).warning(
+        "Scene %r: the model's environment prompt lacked the required headings; "
+        "using the boilerplate contract (%d chars received)",
+        scene_name,
+        len(text),
+    )
     # Evidence comes from the script, never from the prompt that just failed
     # validation. Quoting a rejected description back as "原文证据" produced a
     # self-referential contract that cited itself as its own source.
@@ -828,7 +963,13 @@ def _ensure_directional_environment_prompt(
 
 
 
-def _create_scene_build_agent(system_prompt: str, output_type: Any, name: str):
+def _create_scene_build_agent(
+    system_prompt: str,
+    output_type: Any,
+    name: str,
+    *,
+    output_retries: int | None = None,
+):
     """Create the scene-build business LLM agent.
 
     This intentionally does not use Cognee's LLMGateway: scene construction uses
@@ -851,7 +992,57 @@ def _create_scene_build_agent(system_prompt: str, output_type: Any, name: str):
         model_settings=get_newapi_structured_output_model_settings(),
         output_type=output_type,
         name=name,
+        **({} if output_retries is None else {"output_retries": output_retries}),
     )
+
+
+def _scene_enrichment_texts(output: SceneEnrichmentList) -> list[str]:
+    return [
+        text
+        for scene in output.scenes
+        for text in (scene.environment_prompt, scene.description)
+    ]
+
+
+def _create_scene_enrichment_agent(language: AssetLanguage):
+    if language != "en":
+        return _create_scene_build_agent(
+            SCENE_ENRICHMENT_SYSTEM_PROMPT,
+            SceneEnrichmentList,
+            "Scene Build Enricher",
+        )
+    from novelvideo.model_gateway_runtime import model_gateway_output_retries
+
+    agent = _create_scene_build_agent(
+        SCENE_ENRICHMENT_SYSTEM_PROMPT_EN,
+        SceneEnrichmentListEN,
+        "Scene Build Enricher",
+        output_retries=model_gateway_output_retries(2),
+    )
+    agent = attach_language_guard(
+        agent,
+        "en",
+        _scene_enrichment_texts,
+        fields_hint="environment_prompt and description (the body text after each section marker)",
+    )
+
+    def require_scene_quality(ctx: Any, output: Any) -> Any:
+        hints = _scene_enrichment_quality_hints(output)
+        if not hints:
+            return output
+        if getattr(ctx, "retry", 0) >= getattr(ctx, "max_retries", 0):
+            import logging
+
+            logging.warning("Scene prompt quality issues after retries: %s", " ".join(hints))
+            return output
+        from pydantic_ai import ModelRetry
+
+        raise ModelRetry("Rewrite these scenes: " + " ".join(hints))
+
+    register = getattr(agent, "output_validator", None)
+    if register is not None:  # test doubles have no validator hook
+        register(require_scene_quality)
+    return agent
 
 
 async def enrich_scene_environment_from_context(
@@ -866,7 +1057,7 @@ async def enrich_scene_environment_from_context(
     aliases: list[str] | None = None,
     synopsis: str = "",
     enrichment_agent: Any | None = None,
-    output_language: AssetLanguage | None = None,
+    output_language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
 ) -> NovelScene:
     """Generate the canonical 360 environment prompt for one scene.
 
@@ -883,18 +1074,24 @@ async def enrich_scene_environment_from_context(
     scene_type = str(
         scene_type or ("interior" if interior else "exterior") or "interior"
     )
-    language = output_language or detect_asset_language(
-        "\n".join([scene_name, *context_lines, synopsis])
-    )
+    language = output_language
 
-    agent = enrichment_agent or _create_scene_build_agent(
-        SCENE_ENRICHMENT_SYSTEM_PROMPT,
-        SceneEnrichmentList,
-        "Scene Build Enricher",
-    )
+    agent = enrichment_agent or _create_scene_enrichment_agent(language)
     context = "\n".join(context_lines[:50])
-    synopsis_section = f"\n\n【故事梗概与人物设定】\n{synopsis}" if synopsis else ""
-    user_text = f"""{asset_language_instruction(language)}
+    synopsis_section = _scene_synopsis_section(synopsis, language)
+    if language == "en":
+        user_text = f"""{asset_language_instruction(language)}
+
+Scene name: {scene_name}
+Time-of-day clue: {time_of_day_label(time_of_day, language) or "none"} (only tells when the story visits; do not bake day, night, dusk, or moonlight lighting into the base scene)
+Interior/exterior: {"interior" if interior else "exterior"}
+Episodes: {episodes}
+Characters present: {", ".join(characters) if characters else "none"}
+
+Script excerpts for this scene:
+{context}{synopsis_section}"""
+    else:
+        user_text = f"""{asset_language_instruction(language)}
 
 场景名称：{scene_name}
 出现时间线索：{time_of_day or "无"}（只用于理解剧情出现时段，不要把白天、夜晚、黄昏、月光等时段光照烘焙进基础场景）
@@ -906,7 +1103,11 @@ async def enrich_scene_environment_from_context(
 {context}{synopsis_section}"""
 
     try:
-        result = (await agent.run(user_text)).output
+        with language_scope(
+            language,
+            supplied=[scene_name, context, synopsis, *characters, *aliases],
+        ):
+            result = (await agent.run(user_text)).output
         if result.scenes:
             enriched = result.scenes[0]
             resolved_type = enriched.scene_type or scene_type
@@ -989,18 +1190,31 @@ _ENRICHMENT_BATCH_SIZE = 5
 # Bump whenever the enrichment prompt, the contract validator, or the way a
 # model answer is turned into a NovelScene changes.  It is part of every cache
 # key, so a bump retires every stored result rather than mixing contracts.
-SCENE_ENRICHMENT_CACHE_VERSION = 2
+#
+# 4: structured scene builds used the Chinese agent for English projects; their
+#    stored results were written without the English prompt and its check.
+# 5: the English prompt asks for English section markers and has an English schema.
+# 6: per-section length rules (sonnet ignored a total), static-state and consistency
+#    rules, plus a quality validator.
+SCENE_ENRICHMENT_CACHE_VERSION = 6
 
 SCENE_ENRICHMENT_CACHE_TYPE = "scene_environment"
 
 # Bump alongside the screenplay normalizer or the way its blocks are folded
 # into candidates.
-SCENE_BLOCKS_CACHE_VERSION = 2
+#
+# 3: names written in capitals are title-cased, so stored candidates still named
+#    "CHICAGO L PLATFORM" are retired.
+SCENE_BLOCKS_CACHE_VERSION = 3
 
 SCENE_BLOCKS_CACHE_TYPE = "scene_blocks"
 
 
-def scene_enrichment_cache_key(candidate: dict[str, Any], synopsis: str = "") -> str:
+def scene_enrichment_cache_key(
+    candidate: dict[str, Any],
+    synopsis: str = "",
+    output_language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
+) -> str:
     """Hash the exact input one scene's enrichment call is made from.
 
     Every field the model sees, plus every field used to build the NovelScene
@@ -1033,6 +1247,7 @@ def scene_enrichment_cache_key(candidate: dict[str, Any], synopsis: str = "") ->
             str(line) for line in (candidate.get("context_lines") or [])[:50]
         ],
         "synopsis": str(synopsis or ""),
+        "language": output_language,
     }
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -1062,7 +1277,14 @@ def is_cacheable_scene_prompt(prompt: str) -> bool:
     text = str(prompt or "")
     if any(fingerprint in text for fingerprint in SCENE_FALLBACK_FINGERPRINTS):
         return False
-    return _has_required_scene_environment_headings(text)
+    if not _has_required_scene_environment_headings(text):
+        return False
+    # An English answer accepted only because the retries ran out still has the
+    # defect the validator named (too short, animated state). Publishing it is
+    # the lesser evil; freezing it into the cache is not.
+    if re.match(r"\s*FRONT\s*:", text, re.IGNORECASE) and _scene_prompt_quality_issues(text):
+        return False
+    return True
 
 
 def scene_from_cache_payload(payload: str) -> NovelScene | None:
@@ -1097,7 +1319,7 @@ async def enrich_scene_environments_batched(
     enrichment_agent: Any | None = None,
     on_scene: Optional[Any] = None,
     cache: Optional[SceneBuildCache] = None,
-    output_language: AssetLanguage | None = None,
+    output_language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
 ) -> list[NovelScene]:
     """Generate environment prompts for several scenes per request.
 
@@ -1115,24 +1337,10 @@ async def enrich_scene_environments_batched(
     """
     if not candidates:
         return []
-    language = output_language or detect_asset_language(
-        "\n".join(
-            [
-                synopsis,
-                *(
-                    str(value)
-                    for candidate in candidates
-                    for value in [
-                        candidate.get("name") or "",
-                        *(candidate.get("context_lines") or []),
-                    ]
-                ),
-            ]
-        )
-    )
+    language = output_language
 
     keys = {
-        id(candidate): scene_enrichment_cache_key(candidate, synopsis)
+        id(candidate): scene_enrichment_cache_key(candidate, synopsis, language)
         for candidate in candidates
     }
     hits: dict[int, NovelScene] = {}
@@ -1153,18 +1361,21 @@ async def enrich_scene_environments_batched(
             if scene is not None:
                 on_scene(candidate, scene)
 
-    agent = enrichment_agent or _create_scene_build_agent(
-        SCENE_ENRICHMENT_SYSTEM_PROMPT,
-        SceneEnrichmentList,
-        "Scene Build Enricher",
-    )
-    synopsis_section = f"\n\n【故事梗概与人物设定】\n{synopsis}" if synopsis else ""
+    agent = enrichment_agent or _create_scene_enrichment_agent(language)
+    synopsis_section = _scene_synopsis_section(synopsis, language)
 
     def describe(candidate: dict[str, Any]) -> str:
         context = "\n".join(
             str(line) for line in (candidate.get("context_lines") or [])[:24]
         )
         interior = bool(candidate.get("interior", True))
+        if language == "en":
+            return (
+                f"### Scene: {candidate['name']}\n"
+                f"Interior/exterior: {'interior' if interior else 'exterior'}\n"
+                f"Characters present: {', '.join(candidate.get('characters') or []) or 'none'}\n"
+                f"Script excerpts:\n{context}"
+            )
         return (
             f"### 场景：{candidate['name']}\n"
             f"室内外：{'内' if interior else '外'}\n"
@@ -1173,16 +1384,40 @@ async def enrich_scene_environments_batched(
         )
 
     async def run_batch(batch: list[dict[str, Any]]) -> list[NovelScene]:
+        request = (
+            "Write a separate environment_prompt for each scene below. Each name must "
+            "match the supplied scene name exactly; do not merge or skip scenes. Keep "
+            "each scene's layout consistent with its own script excerpts:"
+            if language == "en"
+            else "请为下面每一个场景分别生成 environment_prompt，"
+            "name 必须与给出的场景名完全一致，不要合并或遗漏："
+        )
         prompt = (
             asset_language_instruction(language)
-            + "\n\n请为下面每一个场景分别生成 environment_prompt，"
-            "name 必须与给出的场景名完全一致，不要合并或遗漏：\n\n"
+            + f"\n\n{request}\n\n"
             + "\n\n".join(describe(candidate) for candidate in batch)
             + synopsis_section
         )
         produced: dict[str, NovelScene] = {}
         try:
-            result = (await agent.run(prompt)).output
+            with language_scope(
+                language,
+                supplied=[
+                    synopsis,
+                    *(str(candidate.get("name") or "") for candidate in batch),
+                    *(
+                        str(line)
+                        for candidate in batch
+                        for line in (candidate.get("context_lines") or [])
+                    ),
+                    *(
+                        str(name)
+                        for candidate in batch
+                        for name in (candidate.get("characters") or [])
+                    ),
+                ],
+            ):
+                result = (await agent.run(prompt)).output
             by_name = {
                 str(item.name or "").strip(): item for item in (result.scenes or [])
             }
@@ -1275,16 +1510,19 @@ def _scene_candidates_from_normalized_blocks(
 ) -> list[dict[str, Any]]:
     merged: dict[str, dict[str, Any]] = {}
     for block in blocks:
-        scene_name = str(block.location or "").strip()
+        heading_name = str(block.location or "").strip()
+        scene_name = readable_scene_name(heading_name)
         if not scene_name:
             continue
+        # The heading as written stays reachable as an alias.
+        block_aliases = [heading_name, *block.aliases]
         existing = merged.get(scene_name)
         episode = _episode_number_from_normalized_block(block)
         normalized_time = normalize_time_of_day(block.time_of_day)
         if not existing:
             merged[scene_name] = {
                 "name": scene_name,
-                "aliases": _clean_aliases(scene_name, block.aliases),
+                "aliases": _clean_aliases(scene_name, block_aliases),
                 "scene_type": block.scene_type or "interior",
                 "time_of_day": normalized_time,
                 "time_counts": {normalized_time: 1} if normalized_time else {},
@@ -1299,7 +1537,7 @@ def _scene_candidates_from_normalized_blocks(
         existing["episodes"] = sorted(existing["episodes"])
         existing["aliases"] = _clean_aliases(
             scene_name,
-            list(existing["aliases"]) + list(block.aliases),
+            list(existing["aliases"]) + block_aliases,
         )
         existing["characters"] = list(
             dict.fromkeys(list(existing["characters"]) + list(block.characters))
@@ -1318,7 +1556,10 @@ def _scene_candidates_from_normalized_blocks(
     return list(merged.values())
 
 
-def _format_observed_times_note(time_counts: dict[str, int] | None) -> str:
+def _format_observed_times_note(
+    time_counts: dict[str, int] | None,
+    language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
+) -> str:
     counts = {
         str(key or "").strip(): int(value or 0)
         for key, value in (time_counts or {}).items()
@@ -1326,8 +1567,33 @@ def _format_observed_times_note(time_counts: dict[str, int] | None) -> str:
     }
     if not counts:
         return ""
-    parts = [f"{time}×{counts[time]}" for time in sorted(counts)]
+    # The counts are keyed by the stored Chinese time token; only the wording
+    # shown to the user follows the project's language.
+    parts = [
+        f"{time_of_day_label(time, language)}×{counts[time]}" for time in sorted(counts)
+    ]
     return "observed_times: " + " / ".join(parts)
+
+
+_OBSERVED_TIMES_LINE_RE = re.compile(r"^observed_times:[^\n]*$", re.MULTILINE)
+_HAN_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def relabel_observed_times_note(existing: str, fresh: str) -> str | None:
+    """Replace an ``observed_times`` line written in Chinese with the fresh one.
+
+    Notes written before the line followed the project's language carry
+    "夜晚×2" in an English project. The line is generated, not typed, so it is
+    rewritten from the current build; anything else in the notes is kept. Returns
+    None when there is nothing to change.
+    """
+    current = _OBSERVED_TIMES_LINE_RE.search(str(existing or ""))
+    replacement = _OBSERVED_TIMES_LINE_RE.search(str(fresh or ""))
+    if not current or not replacement or not _HAN_RE.search(current.group(0)):
+        return None
+    if _HAN_RE.search(replacement.group(0)):
+        return None
+    return existing[: current.start()] + replacement.group(0) + existing[current.end():]
 
 
 def _append_scene_note(existing: str, note: str) -> str:
@@ -1370,6 +1636,7 @@ async def extract_scenes_from_graph(
     Project-level scene discovery must mirror character/prop discovery. Script
     normalization belongs to per-episode drama planning, not this graph path.
     """
+    output_language = project_asset_language(state_dir)
     with preserve_st_env():
         import cognee
         from cognee.api.v1.search import SearchType
@@ -1478,11 +1745,7 @@ async def extract_scenes_from_graph(
         return []
 
     report(0.5, "生成场景环境描述...")
-    enrichment_agent = _create_scene_build_agent(
-        SCENE_ENRICHMENT_SYSTEM_PROMPT,
-        SceneEnrichmentList,
-        "Scene Build Enricher",
-    )
+    enrichment_agent = _create_scene_enrichment_agent(output_language)
     scenes: list[NovelScene] = []
     total = len(candidates)
     for index, candidate in enumerate(candidates, start=1):
@@ -1500,6 +1763,7 @@ async def extract_scenes_from_graph(
             interior=scene_type == "interior",
             context_lines=list(candidate.evidence_lines),
             enrichment_agent=enrichment_agent,
+            output_language=output_language,
         )
         scene.notes = _append_scene_note(scene.notes, "由 Cognee 图谱提取的基础场景")
         scenes.append(scene)
@@ -1511,7 +1775,9 @@ async def extract_scenes_from_graph(
 
 
 async def _normalized_scene_blocks_cached(
-    novel_text: str, cache: Optional[SceneBuildCache]
+    novel_text: str,
+    cache: Optional[SceneBuildCache],
+    output_language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
 ) -> list[dict[str, Any]]:
     """Run the screenplay normalizer once per source text, then reuse it.
 
@@ -1523,7 +1789,11 @@ async def _normalized_scene_blocks_cached(
     """
     key = hashlib.sha256(
         json.dumps(
-            {"v": SCENE_BLOCKS_CACHE_VERSION, "source": novel_text},
+            {
+                "v": SCENE_BLOCKS_CACHE_VERSION,
+                "source": novel_text,
+                "language": output_language,
+            },
             ensure_ascii=False,
             sort_keys=True,
         ).encode("utf-8")
@@ -1539,7 +1809,7 @@ async def _normalized_scene_blocks_cached(
             if isinstance(restored, list) and restored:
                 return restored
 
-    blocks = await normalize_screenplay_scenes(novel_text)
+    blocks = await normalize_screenplay_scenes(novel_text, output_language=output_language)
     candidates = _scene_candidates_from_normalized_blocks(blocks)
     if cache is not None and candidates:
         await cache.save(
@@ -1564,6 +1834,52 @@ def strip_scene_heading_suffix(name: str) -> str:
     return cleaned or str(name or "").strip()
 
 
+# Words a title keeps lower case unless they open it.
+_LOWERCASE_NAME_WORDS = frozenset(
+    {"a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"}
+)
+
+
+def readable_scene_name(name: str) -> str:
+    """Title-case a scene name written in capitals, as screenplay headings are.
+
+    Capitals are how a heading is typeset, not part of the place's name:
+    "CHICAGO L STATION STAIRWELL" and "Chicago L Station Stairwell" are one
+    location, and the first reads as shouting in every list, label and image
+    prompt that carries the name. Only a name that is entirely upper case Latin
+    is touched, so a name someone cased on purpose is kept, and so is anything
+    containing Chinese. A token with a digit or a dot ("U.S.", "B2") stays as
+    written. Initialisms such as "FBI" come out as "Fbi"; the heading is kept
+    as an alias, and the cost is cosmetic.
+    """
+    text = str(name or "").strip()
+    if (
+        not text
+        or not text.isupper()
+        or re.search(r"[\u4e00-\u9fff]", text)
+    ):
+        return text
+
+    def word(token: str, first: bool) -> str:
+        if re.search(r"[\d.]", token):
+            return token
+        lowered = token.lower()
+        if not first and lowered in _LOWERCASE_NAME_WORDS:
+            return lowered
+        return lowered.capitalize()
+
+    pieces = re.split(r"(\s+|-)", text)
+    out: list[str] = []
+    seen_word = False
+    for piece in pieces:
+        if not piece or piece.isspace() or piece == "-":
+            out.append(piece)
+            continue
+        out.append(word(piece, not seen_word))
+        seen_word = True
+    return "".join(out)
+
+
 def _candidate_from_parsed_block(candidate: Any) -> dict[str, Any]:
     """Turn one parser-located block into a candidate, without a model call.
 
@@ -1580,11 +1896,14 @@ def _candidate_from_parsed_block(candidate: Any) -> dict[str, Any]:
     view at once and occurrence counts to choose the canonical spelling, which
     a per-block call looking at one heading in isolation cannot have.
     """
-    name = strip_scene_heading_suffix(candidate.name)
+    heading_name = strip_scene_heading_suffix(candidate.name)
+    name = readable_scene_name(heading_name)
     normalized_time = normalize_time_of_day(candidate.time_of_day)
     return {
         "name": name,
-        "aliases": _clean_aliases(name, [candidate.name]),
+        # The heading as written stays reachable, so the recall check and a
+        # later lookup by the script's own spelling both still resolve.
+        "aliases": _clean_aliases(name, [heading_name, candidate.name]),
         "scene_type": "interior" if candidate.interior else "exterior",
         "time_of_day": normalized_time,
         "time_counts": {normalized_time: 1} if normalized_time else {},
@@ -1641,6 +1960,7 @@ async def extract_scenes_from_script(
     on_progress: Optional[Any] = None,
     on_log: Optional[Any] = None,
     cache: Optional[SceneBuildCache] = None,
+    output_language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
 ) -> List[NovelScene]:
     """从格式化剧本提取场景（AI normalizer first + parser fallback + LLM enrichment）。
 
@@ -1660,7 +1980,6 @@ async def extract_scenes_from_script(
         print(f"[extract_scenes] {message}")
 
     synopsis = extract_synopsis(novel_text)
-    output_language = detect_asset_language(novel_text)
     if synopsis:
         log(f"提取梗概+人物设定: {len(synopsis)} 字符")
 
@@ -1684,7 +2003,8 @@ async def extract_scenes_from_script(
     )
     try:
         normalized_scene_candidates = await _normalized_scene_blocks_cached(
-            novel_text, cache
+            novel_text, cache,
+            output_language=output_language,
         )
         covered, gap = _scene_recall_is_covered(
             normalized_scene_candidates, legacy_candidates
@@ -1785,11 +2105,7 @@ async def extract_scenes_from_script(
     )
     enrichment_agent = None
     if enrichment_is_default:
-        enrichment_agent = _create_scene_build_agent(
-            SCENE_ENRICHMENT_SYSTEM_PROMPT,
-            SceneEnrichmentList,
-            "Scene Build Enricher",
-        )
+        enrichment_agent = _create_scene_enrichment_agent(output_language)
 
     # Each candidate's enrichment is an independent round trip. A feature-length
     # screenplay carries well over a hundred scenes, so running them one at a
@@ -1801,7 +2117,7 @@ async def extract_scenes_from_script(
         scene.time_of_day = ""
         scene.notes = _append_scene_note(
             scene.notes,
-            _format_observed_times_note(cand.get("time_counts")),
+            _format_observed_times_note(cand.get("time_counts"), output_language),
         )
         completed += 1
         report(
@@ -1836,6 +2152,7 @@ async def extract_scenes_from_script(
                 characters=candidate.get("characters") or [],
                 context_lines=candidate.get("context_lines") or [],
                 synopsis=synopsis,
+                output_language=output_language,
             )
             note_progress(candidate, scene)
             scenes.append(scene)

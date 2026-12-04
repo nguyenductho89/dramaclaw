@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, Map, Plus, Sparkles } from "lucide-react";
+import { Loader2, Map, Plus, RotateCcw, Sparkles } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -1333,10 +1333,18 @@ export function ScenesPanel({
     }
   }
 
-  async function handleBuildScenes() {
+  async function handleBuildScenes(fresh = false) {
+    if (fresh) {
+      const confirmed = await confirmDialog({
+        title: t("assets.scenes.rebuildFreshTitle"),
+        description: t("assets.scenes.rebuildFreshDescription"),
+        confirmText: t("assets.scenes.rebuildFresh"),
+      });
+      if (!confirmed) return;
+    }
     let res;
     try {
-      res = await buildScenes.mutateAsync();
+      res = await buildScenes.mutateAsync({ fresh });
     } catch (err) {
       toast.error(backendErrorToastMessage(err, t));
       return;
@@ -1424,8 +1432,20 @@ export function ScenesPanel({
         </Button>
         {sceneBuildSupported ? (
           <Button
+            variant="outline"
             size="sm"
-            onClick={handleBuildScenes}
+            onClick={() => handleBuildScenes(true)}
+            disabled={buildDisabled}
+            className={SUBTLE_HEADER_ACTION_BUTTON_CLASS}
+          >
+            <RotateCcw className="size-3.5" />
+            {t("assets.scenes.rebuildFresh")}
+          </Button>
+        ) : null}
+        {sceneBuildSupported ? (
+          <Button
+            size="sm"
+            onClick={() => handleBuildScenes()}
             disabled={buildDisabled}
             className="h-8 gap-1.5 rounded-[8px] bg-primary px-3 text-xs font-normal text-primary-foreground shadow-none hover:bg-primary/85 active:bg-primary/75"
           >

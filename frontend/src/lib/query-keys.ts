@@ -10,6 +10,10 @@ export const queryKeys = {
   accountSecurity: () => ["account", "security"] as const,
   productSurfaces: () => ["product-surfaces", "me"] as const,
   creditSummary: () => ["credits", "summary"] as const,
+  llmLogsRoot: () => ["llm-logs"] as const,
+  llmLogs: (filters: Record<string, string>) => ["llm-logs", "list", filters] as const,
+  llmLog: (id: number) => ["llm-logs", "detail", id] as const,
+  llmLogStats: () => ["llm-logs", "stats"] as const,
   creditPromotions: () => ["credits", "promotions"] as const,
   creditFilterOptions: () => ["credits", "filter-options"] as const,
   creditTransactions: (filters: {
@@ -95,6 +99,8 @@ export const queryKeys = {
     ["projects", p, "episodes", ep, "script"] as const,
   beats: (p: string, ep: number) =>
     ["projects", p, "episodes", ep, "beats"] as const,
+  h3Takes: (p: string, ep: number) =>
+    ["projects", p, "episodes", ep, "h3-takes"] as const,
   grids: (p: string, ep: number) =>
     ["projects", p, "episodes", ep, "grids"] as const,
   sketchRegenQueue: (p: string, ep: number) =>
@@ -138,5 +144,6 @@ export const queryKeys = {
   style: (id: string) => ["styles", "detail", id] as const,
   ttsVoices: (p: string) => ["projects", p, "tts", "voices"] as const,
   modelGateway: () => ["model-gateway", "config"] as const,
+  modelProfiles: () => ["model-profiles"] as const,
   releaseNotifications: (locale: string) => ["release-notifications", locale] as const,
 };

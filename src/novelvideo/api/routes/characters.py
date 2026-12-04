@@ -45,6 +45,7 @@ from novelvideo.novel_source import has_imported_novel, novel_import_required_re
 from novelvideo.ports import get_task_backend
 from novelvideo.task_identity import project_task_state_key
 from novelvideo.api.schemas import (
+    BuildCharactersRequest,
     AssetImageSourceSelectionRequest,
     PortraitGenRequest,
     CharacterCreate,
@@ -897,7 +898,11 @@ async def add_character(
 
 
 @router.post("/projects/{project}/characters/build")
-async def build_characters(project: str, user: dict = Depends(get_api_user)):
+async def build_characters(
+    project: str,
+    body: BuildCharactersRequest | None = None,
+    user: dict = Depends(get_api_user),
+):
     """从知识图谱补充缺失角色。"""
     logger.info("[%s] build_characters", project)
     resolved = await resolve_project_scope(project, user, required_role="editor")
@@ -912,7 +917,10 @@ async def build_characters(project: str, user: dict = Depends(get_api_user)):
             task_type="build_characters",
             queue_kind="default",
             episode=0,
-            payload={"output_dir": output_dir},
+            payload={
+                "output_dir": output_dir,
+                "fresh": bool(body and body.fresh),
+            },
         )
         return {
             "ok": True,

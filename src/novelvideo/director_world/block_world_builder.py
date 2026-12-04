@@ -365,6 +365,9 @@ def call_openai_chat(
     else:
         user_content = user_prompt
 
+    from novelvideo.utils.language_guard import enforce_text_request
+
+    enforce_text_request(site="block_world_builder", system=system_prompt, user=[user_prompt])
     response = client.chat.completions.create(
         model=model,
         messages=[

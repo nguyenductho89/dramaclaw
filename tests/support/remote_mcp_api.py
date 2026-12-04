@@ -97,7 +97,12 @@ def clean_env():
     return {
         k: v for k, v in os.environ.items()
         if not k.startswith(("DRAMACLAW_", "ST_", "SUPERTALE_", "REMOTE_MCP_"))
-    } | {"PYTHONDONTWRITEBYTECODE": "1"}
+    } | {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        # The subprocess loads the repository .env, which may switch the studio on; the
+        # process environment wins over .env, so pin it off to match the in-process side.
+        "SUPERTALE_OPENFILM_STUDIO_ENABLED": "0",
+    }
 
 
 class Exchange:

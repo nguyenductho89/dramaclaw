@@ -1,8 +1,28 @@
 from __future__ import annotations
 
 import os
+import tempfile
 
 import pytest
+
+# DATA_ROOT is read when novelvideo.config is imported, so this has to run before any test
+# module imports it. Without it the suite reads the machine's real state/local/settings.db
+# (saved gateway, keys), and tests that expect an empty install fail on a configured one.
+os.environ.setdefault("NOVELVIDEO_DATA_ROOT", tempfile.mkdtemp(prefix="novelvideo-tests-"))
+
+# Likewise the repository .env: CI has none, and a developer's one (model names, feature
+# flags) changes what the code under test reads. Tests that need a variable set it.
+# config.py calls load_dotenv() when it is imported, so patch the library function first.
+import dotenv  # noqa: E402
+
+dotenv.load_dotenv = lambda *_args, **_kwargs: False
+
+
+@pytest.fixture(autouse=True)
+def no_llm_call_log_by_default(monkeypatch):
+    # Model calls made by tests must not land in the real runtime/llm_logs.
+    # tests/test_llm_call_log.py turns it back on against a temporary directory.
+    monkeypatch.setenv("LLM_CALL_LOG_ENABLED", "false")
 
 
 @pytest.fixture(autouse=True)

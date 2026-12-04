@@ -8,15 +8,17 @@ from pydantic_ai import Agent, BinaryContent
 
 from novelvideo.models import beat_scene_id
 from .models import ContinuityResult
-from .prompts import SKETCH_CONTINUITY_PROMPT
+from .prompts import verification_prompt
 from .sanitize import sanitize_prompt_input
+from novelvideo.utils.language_guard import language_scope
 from .utils import compress_image, find_sketch_for_beat, load_all_beats, safe_resolve_under
 
 logger = logging.getLogger(__name__)
 
 
 class ContinuityVerifier:
-    def __init__(self):
+    def __init__(self, language: str = "zh"):
+        self.language = language
         self._agent: Agent | None = None
 
     def _get_agent(self) -> Agent:
@@ -28,7 +30,7 @@ class ContinuityVerifier:
 
             self._agent = Agent(
                 get_pydantic_model(),
-                system_prompt=SKETCH_CONTINUITY_PROMPT,
+                system_prompt=verification_prompt("SKETCH_CONTINUITY", self.language),
                 output_type=ContinuityResult,
                 model_settings=get_newapi_structured_output_model_settings(),
                 output_retries=2,
@@ -75,14 +77,22 @@ class ContinuityVerifier:
                 safe_desc = sanitize_prompt_input(beat_data.get("visual_description", ""))
                 scene_id = sanitize_prompt_input(beat_scene_id(beat_data))
                 desc_lines.append(
-                    f"Beat {beat_num}: {safe_desc}" + (f" [场景: {scene_id}]" if scene_id else "")
+                    f"Beat {beat_num}: {safe_desc}"
+                    + ((f" [Scene: {scene_id}]" if self.language == "en" else f" [场景: {scene_id}]") if scene_id else "")
                 )
 
-            task = (
-                f"检查以下 {len(window)} 个连续 beat 的叙事连贯性:\n"
-                + "\n".join(desc_lines)
-                + "\n\n以下图片按 beat 顺序排列。"
-            )
+            if self.language == "en":
+                task = (
+                    f"Check the narrative continuity of these {len(window)} consecutive beats:\n"
+                    + "\n".join(desc_lines)
+                    + "\n\nThe images below follow beat order."
+                )
+            else:
+                task = (
+                    f"检查以下 {len(window)} 个连续 beat 的叙事连贯性:\n"
+                    + "\n".join(desc_lines)
+                    + "\n\n以下图片按 beat 顺序排列。"
+                )
             prompt_parts: list = [task]
             for beat_num, sketch_path, _ in window:
                 prompt_parts.append(f"\n--- Beat {beat_num} ---")
@@ -91,7 +101,8 @@ class ContinuityVerifier:
                 )
 
             start = time.monotonic()
-            result = await agent.run(prompt_parts)
+            with language_scope(self.language, supplied=desc_lines):
+                result = await agent.run(prompt_parts)
             elapsed = time.monotonic() - start
             logger.info(
                 "Continuity verify beats %s: overall=%.1f elapsed=%.1fs",

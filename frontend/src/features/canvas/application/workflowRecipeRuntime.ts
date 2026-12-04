@@ -7,6 +7,7 @@ import {
   type FreezoneRecipeCompileMetadata,
   type FreezoneRecipeNodeKind,
 } from '@/api/ops';
+import { recipeLanguageField } from '@/api/recipe-language';
 import { selectWorkflowUpstreamText } from './workflowRecipeCatalog';
 export { selectWorkflowUpstreamText } from './workflowRecipeCatalog';
 import type { UpstreamContent } from './ports';
@@ -81,8 +82,12 @@ export async function generateWorkflowText(input: {
   });
   if (!decision.ok) throw new Error(decision.message);
   reportWorkflowExecutionActivity(input.nodeId, 'generating');
-  const data = await sendGenerationWireRequest<{ content: string }>(decision.requests[0], {
-    timeout: RECIPE_MODEL_TIMEOUT_MS,
-  });
+  const request = decision.requests[0];
+  const data = await sendGenerationWireRequest<{ content: string }>(
+    { ...request, body: { ...request.body, ...recipeLanguageField() } },
+    {
+      timeout: RECIPE_MODEL_TIMEOUT_MS,
+    },
+  );
   return data.content;
 }

@@ -21,6 +21,7 @@ from novelvideo.brainclaw_contract import (
 )
 from novelvideo.freezone.agent_config_store import list_user_agent_config_items
 from novelvideo.config import OUTPUT_DIR
+from novelvideo.utils.language_guard import add_supplied, language_scope
 
 RecipeNodeKind = Literal["image", "video", "audio", "text"]
 RecipePromptStrategy = Literal[
@@ -215,9 +216,52 @@ def compose_recipe_fallback_prompt(
     return prompt
 
 
-def _cache_key(*, recipe: dict[str, Any], task: str, node_kind: RecipeNodeKind) -> str:
+def localize_catalog_item(item: dict[str, Any], language: str) -> dict[str, Any]:
+    """The recipe or skill as an ``language`` project sees it.
+
+    Built-in items carry an ``en`` block with the English text of every field the
+    model reads. Chinese stays the base text, so an item without an ``en`` block
+    (a user-authored one) is used as written.
+    """
+    english = item.get("en") if language == "en" else None
+    if not isinstance(english, dict):
+        return item
+    merged = {**item}
+    for key, value in english.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = {**merged[key], **value}
+        else:
+            merged[key] = value
+    return merged
+
+
+def _carried_catalog_text(items: list[dict[str, Any]], language: str) -> list[str]:
+    """Text of the items that have no English version: the user wrote it, so it is carried."""
+    if language != "en":
+        return []
+    return [
+        json.dumps(item, ensure_ascii=False)
+        for item in items
+        if item and not isinstance(item.get("en"), dict)
+    ]
+
+
+_ENGLISH_OUTPUT_RULE = (
+    "\n\nOutput language:\nWrite the result in English, including when the node intent, "
+    "goal or upstream text is written in another language. Keep supplied names verbatim."
+)
+
+
+def _cache_key(
+    *,
+    recipe: dict[str, Any],
+    task: str,
+    node_kind: RecipeNodeKind,
+    language: str = "zh",
+) -> str:
     material = json.dumps(
         {
+            "language": language,
             "recipe_id": recipe.get("id"),
             "recipe_version": recipe.get("version"),
             "recipe_prompt": recipe.get("system_prompt"),
@@ -333,13 +377,19 @@ async def _run_recipe_compiler(task: str) -> RecipeModelCompilation:
     )
 
 
-async def _compile_with_music_intent(task: str, music_intent: str) -> RecipeModelCompilation:
+async def _compile_with_music_intent(
+    task: str, music_intent: str, language: str = "zh"
+) -> RecipeModelCompilation:
     compiled = _model_compilation(await _run_recipe_compiler(task))
     # Music elaboration must keep the original creative brief, even if the model
     # generalizes its subject. Do not copy user_goal: it can contain UI commands.
     if music_intent and music_intent not in compiled.prompt:
         return RecipeModelCompilation(
-            prompt=f"{compiled.prompt}\n\n配乐创作要求：{music_intent}",
+            prompt=(
+                f"{compiled.prompt}\n\n"
+                f"{'Music requirement' if language == 'en' else '配乐创作要求'}"
+                f"{': ' if language == 'en' else '：'}{music_intent}"
+            ),
             model_call_id=compiled.model_call_id,
             executed_at=compiled.executed_at,
         )
@@ -347,7 +397,7 @@ async def _compile_with_music_intent(task: str, music_intent: str) -> RecipeMode
 
 
 def get_recipe_for_runtime(
-    *, username: str, recipe_id: str, recipe_version: str = ""
+    *, username: str, recipe_id: str, recipe_version: str = "", language: str = "zh"
 ) -> dict:
     """Resolve one enabled Recipe from the effective user catalog."""
     checked_id = str(recipe_id or "").strip()
@@ -371,7 +421,7 @@ def get_recipe_for_runtime(
         raise RecipeRuntimeError(
             f"recipe version mismatch: requested {requested_version}, found {actual_version or 'unversioned'}"
         )
-    return recipe
+    return localize_catalog_item(recipe, language)
 
 
 def get_recipe_pipeline_for_runtime(
@@ -380,6 +430,7 @@ def get_recipe_pipeline_for_runtime(
     primary_recipe: dict[str, Any],
     recipe_pipeline: list[str | dict[str, Any]] | None,
     node_kind: RecipeNodeKind,
+    language: str = "zh",
 ) -> list[dict[str, Any]]:
     """Resolve an ordered, de-duplicated Recipe pipeline for one node."""
     recipes = [primary_recipe]
@@ -397,6 +448,7 @@ def get_recipe_pipeline_for_runtime(
             username=username,
             recipe_id=checked_id,
             recipe_version=requested_version,
+            language=language,
         )
         _validate_recipe_kind(recipe, node_kind)
         recipes.append(recipe)
@@ -451,6 +503,7 @@ def get_skill_for_runtime(
     skill_id: str,
     skill_version: str = "",
     recipe_id: str,
+    language: str = "zh",
 ) -> dict[str, Any] | None:
     """Resolve the trusted Skill and enforce its Recipe boundary."""
     checked_id = str(skill_id or "").strip()
@@ -483,7 +536,7 @@ def get_skill_for_runtime(
         raise RecipeRuntimeError(
             f"recipe {recipe_id} is not allowed by skill {checked_id}"
         )
-    return skill
+    return localize_catalog_item(skill, language)
 
 
 def _skill_constraints(skill: dict[str, Any] | None) -> dict[str, Any]:
@@ -592,8 +645,56 @@ async def compile_recipe_prompt_result(
     skill_id: str = "",
     skill_version: str = "",
     confirmed_inputs: dict[str, Any] | None = None,
+    language: str = "zh",
 ) -> RecipeCompileResult:
-    """Compile a Recipe and report how the executable prompt was produced."""
+    """Compile a Recipe and report how the executable prompt was produced.
+
+    ``language`` is the project's asset language: an English project reads the
+    English text of built-in recipes and skills.
+    """
+    carried = [
+        node_prompt,
+        user_goal,
+        upstream_text,
+        json.dumps(confirmed_inputs or {}, ensure_ascii=False),
+        *(str(item.get("label") or "") for item in reference_media or []),
+    ]
+    with language_scope(language, supplied=carried):
+        return await _compile_recipe_prompt_result(
+            username=username,
+            recipe_id=recipe_id,
+            recipe_version=recipe_version,
+            recipe_pipeline=recipe_pipeline,
+            node_kind=node_kind,
+            node_prompt=node_prompt,
+            user_goal=user_goal,
+            upstream_text=upstream_text,
+            reference_media=reference_media,
+            prompt_strategy=prompt_strategy,
+            skill_id=skill_id,
+            skill_version=skill_version,
+            confirmed_inputs=confirmed_inputs,
+            language=language,
+        )
+
+
+async def _compile_recipe_prompt_result(
+    *,
+    username: str,
+    recipe_id: str,
+    recipe_version: str = "",
+    recipe_pipeline: list[str | dict[str, Any]] | None = None,
+    node_kind: RecipeNodeKind,
+    node_prompt: str,
+    user_goal: str = "",
+    upstream_text: str = "",
+    reference_media: list[dict[str, str]] | None = None,
+    prompt_strategy: RecipePromptStrategy = "llm_refine",
+    skill_id: str = "",
+    skill_version: str = "",
+    confirmed_inputs: dict[str, Any] | None = None,
+    language: str = "zh",
+) -> RecipeCompileResult:
     if prompt_strategy not in {
         "template",
         "user_message",
@@ -605,6 +706,7 @@ async def compile_recipe_prompt_result(
         username=username,
         recipe_id=recipe_id,
         recipe_version=recipe_version,
+        language=language,
     )
     _validate_recipe_kind(recipe, node_kind)
     recipes = get_recipe_pipeline_for_runtime(
@@ -612,12 +714,14 @@ async def compile_recipe_prompt_result(
         primary_recipe=recipe,
         recipe_pipeline=recipe_pipeline,
         node_kind=node_kind,
+        language=language,
     )
     skill = get_skill_for_runtime(
         username=username,
         skill_id=skill_id,
         skill_version=skill_version,
         recipe_id=str(recipe.get("id") or recipe_id),
+        language=language,
     )
     for supplemental_recipe in recipes[1:]:
         get_skill_for_runtime(
@@ -625,7 +729,9 @@ async def compile_recipe_prompt_result(
             skill_id=skill_id,
             skill_version=skill_version,
             recipe_id=str(supplemental_recipe.get("id") or ""),
+            language=language,
         )
+    add_supplied(*_carried_catalog_text([*recipes, skill or {}], language))
     recipe_ids = tuple(
         str(item.get("id") or "").strip()
         for item in recipes
@@ -665,7 +771,11 @@ async def compile_recipe_prompt_result(
             "\n\nMusic fidelity requirement:\nKeep the specific subject and purpose of the "
             "current node intent. The original music brief remains a creative constraint."
         )
-    cache_key = _cache_key(recipe=effective_recipe, task=task, node_kind=node_kind)
+    if language == "en":
+        task += _ENGLISH_OUTPUT_RULE
+    cache_key = _cache_key(
+        recipe=effective_recipe, task=task, node_kind=node_kind, language=language
+    )
     cached = _prompt_cache.get(cache_key)
     if cached is not None:
         _prompt_cache.move_to_end(cache_key)
@@ -679,7 +789,9 @@ async def compile_recipe_prompt_result(
     compiler_task = _prompt_inflight.get(cache_key)
     owns_model_call = compiler_task is None
     if compiler_task is None:
-        compiler_task = asyncio.create_task(_compile_with_music_intent(task, music_intent))
+        compiler_task = asyncio.create_task(
+            _compile_with_music_intent(task, music_intent, language)
+        )
         _prompt_inflight[cache_key] = compiler_task
         compiler_task.add_done_callback(
             lambda done: _finalize_compiler_task(cache_key, username, done)
@@ -750,10 +862,12 @@ async def generate_recipe_text(**compile_args: Any) -> str:
     if compile_args.get("node_kind") != "text":
         raise RecipeRuntimeError("text generation requires node_kind=text")
     username = str(compile_args.get("username") or "")
+    language = str(compile_args.get("language") or "zh")
     recipe = get_recipe_for_runtime(
         username=username,
         recipe_id=str(compile_args.get("recipe_id") or ""),
         recipe_version=str(compile_args.get("recipe_version") or ""),
+        language=language,
     )
     _validate_recipe_kind(recipe, "text")
     recipes = get_recipe_pipeline_for_runtime(
@@ -761,12 +875,14 @@ async def generate_recipe_text(**compile_args: Any) -> str:
         primary_recipe=recipe,
         recipe_pipeline=compile_args.get("recipe_pipeline"),
         node_kind="text",
+        language=language,
     )
     skill = get_skill_for_runtime(
         username=username,
         skill_id=str(compile_args.get("skill_id") or ""),
         skill_version=str(compile_args.get("skill_version") or ""),
         recipe_id=str(recipe.get("id") or compile_args.get("recipe_id") or ""),
+        language=language,
     )
     for supplemental_recipe in recipes[1:]:
         get_skill_for_runtime(
@@ -774,6 +890,7 @@ async def generate_recipe_text(**compile_args: Any) -> str:
             skill_id=str(compile_args.get("skill_id") or ""),
             skill_version=str(compile_args.get("skill_version") or ""),
             recipe_id=str(supplemental_recipe.get("id") or ""),
+            language=language,
         )
     task = build_recipe_compiler_task(
         recipe=_combined_recipe(recipes),
@@ -788,6 +905,8 @@ async def generate_recipe_text(**compile_args: Any) -> str:
         skill_version=str(skill.get("version") or "") if skill else "",
     )
     task += "\n\nExecution requirement:\nProduce the final text deliverable now."
+    if language == "en":
+        task += _ENGLISH_OUTPUT_RULE
 
     from novelvideo.config import get_newapi_text_pydantic_model
 
@@ -809,7 +928,19 @@ async def generate_recipe_text(**compile_args: Any) -> str:
         output_type=str,
         name="Freezone Recipe Text Executor",
     )
-    response = await agent.run(task)
+    carried = [
+        str(compile_args.get("node_prompt") or ""),
+        str(compile_args.get("user_goal") or ""),
+        str(compile_args.get("upstream_text") or ""),
+        json.dumps(compile_args.get("confirmed_inputs") or {}, ensure_ascii=False),
+        *(
+            str(item.get("label") or "")
+            for item in compile_args.get("reference_media") or []
+        ),
+        *_carried_catalog_text([*recipes, skill or {}], language),
+    ]
+    with language_scope(language, supplied=carried):
+        response = await agent.run(task)
     content = str(response.output or "").strip()
     if not content:
         raise RuntimeError("Recipe text executor returned empty content")

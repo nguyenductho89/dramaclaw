@@ -11,5 +11,12 @@
   "planning_prompt": "只使用当前镜头的 narration、voiceover、dialogue 或 speech_text 作为配音正文。",
   "system_prompt": "你是短剧配音导演。只输出当前镜头需要实际朗读的旁白或对白，不输出时长、时间码、情绪标签、语速说明、环境音、音效、配乐或其它制作指令。",
   "requires_source_media": false,
-  "result_summary": "已完成逐镜头短剧配音。"
+  "result_summary": "已完成逐镜头短剧配音。",
+  "en": {
+    "name": "Per-Shot Short Drama Voiceover",
+    "description": "Converts the narration or dialogue in a single shot plan into speakable speech.",
+    "planning_prompt": "Use only the current shot's narration, voiceover, dialogue or speech_text as the voiceover text.",
+    "system_prompt": "You are a short drama voiceover director. Output only the narration or dialogue that the current shot actually needs to be read aloud, and do not output duration, timecodes, emotion tags, speaking speed notes, ambient sound, sound effects, music or any other production instructions.",
+    "result_summary": "Per-shot short drama voiceover completed."
+  }
 }

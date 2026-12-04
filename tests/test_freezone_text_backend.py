@@ -48,7 +48,7 @@ def test_build_freezone_translation_task_mentions_languages_and_node_type() -> N
         node_type="video",
     )
 
-    assert "视频节点提示词" in task
+    assert "video-node prompt" in task
     assert "Simplified Chinese" in task
     assert "English" in task
     assert "You must decide whether the dominant natural language" in task
@@ -329,7 +329,8 @@ async def test_freezone_story_script_route_uses_source_text(
     assert result["ok"] is True
     assert result["data"]["task_type"] == "freezone_story_script"
     assert captured["source_text"] == "沈昭昭在深夜办公室醒来。"
-    assert captured["prompt"] == "根据我上传的剧本生成一个完整的故事脚本"
+    # The fixture project has no language set, so it is English and gets the English default.
+    assert captured["prompt"] == "Generate a complete story script from the script I uploaded"
     assert captured["model"] == "newapi_gemini_flash"
 
 
@@ -532,6 +533,9 @@ async def test_generate_story_script_with_vision_attaches_frames(
     captured: dict[str, object] = {}
 
     class FakeAgent:
+        def __init__(self, *_language):  # the getter now receives the language
+            pass
+
         async def run(self, messages):
             captured["messages"] = messages
 
@@ -591,6 +595,9 @@ async def test_generate_story_script_with_vision_accepts_character_images_only(
     captured: dict[str, object] = {}
 
     class FakeAgent:
+        def __init__(self, *_language):
+            pass
+
         async def run(self, messages):
             captured["messages"] = messages
 

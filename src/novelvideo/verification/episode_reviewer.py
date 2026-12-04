@@ -11,8 +11,9 @@ from pydantic_ai import Agent, BinaryContent
 
 from novelvideo.models import beat_scene_id
 from .models import EpisodeOverviewResult
-from .prompts import EPISODE_OVERVIEW_PROMPT
+from .prompts import verification_prompt
 from .sanitize import sanitize_prompt_input
+from novelvideo.utils.language_guard import language_scope
 from .utils import compress_image, find_sketch_for_beat, load_all_beats, safe_resolve_under
 
 logger = logging.getLogger(__name__)
@@ -72,7 +73,8 @@ def _build_numbered_grid(image_paths: list[tuple[int, Path]], output_path: Path)
 
 
 class EpisodeReviewer:
-    def __init__(self):
+    def __init__(self, language: str = "zh"):
+        self.language = language
         self._agent: Agent | None = None
 
     def _get_agent(self) -> Agent:
@@ -84,7 +86,7 @@ class EpisodeReviewer:
 
             self._agent = Agent(
                 get_pydantic_model(),
-                system_prompt=EPISODE_OVERVIEW_PROMPT,
+                system_prompt=verification_prompt("EPISODE_OVERVIEW", self.language),
                 output_type=EpisodeOverviewResult,
                 model_settings=get_newapi_structured_output_model_settings(),
                 output_retries=2,
@@ -125,22 +127,37 @@ class EpisodeReviewer:
 
         scene_distribution: dict[str, list[int]] = defaultdict(list)
         for beat_num, _, beat_data in image_entries:
-            scene_id = beat_scene_id(beat_data) or "未知"
+            scene_id = beat_scene_id(beat_data) or ("unknown" if self.language == "en" else "未知")
             if scene_id:
                 scene_distribution[scene_id].append(beat_num)
 
-        task = (
-            f"以下是第 {episode_num} 集的分镜板网格图（共 {len(image_entries)} 个 beat），"
-            f"从左到右、从上到下按 beat 顺序排列。每个格子左上角标有 beat 编号。\n\n"
-            f"## 各 beat 描述\n{beat_summary}\n\n"
-            f"请评估整集分镜的整体表现。"
-        )
+        if self.language == "en":
+            task = (
+                f"Below is the storyboard grid of episode {episode_num} ({len(image_entries)} beats), "
+                f"arranged left to right, top to bottom in beat order. Each cell has its beat number in the top-left corner.\n\n"
+                f"## Beat descriptions\n{beat_summary}\n\n"
+                f"Assess how the whole episode's storyboard works."
+            )
+        else:
+            task = (
+                f"以下是第 {episode_num} 集的分镜板网格图（共 {len(image_entries)} 个 beat），"
+                f"从左到右、从上到下按 beat 顺序排列。每个格子左上角标有 beat 编号。\n\n"
+                f"## 各 beat 描述\n{beat_summary}\n\n"
+                f"请评估整集分镜的整体表现。"
+            )
 
         agent = self._get_agent()
         start = time.monotonic()
-        result = await agent.run(
-            [task, BinaryContent(data=compress_image(str(grid_path), quality=80), media_type="image/jpeg")]
-        )
+        with language_scope(
+            self.language,
+            supplied=[
+                beat_summary,
+                *(beat_scene_id(b) for _, _, b in image_entries),
+            ],
+        ):
+            result = await agent.run(
+                [task, BinaryContent(data=compress_image(str(grid_path), quality=80), media_type="image/jpeg")]
+            )
         elapsed = time.monotonic() - start
 
         output = result.output

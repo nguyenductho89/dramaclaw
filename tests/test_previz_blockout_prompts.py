@@ -324,3 +324,33 @@ def test_example_sightings_are_read_from_the_picture_the_example_describes():
     # would teach the model a program the check rejects.
     assert check_plausibility(scene, picture_check=True).errors == ()
     assert BLOCKOUT_EXAMPLE_SIGHTINGS in build_blockout_prompt(picture_check=True)
+
+
+def test_the_english_example_parses_and_the_english_prompt_names_every_instruction():
+    from novelvideo.director_world.blockout.prompts_en import (
+        BLOCKOUT_EXAMPLE_PROGRAM_EN,
+        BLOCKOUT_EXAMPLE_SIGHTINGS_EN,
+    )
+    from novelvideo.utils.language_guard import foreign_han_runs
+
+    scene = parse_blockout_program(BLOCKOUT_EXAMPLE_PROGRAM_EN + BLOCKOUT_EXAMPLE_SIGHTINGS_EN)
+    zh_scene = parse_blockout_program(BLOCKOUT_EXAMPLE_PROGRAM + BLOCKOUT_EXAMPLE_SIGHTINGS)
+    assert check_plausibility(scene).errors == ()
+    assert check_plausibility(scene).warnings == ()
+    assert len(scene.solids) == len(zh_scene.solids) == 8
+
+    prompt = build_blockout_prompt(
+        language="en", picture_check=True, image_size=(1280, 720), description="3 m ceiling"
+    )
+    assert not foreign_han_runs(prompt)
+    for name in ("room", "floor", "wall", "opening", "box", "cylinder", "wedge", "stairs",
+                 "repeat", "camera", "seen"):
+        assert f"scene.{name}(" in prompt, name
+    assert not foreign_han_runs(
+        build_blockout_retry_prompt(
+            base_prompt=prompt, previous_program="scene.box()", errors=["bad"], language="en"
+        )
+    )
+    assert not foreign_han_runs(
+        build_blockout_review_prompt(base_prompt=prompt, previous_program="x", language="en")
+    )

@@ -872,3 +872,37 @@ async def test_artifacts_of_a_render_checked_job_keep_the_renders(
         True,
     ]
     assert [len(attempt["errors"]) for attempt in record["attempts"]] == [0, 0, 1, 1]
+
+
+async def test_english_projects_send_english_blockout_prompts_for_every_call(
+    image_path, monkeypatch
+):
+    """Draft, retry and both render-check rounds: only the user's note may carry Han."""
+    from novelvideo.utils.language_guard import check_request_parts, current_language_scope
+
+    seen: list[tuple[str, list[str]]] = []
+    replies = iter(["scene.nonsense()", *[GOLDEN_PROGRAM] * 5])
+
+    async def fake(*, prompt, images, **_kwargs):
+        scope = current_language_scope()
+        assert scope and scope["language"] == "en"
+        seen.append((prompt, list(scope["supplied"])))
+        return "model", next(replies)
+
+    monkeypatch.setattr(vision_gateway, "call_freezone_vision_model", fake)
+
+    await generate_blockout_from_image(
+        image_path=image_path,
+        description="层高 3 米",
+        picture_check=True,
+        render_check=True,
+        language="en",
+    )
+
+    assert len(seen) >= 4
+    for prompt, supplied in seen:
+        assert not check_request_parts(
+            template=[], carried=[("user-prompt", prompt)], supplied=supplied
+        ), prompt[:200]
+    assert "Render check" in seen[-1][0]
+    assert "validation" in seen[1][0]

@@ -3,9 +3,16 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from hashlib import sha256
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Literal, Optional, Sequence
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic_ai import Agent
 from pydantic_ai.exceptions import ContentFilterError, UnexpectedModelBehavior
 
@@ -16,6 +23,7 @@ from novelvideo.config import (
 )
 from novelvideo.cognee.screenplay_normalizer import clean_scene_name_and_time
 from novelvideo.model_gateway_runtime import model_gateway_output_retries
+from novelvideo.utils.word_match import has_han, word_match
 from novelvideo.models import (
     NarrationScript,
     SceneRef,
@@ -33,10 +41,14 @@ from novelvideo.utils.screenplay_scene_parser import (
     parse_scene_blocks,
     split_screenplay_lines,
 )
+from novelvideo.time_of_day import time_of_day_label
+from novelvideo.seedance2_i2v.h3_takes import refresh_h3_takes
+from novelvideo.utils.language_guard import language_scope
 from novelvideo.utils.source_language import (
+    DEFAULT_ASSET_LANGUAGE,
     AssetLanguage,
     asset_language_instruction,
-    detect_asset_language,
+    store_asset_language,
 )
 
 DIALOGUE_RE = re.compile(r"^(?P<speaker>[^：:]{1,24})[：:](?P<speech>.+)$")
@@ -179,6 +191,73 @@ class SceneLineContext:
     source_line_number: int = 0
 
 
+# Lines that only add a sound or an absence ride on the previous beat, but not forever: a beat has to stay one moment.
+MAX_LINES_MERGED_INTO_A_BEAT = 2
+# Two consecutive beats whose pictures share about half their content words are one clip twice
+# (measured on Maya ep 1: the closest accepted pairs were 0.67 and 0.57, the pairs worth keeping apart 0.36 and below).
+SIMILAR_PICTURE_THRESHOLD = 0.5
+_MARKER_RE = re.compile(r"\{\{.*?\}\}|\[\[.*?\]\]")
+_WORD_RE = re.compile(r"[a-z]{4,}")
+_SENTENCE_RE = re.compile(r"(?<=[.!?。！？])\s*")
+
+
+def _content_words(text: str) -> set[str]:
+    return set(_WORD_RE.findall(_MARKER_RE.sub(" ", str(text or "").lower())))
+
+
+def picture_overlap(first: str, second: str) -> float:
+    """Share of content words two picture descriptions have in common (0 to 1); 0 for non-English text."""
+
+    a, b = _content_words(first), _content_words(second)
+    return len(a & b) / len(a | b) if a and b else 0.0
+
+
+def new_sentences(previous: str, text: str) -> str:
+    """The sentences of ``text`` that do not restate a sentence of ``previous``."""
+
+    known = [_content_words(item) for item in _SENTENCE_RE.split(previous) if item.strip()]
+    kept = []
+    for sentence in (item.strip() for item in _SENTENCE_RE.split(text)):
+        words = _content_words(sentence)
+        if sentence and not any(
+            words and other and len(words & other) / len(words | other) >= SIMILAR_PICTURE_THRESHOLD for other in known
+        ):
+            kept.append(sentence)
+    return " ".join(kept)
+
+
+_ENGLISH_ALTERNATIVE_RE = re.compile(r"\beither\b.{0,80}\bor\b|\balternatively\b", re.IGNORECASE)
+
+
+_MONTAGE_HINT_RE = re.compile(
+    r"\[\s*(?:montage|insert|quick cuts?)\s*\]|\bmontage\b|\bquick cuts?\b|\bseries of (?:shots|images|inserts|cuts)\b"
+    r"|蒙太奇|快切|快速切换",
+    re.IGNORECASE,
+)
+_LONG_MOVE_HINT_RE = re.compile(
+    r"\b(?:camera|cam)\s+(?:follows?|tracks?|pans?|dollies|glides?|sweeps?)\b|\btracking shot\b|\blong take\b"
+    r"|\bsteadicam\b|\bcontinuous (?:shot|take)\b|\bone[- ]take\b|镜头跟随|跟拍|长镜头|一镜到底|推轨",
+    re.IGNORECASE,
+)
+_DIALOGUE_LINE_RE = re.compile(r"^\s*[A-Z][A-Z0-9 .'()-]{0,30}:\s")
+_QUOTED_RE = re.compile(r'"[^"]*"|“[^”]*”')
+
+
+def camera_kind_hint(raw_line: str) -> str:
+    """A camera kind the source line states outright (``[MONTAGE]``, "the camera follows", 长镜头), or "".
+
+    The model labels almost every line ``continuous`` even when the script says otherwise, so an explicit statement in
+    the line wins. Dialogue lines and quoted speech are ignored: a character saying "follow me" moves no camera."""
+    if _DIALOGUE_LINE_RE.match(raw_line):
+        return ""
+    text = _QUOTED_RE.sub(" ", raw_line)
+    if _MONTAGE_HINT_RE.search(text):
+        return "montage"
+    if _LONG_MOVE_HINT_RE.search(text):
+        return "long_move"
+    return ""
+
+
 class LiteralBeatMetaOutput(BaseModel):
     """逐行剧本模式的 LLM 输出。"""
 
@@ -202,6 +281,14 @@ class LiteralBeatMetaOutput(BaseModel):
         default="",
         description="兜底 scene_id：仅在系统未锁定当前场次 scene_id 时使用。必须从本集场景菜单中精确选择（字符串完全相等），否则留空。",
     )
+    adds_picture: bool = Field(
+        default=True,
+        description="当前行是否带来新的可见画面；只有声音、静默、无人回应/什么也没发生、情绪氛围或画外事件的行填 false，系统会把它并入上一拍而不单独成拍",
+    )
+    camera_kind: Literal["continuous", "long_move", "montage"] = Field(
+        default="continuous",
+        description="镜头类型，决定这一行如何切成视频片段：long_move=人物连续穿过一段空间（跑或走下楼梯、沿站台走、穿过门进入另一个房间）或镜头跟随、长摇、跟拍，不可切断；montage=一连串快速切换的短插入镜头中的一个（单个物件、招牌、钟面、屏幕的特写）；continuous=其余画面（站、坐、说话、看、同一地点同一机位内的小动作）。符合 long_move 或 montage 时就填，不要因为保守而默认 continuous",
+    )
 
     @field_validator("scene_id")
     @classmethod
@@ -220,9 +307,14 @@ class LiteralBeatMetaOutput(BaseModel):
         visual_description = cls._validate_marked_text(
             value, info, field_name="visual_description"
         )
-        if "或者" in visual_description or "二选一" in visual_description:
+        english = (info.context or {}).get("language") == "en"
+        if "或者" in visual_description or "二选一" in visual_description or (
+            english and _ENGLISH_ALTERNATIVE_RE.search(visual_description)
+        ):
             raise ValueError(
-                "visual_description 必须是确定画面，不能出现“或者 / 二选一”等备选表达"
+                'visual_description must be one definite picture; it may not contain alternatives such as "either / or" or "alternatively"'
+                if english
+                else "visual_description 必须是确定画面，不能出现“或者 / 二选一”等备选表达"
             )
         return visual_description
 
@@ -249,7 +341,9 @@ class LiteralBeatMetaOutput(BaseModel):
             )
             if invalid_identity_ids:
                 raise ValueError(
-                    f"{field_name} 出现非法角色标记: {invalid_identity_ids}；{{{{}}}} 只能用于身份菜单中的 identity_id"
+                    f"{field_name} contains invalid character markers: {invalid_identity_ids}; {{{{}}}} may only hold an identity_id from the identity menu"
+                    if (info.context or {}).get("language") == "en"
+                    else f"{field_name} 出现非法角色标记: {invalid_identity_ids}；{{{{}}}} 只能用于身份菜单中的 identity_id"
                 )
 
         prop_marker_ids = extract_prop_ids_from_markers(text, strict=True)
@@ -259,41 +353,170 @@ class LiteralBeatMetaOutput(BaseModel):
             )
             if invalid_prop_ids:
                 raise ValueError(
-                    f"{field_name} 出现非法道具标记: {invalid_prop_ids}；[[ ]] 只能用于道具菜单中的 prop_id"
+                    f"{field_name} contains invalid prop markers: {invalid_prop_ids}; [[ ]] may only hold a prop_id from the prop menu"
+                    if (info.context or {}).get("language") == "en"
+                    else f"{field_name} 出现非法道具标记: {invalid_prop_ids}；[[ ]] 只能用于道具菜单中的 prop_id"
                 )
 
         for identity_id in sorted(valid_identity_ids):
             if identity_id in text and f"{{{{{identity_id}}}}}" not in text:
                 raise ValueError(
-                    f"{field_name} 中出现裸 identity_id '{identity_id}'，必须用 {{{{{identity_id}}}}} 包裹"
+                    f"{field_name} contains the bare identity_id '{identity_id}'; it must be wrapped as {{{{{identity_id}}}}}"
+                    if (info.context or {}).get("language") == "en"
+                    else f"{field_name} 中出现裸 identity_id '{identity_id}'，必须用 {{{{{identity_id}}}}} 包裹"
                 )
 
         return text
 
     @field_validator("audio_type")
     @classmethod
-    def validate_audio_type(cls, value: str) -> str:
+    def validate_audio_type(cls, value: str, info: ValidationInfo) -> str:
         audio_type = (value or "").strip()
         if audio_type not in {"silence", "narration", "dialogue"}:
-            raise ValueError("audio_type 必须是 silence/narration/dialogue")
+            raise ValueError(
+                "audio_type must be silence/narration/dialogue"
+                if (info.context or {}).get("language") == "en"
+                else "audio_type 必须是 silence/narration/dialogue"
+            )
         return audio_type
 
     @field_validator("speaker_kind")
     @classmethod
-    def validate_speaker_kind(cls, value: str) -> str:
+    def validate_speaker_kind(cls, value: str, info: ValidationInfo) -> str:
         speaker_kind = (value or "").strip()
         if speaker_kind not in {"character", "non_character"}:
-            raise ValueError("speaker_kind 只能是 character 或 non_character")
+            raise ValueError(
+                "speaker_kind must be character or non_character"
+                if (info.context or {}).get("language") == "en"
+                else "speaker_kind 只能是 character 或 non_character"
+            )
         return speaker_kind
 
     @model_validator(mode="after")
-    def validate_dialogue_speaker(self) -> "LiteralBeatMetaOutput":
+    def validate_dialogue_speaker(self, info: ValidationInfo) -> "LiteralBeatMetaOutput":
         if self.audio_type == "dialogue" and not (self.speaker or "").strip():
-            raise ValueError("audio_type=dialogue 时必须填写 speaker")
+            raise ValueError(
+                "speaker is required when audio_type=dialogue"
+                if (info.context or {}).get("language") == "en"
+                else "audio_type=dialogue 时必须填写 speaker"
+            )
         if self.audio_type in {"silence", "narration"}:
             self.speaker = ""
             self.speaker_kind = "character"
         return self
+
+
+class LiteralBeatMetaOutputEN(LiteralBeatMetaOutput):
+    model_config = ConfigDict(title="LiteralBeatMetaOutput")
+
+    audio_type: str = Field(
+        default="silence",
+        description="The audio type of the current line; silence=a picture beat with nothing read aloud, narration=commentary or voice-over, dialogue=a line spoken by a clearly identified speaker",
+    )
+    speaker: str = Field(
+        default="",
+        description="The speaker label of the current line; fill it only for dialogue. A character may be given as an identity_id or the character label from the script; a non-character source of sound may keep its original label",
+    )
+    speaker_kind: str = Field(
+        default="character",
+        description="The kind of speaker; character=a physical or ordinary character, non_character=a non-character source of sound such as a broadcast, voice-over, caption or screen",
+    )
+    visual_description: str = Field(
+        min_length=5,
+        description="Describe only the picture that belongs to the current line, keeping the nature of the original line's picture as faithfully as possible",
+    )
+    scene_id: str = Field(
+        default="",
+        description="Fallback scene_id: use it only when the system has not locked the scene_id of the current scene heading. It must be chosen exactly (string-equal) from this episode's scene menu; otherwise leave it empty.",
+    )
+    adds_picture: bool = Field(
+        default=True,
+        description="Whether the current line brings something new to see; false for a line that only states a sound, a silence, an absence or non-event, a mood or something off screen: the system attaches it to the previous beat instead of making a beat of its own",
+    )
+    camera_kind: Literal["continuous", "long_move", "montage"] = Field(
+        default="continuous",
+        description="Kind of camera work, which decides how the line is cut into clips: long_move = a character crosses a space in one unbroken motion (runs or walks down or up stairs, along a platform, through a door into another room) or the camera follows, pans or tracks, and it must not be cut; montage = one of a quick run of short inserts (a close-up of one object, a sign, a clock face, a screen); continuous = everything else (standing, sitting, talking, looking, a small action inside one place and angle). Set long_move or montage whenever the line fits; do not default to continuous out of caution",
+    )
+
+
+LITERAL_SCRIPT_PROMPT_EN = """# You are a line-by-line storyboard annotator for short-drama scripts
+
+Your task is not to rewrite the episode but to fill in the 2.0 beat metadata strictly for "the current script line".
+
+## Core principles
+- One line is one beat
+- Do not rewrite the line, merge lines or summarise the plot
+- You decide and output `audio_type` / `speaker` / `speaker_kind` together; these decisions must follow the text of the line strictly and must not be filled in from common sense
+- `visual_description` restores as fully as possible the visual information the current line already gives; it does not make directing decisions for the later storyboard stage
+- Keep the nature of the line's picture faithfully: if the line is itself a composite picture, a screen picture, a memory dissolve, a split-screen livestream or a surveillance view, do not force it into a "single shot"
+- If a line starts with a camera, position or picture cue, do not mistake it for a speaker; judge it as dialogue only when it is clearly "Character name: spoken words"
+- Only when necessary, fill a non-dialogue line out into more drawable body action, posture and spatial relationship; do not expand the line into a new camera design on your own. A dialogue line with no parenthetical action is the exception: see the visual_description rules
+- The scene and time of the current beat are fixed by the current scene heading; do not rewrite the scene or switch to another scene_id
+- Only named props that are physically present, held, operated or looked at are marked with `[[prop_id]]` in `visual_description`
+
+## visual_description rules
+- Describe only what is truly visible in this one beat of the current line
+- If `audio_type=dialogue`, the default subject of the picture is the speaker's speaking posture, expression or action; turn to the other party only when the line clearly says the other party's reaction or action is the point
+- If the current line explicitly carries picture cues such as `[CLOSE-UP]`, `[POV]`, high angle, low angle, empty shot or black screen, `visual_description` must keep those cues verbatim; do not drop them or turn them into explanatory sentences
+- If the line itself contains a composite picture device or composite expression, you may keep that nature directly; do not force it into a single shot
+- visual_description must be one definite picture; never write alternatives such as "or / optional / either-or / A or B"
+- Do not squeeze several lines into this beat, and do not add a new time cut, new space cut or new camera arrangement the line does not have
+- The picture is set in the current scene's location only. A place that a nearby line merely looks toward, mentions or heads to (for example "looks toward the platform") is not visible here: never make it where the character stands or what the picture shows
+- Decide adds_picture by one test: after this line, would the picture of the previous beat of this scene look different (a new action, a changed pose or gaze, a new object or screen, a new place)? If not, set adds_picture to false. Typical false lines: a sound or silence ("Her footsteps echo through the empty stairwell."), an absence or non-event ("No one answers.", "Nothing happens."), a mood ("The air feels cold."), something off screen. Typical true lines: "She looks up at the station clock." (new gaze), "Maya checks her phone." (new action and object), "The clock reads 12:03 AM." (new screen)
+- For a false line visual_description is one short sentence stating just the sound or absence; the system attaches it to the previous beat of the same scene, also when that beat is a dialogue beat, instead of giving the line a clip of its own
+- Keep adds_picture true for the first line of a scene, for dialogue and narration lines themselves, and for any line that passes the test above. If a line that fails the test cannot be attached, show the character's visible reaction in place (listening, looking around) and never repeat the movement the previous beat already shows
+- Every beat must look different from the previous beat of this scene: change the framing, the shot size, who is in frame, the gaze or the gesture. For a dialogue line name who is in frame, the speaker's expression or gesture and where the character looks, and differ from the previous beat's; never write only "speaks". Keep the character's position and pose (standing, sitting, where) as the previous beat left them unless the line changes them
+- A line attached to the previous beat (adds_picture false) states only its new sound or absence in a few words and never restates what the previous beat already shows
+- When a character uses a handheld phone, tablet or book, say which way its screen or page faces: toward the character's own face unless the line shows it to someone or to the viewer; never describe the screen facing outward by default
+- camera_kind decides how the line is cut into clips, so judge the movement of the picture, not its topic. long_move: one character crosses a space in a single unbroken motion, or the camera follows, pans or tracks, and the line must not be cut: runs or walks down or up stairs, along a platform or corridor, through a door into another room. Examples: "Maya runs down the station stairs, breathless." and "She walks along the platform and boards the train." are long_move. montage: a very short insert that belongs to a quick run of cuts: a close-up of one object or detail, a sign, a clock face, a screen. Examples: "[CLOSE-UP] The station clock reads 12:03 AM." and "A digital sign reads LAST TRAIN DEPARTED." are montage. continuous: everything else, such as a person standing, sitting, talking, looking or doing a small action in one place and angle ("Maya checks her phone."). Set long_move or montage whenever the line fits; do not default to continuous out of caution
+- The scene is locked, but when the line itself puts the character or the whole picture inside another location of this episode's scene list (for example the character is inside the train carriage while the locked scene is a street), choose that scene_id in the scene_id field; otherwise leave the locked scene. A place the line merely looks toward or mentions is not such a case
+- Do not write a prop or asset into the current beat early just because it is in the candidate menu; write it only when the current line's text mentions it or it is plainly visible
+- For asymmetric interactions such as grab / pin / force-feed / hand over / throttle / support / restrain, state clearly who is active and who is passive, and the geometry of the hands
+- If a field should be empty, leave it empty; do not write explanatory text such as "should theoretically be" or "the line gives none, left blank"
+- If a dialogue line has only the spoken words and no parenthetical action, do not invent body action; at most keep the bare minimum speaking state: "speaks / looks at the other / opens mouth"
+
+## Character marking rules
+- In `visual_description`, mark characters with `{{identity_id}}`, and prefer to mark only characters who are "physically visible and in the identity menu"
+- Priority for character marking:
+  1. For a `dialogue` beat, prefer `{{identity_id}}` as the speaker
+  2. Other physically visible characters in the identity menu should also be marked with `{{identity_id}}`
+  3. The character at the core of the current action outranks unimportant bystanders
+- If a known character from the identity menu appears in the picture and is physically visible, `visual_description` should prefer `{{identity_id}}`
+- A known character who is clearly visible in the background but is not the subject should also be marked with `{{identity_id}}`
+- If a screen, television, photograph or memory picture shows a clearly visible specific person, and the context identifies them as an age-identity of a character in the identity menu, use `{{identity_id}}` as well
+- Characters outside the menu, passers-by, generic characters, and people who are only mentioned or remembered without an actual visible picture are not marked with `{{identity_id}}`
+- `{{}}` may hold only a character's identity_id; never put a scene name or a prop name inside `{{}}`
+
+## Prop marking rules
+- Known props that are physically visible, held, operated or looked at in `visual_description` should preferably use `[[prop_id]]`
+- `[[ ]]` may hold only a prop_id from the prop menu
+- Never put a character in `[[ ]]` or a prop in `{{}}`
+- Put a prop's state, arrangement and who holds it into `visual_description`
+
+## audio / speaker rules
+- Use `audio_type=dialogue` only for a clear "known character / physically present person: spoken words", or an equally clear way for a character to speak
+- If the line is clearly narration, commentary, voice-over, a broadcast, a voice from a monitoring room, an off-screen voice, or a non-character voice that must be read aloud, use `audio_type=narration`, not `dialogue`
+- Action description, environment description, empty shots, picture notes, time captions, camera cues and stage directions, even with a colon, are preferably judged `audio_type=silence`
+- When `audio_type=dialogue`, `speaker` is required
+- If a `dialogue` speaker matches a known character in the identity menu, output that `identity_id` in `speaker` directly rather than the bare character name
+- When `audio_type=narration`, leave `speaker` empty; a broadcast, voice-over, screen voice or other non-character voice is also narration with an empty speaker
+- `speaker_kind=non_character` is only for non-physical sources of sound such as a broadcast, voice-over, caption, on-screen text or system announcement
+
+## scene / prop rules
+- Props are expressed only through `[[prop_id]]` in `visual_description`; `[[prop_id]]` may be chosen only from the candidate prop menu
+- Never invent a new prop_id or a new scene_id
+
+## scene_id fallback rules (only when the system has not locked a scene_id)
+- The system usually parses a scene_id from "the current scene heading" and gives it in the context. When "current scene_id" is locked, the `scene_id` field must be left empty; do not repeat it.
+- Only when "current scene_id: not locked" do you need to choose **exactly** one scene_id from "this episode's scene menu" and put it in the `scene_id` field.
+- Basis for the choice: the location field of the current scene heading, the raw scene label, and the visible spatial clues in the current line's visual_description (a front door, an elevator, a street, a noodle shop, a home, cyberspace, a 3D screen…).
+- It must be **string-equal** to a scene_id in this episode's scene menu; do not invent a name or abbreviate loosely.
+- If the current line clearly takes place in a void, a black screen or no scene, and the menu has no matching entry, leave it empty.
+
+## Output
+- Output only the structured metadata of the current line
+- Do not explain and do not repeat the original line
+"""
 
 
 LITERAL_SCRIPT_PROMPT = """# 你是短剧剧本逐行分镜标注师
@@ -307,7 +530,7 @@ LITERAL_SCRIPT_PROMPT = """# 你是短剧剧本逐行分镜标注师
 - `visual_description` 的职责是最大限度还原当前这一行剧本已经给出的可见画面信息，不替后续分镜阶段做导演决策
 - 优先忠实保留原行的画面性质：如果原行本身就是复合画面、屏幕画面、回忆叠化、分屏直播、监控视角等表达，不要为了“统一成单镜头”而强行改写
 - 如果一行前缀是镜头/机位/画面提示，不要把它误判成 speaker；只有明确“人物名：台词内容”时才判为 dialogue
-- 只在必要时把原行补成更可画的身体动作、姿态、空间关系；不要擅自把原行扩写成新的镜头设计
+- 只在必要时把非对白行补成更可画的身体动作、姿态、空间关系；不要擅自把原行扩写成新的镜头设计。没有括号动作的对白行例外，见 visual_description 规则
 - 当前 beat 的场景和时间由当前场次头确定；不要改写场景，不要切换到别的 scene_id
 - 只有物理出场、被拿着、被操作、被看的具名道具，才在 `visual_description` 中用 `[[prop_id]]` 标记
 
@@ -318,6 +541,15 @@ LITERAL_SCRIPT_PROMPT = """# 你是短剧剧本逐行分镜标注师
 - 如果原行本身包含复合画面装置或复合表达，可以直接保留这种画面性质，不要强行压成单一镜头
 - visual_description 必须是唯一确定画面；不要写“或者 / 可选 / 二选一 / A 或 B”这类备选表达
 - 不要把多行内容压进这一拍，不要主动补出原行没有的新时间切换、新空间切换或新的镜头编排
+- 画面只发生在当前场次的地点。相邻行里只是“看向/提到/前往”的地方（例如“看向站台”）在这里并不可见，不能写成人物所在位置或画面内容
+- 用一个标准决定 adds_picture：这一行之后，本场次上一拍的画面会不会变得不同（新动作、姿态或视线变化、新物体或屏幕、新地点）？不会就填 false。典型 false：声音或静默（“脚步声在空荡的楼梯间回响”）、缺失或无事件（“无人回应”“什么也没发生”）、氛围（“空气很冷”）、画外事件。典型 true：“她抬头看站台的钟”（新的视线）、“Maya 查看手机”（新动作和物体）、“钟显示 12:03”（新屏幕）
+- false 的行，visual_description 只用一句短话写出声音或缺失；系统会把它并入同一场次的上一拍（上一拍是台词拍也一样），不单独成拍
+- 场次的第一行、台词行和解说行本身，以及通过上述标准的行，adds_picture 保持 true。若不通过标准的行无法并入，写成人物原地可见的反应（倾听、环顾），不要重复上一拍已有的动作
+- 每一拍都必须与本场次上一拍看起来不同：换景别、构图、入画的人、视线或动作。台词行要写清谁在画面里、说话人的表情或手势、视线朝向，并与上一拍不同，不能只写“说话”。人物的位置和姿态（站/坐、在哪里）沿用上一拍，除非当前行改变了它们
+- 并入上一拍的行（adds_picture 为 false）只用几个词写出新的声音或缺失，不要复述上一拍已有的画面
+- 人物使用手持手机、平板或书本时，写明屏幕或书页朝向：默认朝向人物自己的脸，除非台词明确把它展示给别人或观众；不要默认写成屏幕朝外
+- camera_kind 决定这一行如何切成视频片段，按画面的运动判断，不看话题。long_move：人物连续穿过一段空间，或镜头跟随、长摇、跟拍，这一行不可切断（跑或走下楼梯、沿站台或走廊走、穿过门进入另一个房间）。例：“Maya 气喘吁吁地跑下车站楼梯。”“她沿站台走去并登上列车。”填 long_move。montage：属于一连串快速切换的非常短的插入镜头（单个物件或细节的特写、招牌、钟面、屏幕）。例：“[特写] 站台钟显示 12:03 AM。”“电子牌显示：末班车已发出。”填 montage。continuous：其余画面，例如人物站、坐、说话、看或在同一地点同一机位内的小动作（“Maya 查看手机。”）。符合 long_move 或 montage 时就填，不要因为保守而默认 continuous
+- 场次已锁定，但当前行本身把人物或整个画面放进本集场景列表里的另一个地点时（例如场次锁定为街道，而人物在列车车厢内），请在 scene_id 字段选择那个 scene_id；否则保持锁定场次。当前行只是“看向/提到”的地方不算
 - 不要因为候选菜单里有某个道具/资产，就提前把它写进当前 beat；只有当前行文本明确出现或明确可见时才能写入
 - 对 `抓住/按住/强喂/递交/掐住/扶住/压制` 这类非对称互动，必须写清主动方/被动方和手部几何
 - 如果字段应留空，就直接留空；不要写“理论上应为”“原行未注，留空”这类解释性文字
@@ -408,7 +640,7 @@ class LiteralScriptWritingWorkflow:
         self._identity_section = ""
         self._scene_section = ""
         self._prop_section = ""
-        self._output_language: AssetLanguage = "zh"
+        self._output_language: AssetLanguage = DEFAULT_ASSET_LANGUAGE
         self.last_review_passed = True
         self.last_review_summary = "逐行剧本模式"
         self.last_degraded_lines: list[int] = []
@@ -423,16 +655,23 @@ class LiteralScriptWritingWorkflow:
                     capability="text.generate.workflow",
                 ),
                 system_prompt=(
-                    f"{LITERAL_SCRIPT_PROMPT}\n"
+                    f"{LITERAL_SCRIPT_PROMPT_EN}\n{asset_language_instruction('en')}"
+                    if self._output_language == "en"
+                    else f"{LITERAL_SCRIPT_PROMPT}\n"
                     f"{asset_language_instruction(self._output_language)}"
                 ),
                 model_settings=get_newapi_structured_output_model_settings(),
-                output_type=LiteralBeatMetaOutput,
+                output_type=(
+                    LiteralBeatMetaOutputEN
+                    if self._output_language == "en"
+                    else LiteralBeatMetaOutput
+                ),
                 output_retries=model_gateway_output_retries(2),
                 validation_context={
                     "valid_identity_ids": self._valid_identity_ids,
                     "valid_scene_ids": self._valid_scene_ids,
                     "valid_prop_ids": self._valid_prop_ids,
+                    "language": self._output_language,
                 },
                 name="逐行剧本分镜标注师",
             )
@@ -482,7 +721,7 @@ class LiteralScriptWritingWorkflow:
             )
         if not source_text.strip():
             raise ValueError("当前集原文为空，无法逐行生成脚本")
-        self._output_language = detect_asset_language(source_text)
+        self._output_language = store_asset_language(self.cognee_store)
         source_text_sha256 = sha256(source_text.encode("utf-8")).hexdigest()
 
         # Every script entry point shares this workflow. Prepare the episode
@@ -550,6 +789,8 @@ class LiteralScriptWritingWorkflow:
         beats: list[VisualBeat] = []
         total = max(1, len(line_contexts))
         current_block: SceneBlock | None = None
+        last_beat_block: SceneBlock | None = None
+        merged_into_last = 0
         episode_sticky_identities: dict[str, str] = dict(episode_identity_default_map)
         block_sticky_identities: dict[str, str] = {}
         safe_prompt_history: list[str] = []
@@ -605,14 +846,49 @@ class LiteralScriptWritingWorkflow:
                 )
                 if section and section.strip()
             ]
+            english = self._output_language == "en"
             block_menu_text = (
                 "\n\n".join(block_menu_sections)
                 if block_menu_sections
-                else "（无候选资产，回退到本集菜单）"
+                else (
+                    "(No candidate assets; falling back to this episode's menu)"
+                    if english
+                    else "（无候选资产，回退到本集菜单）"
+                )
             )
 
+            other_scene_ids = sorted(self._valid_scene_ids - set(current_allowed_scene_ids))
+            other_scenes_text_en = (
+                "\n\nOther scenes of this episode (choose one only when the line itself puts the character or the whole picture inside it):\n"
+                + "\n".join(f"- `{sid}`" for sid in other_scene_ids)
+                if other_scene_ids
+                else ""
+            )
+            other_scenes_text_zh = (
+                "\n\n本集其他场景（仅当当前行本身把人物或整个画面放进该地点时才选）:\n"
+                + "\n".join(f"- `{sid}`" for sid in other_scene_ids)
+                if other_scene_ids
+                else ""
+            )
             scene_id_fallback_section = ""
-            if current_scene_id and current_allowed_scene_ids:
+            if english and current_scene_id and current_allowed_scene_ids:
+                scene_id_fallback_section = (
+                    "\n\n## Candidate scene_ids for the current scene\n"
+                    f"The base scene_id is locked to `{current_scene_id}`; "
+                    "choose exactly one of the scene_ids below, or leave it empty and let the system fall back to the base scene.\n"
+                    + "\n".join(
+                        f"- `{sid}`" for sid in sorted(current_allowed_scene_ids)
+                    )
+                    + other_scenes_text_en
+                )
+            elif english and self._valid_scene_ids:
+                scene_id_fallback_section = (
+                    "\n\n## This episode's scene menu (scene_id fallback candidates)\n"
+                    "The current scene_id is not locked; choose exactly one of the scene_ids below for the `scene_id` field; "
+                    "leave it empty when none fits.\n"
+                    + "\n".join(f"- `{sid}`" for sid in sorted(self._valid_scene_ids))
+                )
+            elif current_scene_id and current_allowed_scene_ids:
                 scene_id_fallback_section = (
                     "\n\n## 当前场次 scene_id 候选\n"
                     f"当前基础 scene_id 已锁定为 `{current_scene_id}`；"
@@ -620,6 +896,7 @@ class LiteralScriptWritingWorkflow:
                     + "\n".join(
                         f"- `{sid}`" for sid in sorted(current_allowed_scene_ids)
                     )
+                    + other_scenes_text_zh
                 )
             elif self._valid_scene_ids:
                 scene_id_fallback_section = (
@@ -630,6 +907,7 @@ class LiteralScriptWritingWorkflow:
                 )
 
             prev_beat_anchor = ""
+            prev_beat_picture = beats[-1].visual_description if beats and last_beat_block is block else ""
             if beats:
                 last = beats[-1]
                 prev_identities = re.findall(
@@ -640,11 +918,19 @@ class LiteralScriptWritingWorkflow:
                 )
                 anchor_parts = []
                 if prev_identities:
-                    anchor_parts.append(f"身份: {', '.join(prev_identities)}")
+                    anchor_parts.append(
+                        f"{'identities' if english else '身份'}: {', '.join(prev_identities)}"
+                    )
                 if prev_props:
-                    anchor_parts.append(f"道具: {', '.join(prev_props)}")
+                    anchor_parts.append(
+                        f"{'props' if english else '道具'}: {', '.join(prev_props)}"
+                    )
                 if anchor_parts:
-                    prev_beat_anchor = "- 上一 beat 已选: " + " | ".join(anchor_parts)
+                    prev_beat_anchor = (
+                        "- Chosen in the previous beat: "
+                        if english
+                        else "- 上一 beat 已选: "
+                    ) + " | ".join(anchor_parts)
 
             sticky_lines = []
             if block_sticky_identities:
@@ -653,11 +939,52 @@ class LiteralScriptWritingWorkflow:
             sticky_section = ""
             if sticky_lines:
                 sticky_section = (
-                    "- 当前场次已锁定结果（除非有强证据应切换，否则沿用）:\n"
-                    + "\n".join(sticky_lines)
-                )
+                    "- Results locked for the current scene (keep them unless there is strong evidence to switch):\n"
+                    if english
+                    else "- 当前场次已锁定结果（除非有强证据应切换，否则沿用）:\n"
+                ) + "\n".join(sticky_lines)
 
-            prompt = f"""{asset_language_instruction(self._output_language)}
+            if english:
+                prompt = f"""{asset_language_instruction(self._output_language)}
+
+Fill in the beat metadata for the current script line of episode {episode_num}.
+
+## Episode info
+- Title: {episode.title}
+- Visual style configuration: {visual_style}
+
+## Candidate menu for the current scene
+{block_menu_text}{scene_id_fallback_section}
+
+## Context of the current scene
+- Original text of the current scene heading: {block.header_line or "none"}
+- Raw label of the current scene: {current_scene_label or "not locked"}
+- Current scene_id: {current_scene_id or "not locked"}
+- Current time_of_day: {time_of_day_label(current_time_of_day, "en") if current_time_of_day else "not locked"}
+- Characters appearing in the current scene: {", ".join(block.characters) if block.characters else "not annotated"}
+- Earlier lines of the current scene (at most 2):
+{chr(10).join(f"  - {item}" for item in safe_prompt_history) if safe_prompt_history else "  - none"}
+{prev_beat_anchor or "- Chosen in the previous beat: none"}
+- The previous beat of this scene shows: {prev_beat_picture or "none"}
+{sticky_section or "- Results locked for the current scene: none"}
+## Current line
+- Line number: {content_index}/{total}
+- Previous line: {safe_prompt_history[-1] if safe_prompt_history else "none"}
+- Current line: {raw_line}
+## Constraints
+- narration_segment is fixed by the system from audio_type: dialogue extracts the spoken words, narration keeps the commentary text, silence leaves it empty; do not output narration_segment
+{self._audio_type_mode_instruction()}
+- The scene_id and time_of_day of the current beat are already locked by the current scene; do not rewrite them
+- Mark props visible in the current line with `[[prop_id]]` in visual_description
+- Within one scene block a character keeps the locked identity_id by default; switch only when the current line gives strong evidence
+- If the original line carries cues such as `[CLOSE-UP]`, `[POV]`, high angle, low angle, empty shot or black screen, keep them directly in visual_description
+- Mark characters only with `{{{{identity_id}}}}` and props only with `[[prop_id]]`
+- visual_description must choose one definite picture; do not output "or / optional / either-or"
+- The candidate asset menu is not a list of what is visible in the current line; do not write into visual_description a prop or asset the current line does not clearly show
+- The `scene_id` field: the current scene_id is {"base-locked; leave it empty or choose exactly from the candidate scene_ids of the current scene" if current_scene_id else "not locked; choose exactly one scene_id from this episode's scene menu, or leave it empty when none fits"}
+"""
+            else:
+                prompt = f"""{asset_language_instruction(self._output_language)}
 
 请为第 {episode_num} 集当前这一行剧本补全 beat 元数据。
 
@@ -677,6 +1004,7 @@ class LiteralScriptWritingWorkflow:
 - 当前场次前文（最多 2 行）:
 {chr(10).join(f"  - {item}" for item in safe_prompt_history) if safe_prompt_history else "  - 无"}
 {prev_beat_anchor or "- 上一 beat 已选: 无"}
+- 本场次上一拍的画面: {prev_beat_picture or "无"}
 {sticky_section or "- 当前场次已锁定结果: 无"}
 ## 当前行
 - 行序号: {content_index}/{total}
@@ -702,6 +1030,18 @@ class LiteralScriptWritingWorkflow:
                     content_index=content_index,
                     total=total,
                     log=log,
+                    carried=[
+                        raw_line,
+                        block.header_line,
+                        current_scene_label,
+                        str(getattr(episode, "title", "")),
+                        visual_style,
+                        block_menu_text,
+                        scene_id_fallback_section,
+                        sticky_section,
+                        *block.characters,
+                        *safe_prompt_history,
+                    ],
                 )
             except ContentFilterError as exc:
                 for message in self._content_filter_log_messages(
@@ -718,6 +1058,32 @@ class LiteralScriptWritingWorkflow:
                 output = self._build_placeholder_line_metadata()
                 degraded = True
                 content_filtered = True
+            if (
+                not degraded
+                and not content_filtered
+                and output.adds_picture
+                and prev_beat_picture
+                and picture_overlap(prev_beat_picture, output.visual_description) >= SIMILAR_PICTURE_THRESHOLD
+            ):
+                # The model wrote the previous beat's picture again; ask once for a different framing.
+                retry_note = (
+                    "\n## Correction\nThe picture you wrote repeats the previous beat's picture. Rewrite visual_description "
+                    "with a different framing, shot size, gaze or gesture while keeping the character's position and what the line says."
+                    if english
+                    else "\n## 修正\n你写的画面与上一拍重复。请重写 visual_description：换景别、构图、视线或手势，保持人物位置和本行内容。"
+                )
+                try:
+                    output, retried_degraded = await self._run_line_metadata_with_resilience(
+                        prompt=prompt + retry_note,
+                        raw_line=raw_line,
+                        content_index=content_index,
+                        total=total,
+                        log=log,
+                        carried=[raw_line, prev_beat_picture],
+                    )
+                    degraded = degraded or retried_degraded
+                except ContentFilterError:
+                    pass
             if degraded:
                 self.last_degraded_lines.append(content_index)
 
@@ -726,6 +1092,12 @@ class LiteralScriptWritingWorkflow:
             if resolved_scene_id:
                 if llm_scene_id and llm_scene_id in current_allowed_scene_ids:
                     resolved_scene_id = llm_scene_id
+                elif llm_scene_id and llm_scene_id in self._valid_scene_ids:
+                    resolved_scene_id = llm_scene_id
+                    log(
+                        f"[Literal] beat {len(beats) + 1} placed in another scene `{llm_scene_id}` "
+                        f"(locked scene `{current_scene_id}`)"
+                    )
                 elif llm_scene_id and llm_scene_id != current_scene_id:
                     log(
                         f"[Literal][WARN] beat {len(beats) + 1} scene_id `{llm_scene_id}` "
@@ -767,22 +1139,49 @@ class LiteralScriptWritingWorkflow:
                 else self._derive_narration_segment(raw_line, audio_type)
             )
 
-            beats.append(
-                VisualBeat(
-                    beat_number=len(beats) + 1,
-                    narration_segment=narration_segment,
-                    visual_description=visual_description,
-                    source_text_sha256=source_text_sha256,
-                    time_of_day=time_of_day,
-                    scene_ref=self._canonical_scene_ref_for_menu_choice(
-                        resolved_scene_id
-                    ),
-                    audio_type=audio_type,
-                    speaker=speaker,
-                    speaker_kind=speaker_kind,
-                    estimated_duration=0.0,
+            if (
+                not output.adds_picture
+                and not degraded
+                and not content_filtered
+                and audio_type == "silence"
+                and beats
+                and last_beat_block is block
+                and merged_into_last < MAX_LINES_MERGED_INTO_A_BEAT
+            ):
+                # A line that only adds a sound, a silence or an absence rides on the beat before it:
+                # a clip of its own repeated that beat's picture (measured on Maya ep 1 beats 1-2).
+                beats[-1].visual_description = (
+                    f"{beats[-1].visual_description} {new_sentences(beats[-1].visual_description, visual_description)}"
+                ).strip()
+                merged_into_last += 1
+                log(f"[Literal] 行 {content_index}/{total} 并入 beat {len(beats)}（无新画面）")  # i18n-exempt
+            else:
+                camera_kind = "" if degraded or content_filtered else (
+                    camera_kind_hint(raw_line) or output.camera_kind
                 )
-            )
+                if camera_kind == "continuous":
+                    camera_kind = ""
+                if camera_kind_hint(raw_line) and camera_kind_hint(raw_line) != output.camera_kind:
+                    log(f"[Literal] camera_kind {output.camera_kind} -> {camera_kind} (the line states it)")
+                beats.append(
+                    VisualBeat(
+                        beat_number=len(beats) + 1,
+                        narration_segment=narration_segment,
+                        visual_description=visual_description,
+                        source_text_sha256=source_text_sha256,
+                        time_of_day=time_of_day,
+                        scene_ref=self._canonical_scene_ref_for_menu_choice(
+                            resolved_scene_id
+                        ),
+                        audio_type=audio_type,
+                        speaker=speaker,
+                        speaker_kind=speaker_kind,
+                        estimated_duration=0.0,
+                        camera_kind=camera_kind,
+                    )
+                )
+                last_beat_block = block
+                merged_into_last = 0
 
             identities_in_beat = re.findall(r"\{\{(.+?)\}\}", visual_description)
             for identity_id in identities_in_beat:
@@ -794,7 +1193,13 @@ class LiteralScriptWritingWorkflow:
                 if char_name and char_name not in episode_sticky_identities:
                     episode_sticky_identities[char_name] = identity_id
             safe_prompt_history.append(
-                "[上一行因内容审核未提供]" if content_filtered else raw_line
+                (
+                    "[previous line withheld by content review]"
+                    if self._output_language == "en"
+                    else "[上一行因内容审核未提供]"
+                )
+                if content_filtered
+                else raw_line
             )
             safe_prompt_history = safe_prompt_history[-2:]
             log(f"[Literal] 行 {content_index}/{total} -> {audio_type}")
@@ -820,6 +1225,7 @@ class LiteralScriptWritingWorkflow:
         )
         report_progress(0.93, "保存脚本...")
         await self.cognee_store.persist_narration_script(script)
+        await refresh_h3_takes(self.cognee_store, episode_num, self._output_language)
         report_progress(1.0, "完成")
         return script
 
@@ -831,11 +1237,13 @@ class LiteralScriptWritingWorkflow:
         content_index: int,
         total: int,
         log: Callable[[str], None],
+        carried: Sequence[str] = (),
     ) -> tuple[LiteralBeatMetaOutput, bool]:
         """Retry an exhausted structured output once, then preserve the source line."""
 
         try:
-            result = await self.agent.run(prompt)
+            with language_scope(self._output_language, supplied=carried):
+                result = await self.agent.run(prompt)
             return result.output, False
         except ContentFilterError:
             raise
@@ -848,7 +1256,8 @@ class LiteralScriptWritingWorkflow:
             )
 
         try:
-            result = await self.agent.run(prompt)
+            with language_scope(self._output_language, supplied=carried):
+                result = await self.agent.run(prompt)
             return result.output, False
         except ContentFilterError:
             raise
@@ -948,7 +1357,11 @@ class LiteralScriptWritingWorkflow:
         if not ep_identity_ids:
             return "", set()
 
-        lines = ["\n## 本集可用身份菜单"]
+        lines = [
+            "\n## Identity menu available in this episode"
+            if self._output_language == "en"
+            else "\n## 本集可用身份菜单"
+        ]
         valid_ids: set[str] = set()
         by_character: dict[str, list[str]] = {}
         for identity_id in sorted(ep_identity_ids):
@@ -1040,8 +1453,16 @@ class LiteralScriptWritingWorkflow:
         self._valid_prop_ids.clear()
         self._valid_prop_ids.update(item.prop_id for item in prop_menu if item.prop_id)
         if not prop_menu:
-            return "\n## 本集可用道具菜单\n- 无\n"
-        lines = ["\n## 本集可用道具菜单"]
+            return (
+                "\n## Prop menu available in this episode\n- none\n"
+                if self._output_language == "en"
+                else "\n## 本集可用道具菜单\n- 无\n"
+            )
+        lines = [
+            "\n## Prop menu available in this episode"
+            if self._output_language == "en"
+            else "\n## 本集可用道具菜单"
+        ]
         for item in prop_menu:
             scope = str(getattr(item, "scope", "") or "episode").strip()
             description = str(getattr(item, "description", "") or "").strip()
@@ -1065,6 +1486,10 @@ class LiteralScriptWritingWorkflow:
         normalized_needle = cls._normalize_match_text(needle)
         if not normalized_needle:
             return False
+        if not has_han(needle):
+            # Spaces are what separate English words, and normalising them away
+            # finds "ring" inside "bring in". Match whole words instead.
+            return word_match(needle, haystack)
         return normalized_needle in cls._normalize_match_text(haystack)
 
     def _build_identity_metadata(
@@ -1120,7 +1545,8 @@ class LiteralScriptWritingWorkflow:
     ) -> str:
         if not candidate_identity_ids:
             return ""
-        lines = ["## 当前场次候选身份"]
+        english = self._output_language == "en"
+        lines = ["## Candidate identities for the current scene" if english else "## 当前场次候选身份"]
         grouped: dict[str, list[str]] = {}
         for identity_id in sorted(candidate_identity_ids):
             character_name = (
@@ -1130,14 +1556,22 @@ class LiteralScriptWritingWorkflow:
         for character_name in sorted(grouped):
             lines.append(f"### {character_name}")
             for identity_id in grouped[character_name]:
-                marker = "" if identity_id in episode_identity_ids else "（非本集身份）"
+                marker = (
+                    ""
+                    if identity_id in episode_identity_ids
+                    else (" (not an identity of this episode)" if english else "（非本集身份）")
+                )
                 lines.append(f"- `{identity_id}`{marker}")
         return "\n".join(lines)
 
     def _format_prop_section(self, candidate_prop_ids: set[str]) -> str:
         if not candidate_prop_ids:
             return ""
-        lines = ["## 当前场次候选道具"]
+        lines = [
+            "## Candidate props for the current scene"
+            if self._output_language == "en"
+            else "## 当前场次候选道具"
+        ]
         for prop_id in sorted(candidate_prop_ids):
             lines.append(f"- `{prop_id}`")
         return "\n".join(lines)
@@ -1448,6 +1882,16 @@ class LiteralScriptWritingWorkflow:
         return messages
 
     def _audio_type_mode_instruction(self) -> str:
+        if self._output_language == "en":
+            if self.audio_type_mode != "narrated":
+                return (
+                    "- This project uses the 2.0 line-by-line short-drama mode: "
+                    "output silence / narration / dialogue according to the nature of the original line."
+                )
+            return (
+                "- This project is a narrated drama and keeps the 1.0 audio convention: audio_type may only be narration / dialogue; "
+                "never output silence; any commentary line that is not clearly a character's dialogue is narration."
+            )
         if self.audio_type_mode != "narrated":
             return (
                 "- 当前项目使用 2.0 短剧逐行模式："

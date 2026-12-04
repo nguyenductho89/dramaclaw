@@ -146,7 +146,7 @@ async def test_scene_extraction_uses_graph_context_without_raw_novel(monkeypatch
     monkeypatch.setattr("cognee.search", fake_search)
     monkeypatch.setattr(LLMGateway, "acreate_structured_output", fake_structured_output)
     monkeypatch.setattr(pipeline, "enrich_scene_environment_from_context", fake_enrich)
-    monkeypatch.setattr(pipeline, "_create_scene_build_agent", lambda *_args: object())
+    monkeypatch.setattr(pipeline, "_create_scene_build_agent", lambda *_args, **_kwargs: object())
 
     scenes = await pipeline.extract_scenes_from_graph(
         dataset_name="novel-demo",

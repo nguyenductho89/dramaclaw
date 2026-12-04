@@ -17,6 +17,9 @@ from novelvideo.egress_context import (
 )
 
 
+PRINT_ATTEMPTS = 3  # draws of a sheet whose print has to match the script's lines
+
+
 def _image_egress_context(envelope: dict[str, Any]) -> TrustedEgressContext | None:
     if type(envelope) is not TrustedRunnerEnvelope:
         return None
@@ -46,6 +49,12 @@ async def _run_prop_reference_asset(
     from novelvideo.cognee import CogneeStore
     from novelvideo.generators.nanobanana_prop import generate_prop_reference
     from novelvideo.generators.nanobanana_grid import scene_reference_feature_billing
+    from novelvideo.generators.prop_print import (
+        print_mismatch,
+        prop_print_kind,
+        read_print,
+        script_print_lines,
+    )
 
     payload = envelope.get("payload") or {}
     prop_name = str(payload["prop_name"])
@@ -78,20 +87,40 @@ async def _run_prop_reference_asset(
             progress=0.50,
             current_task="调用图像模型生成三视图...",
         )
-        with scene_reference_feature_billing():
-            result_path = await generate_prop_reference(
-                visual_prompt=visual_prompt,
-                output_path=str(output_path),
-                style=style,
-                project_dir=str(output_dir),
-                state_dir=str(ctx.state_dir),
-                model=model,
-                egress_context=egress_context,
-            )
-        if not result_path:
-            raise RuntimeError("图像 API 未返回有效图像")
+        kind = prop_print_kind(prop.name, visual_prompt)
+        lines: list[str] = []
+        if kind == "print":
+            beats = [
+                {"visual_description": b.visual_description}
+                for b in await store.sqlite_store.list_visual_beats()
+            ]
+            lines = script_print_lines(prop.name, beats)
+        result_path = None
+        check: dict[str, Any] = {"kind": kind, "lines": lines}
+        for attempt in range(1, PRINT_ATTEMPTS + 1 if lines else 2):
+            with scene_reference_feature_billing():
+                result_path = await generate_prop_reference(
+                    visual_prompt=visual_prompt,
+                    output_path=str(output_path),
+                    style=style,
+                    project_dir=str(output_dir),
+                    state_dir=str(ctx.state_dir),
+                    model=model,
+                    egress_context=egress_context,
+                    prop_name=prop.name,
+                    print_lines=lines,
+                )
+            if not result_path:
+                raise RuntimeError("图像 API 未返回有效图像")
+            if not lines:
+                break
+            # The sheet must show the script's lines and no other readable text; otherwise draw it again.
+            mismatch = print_mismatch(lines, await read_print(result_path))
+            check.update(attempts=attempt, **mismatch)
+            if not mismatch["missing"] and not mismatch["extra"]:
+                break
         await store.sqlite_store.touch_prop_asset(prop.name)
-        return {"prop_name": prop.name, "path": str(result_path), "style": style}
+        return {"prop_name": prop.name, "path": str(result_path), "style": style, "print_check": check}
     finally:
         await store.close()
 

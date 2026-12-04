@@ -117,5 +117,25 @@
       "不得虚构产品功能、价格、资质或活动信息",
       "不同平台版本必须共享同一套已确认品牌事实"
     ]
+  },
+  "en": {
+    "name": "Social Content Set",
+    "description": "Dynamically plans social platform copy, a shared visual and platform-adapted images based on the brand, product or campaign goal.",
+    "planning": {
+      "planning_notes": "First generate one core copy from the user's goal, then dynamically create image plan items according to the platforms and count the user selected; create only the platform versions that are actually needed.",
+      "prompt_guide": "All platform versions share the brand facts and core message, but composition, text density, aspect ratio and visual rhythm should suit the respective platform.",
+      "conduct_rules": [
+        "Decide the number of nodes dynamically from platforms and image_count",
+        "The same content set must keep the brand, product and core selling points consistent",
+        "For each platform, use only the Recipe that matches its delivery format",
+        "Generate and confirm the dynamic plan before creating canvas nodes"
+      ]
+    },
+    "evaluation": {
+      "domain_constraints": [
+        "Do not fabricate product features, prices, qualifications or campaign information",
+        "Versions for different platforms must share the same confirmed brand facts"
+      ]
+    }
   }
 }

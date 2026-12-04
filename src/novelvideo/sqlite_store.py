@@ -20,6 +20,14 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 import aiosqlite
 from rich.console import Console
 
+from novelvideo.scene_headings import localize_scene_headings
+from novelvideo.utils.language_guard import retry_on_foreign_han
+from novelvideo.utils.speech_duration import estimate_speech_seconds
+from novelvideo.utils.source_language import (
+    AssetLanguage,
+    asset_language_instruction,
+    project_asset_language,
+)
 from novelvideo.freezone.workflow_drafts import WORKFLOW_DRAFT_SCHEMA_SQL
 from novelvideo.freezone.workflow_runs import WORKFLOW_RUN_SCHEMA_SQL
 from novelvideo.i18n_message import MessageLike, lmsg
@@ -52,6 +60,10 @@ from novelvideo.utils.asset_names import (
     unique_path_safe_asset_name,
 )
 from novelvideo.utils.identity_refs import (
+    clear_object_field,
+    drop_default_map,
+    drop_id_list,
+    drop_keyed_by_identity,
     remap_default_map,
     remap_id_list,
     remap_identity_id,
@@ -237,12 +249,21 @@ CREATE TABLE IF NOT EXISTS beats (
     shot_order             INTEGER,
     duration_seconds       REAL,
     is_manual_shot         INTEGER DEFAULT 0,
+    camera_kind            TEXT DEFAULT '',
     created_at             TEXT DEFAULT (datetime('now')),
     updated_at             TEXT DEFAULT (datetime('now')),
     PRIMARY KEY (episode_number, beat_number)
 );
 
 CREATE INDEX IF NOT EXISTS idx_beats_episode ON beats(episode_number);
+
+-- H3 takes: runs of beats rendered as one clip (see seedance2_i2v/h3_takes.py); derived data, rebuilt on demand.
+CREATE TABLE IF NOT EXISTS h3_takes (
+    episode_number         INTEGER NOT NULL,
+    anchor_beat            INTEGER NOT NULL,
+    take_json              TEXT NOT NULL DEFAULT '{}',
+    PRIMARY KEY (episode_number, anchor_beat)
+);
 
 CREATE TABLE IF NOT EXISTS sketch_failure_modes (
     code                   TEXT PRIMARY KEY,
@@ -399,7 +420,7 @@ _PROJECT_STORE_SCHEMA_COMPONENT = "project_store"
 # MIGRATION CONTRACT: increment this whenever SQLITE_SCHEMA_SQL or any
 # _ensure_*_columns migration above changes. Existing databases skip the
 # initializer after this version has been recorded.
-_PROJECT_STORE_SCHEMA_VERSION = 5
+_PROJECT_STORE_SCHEMA_VERSION = 6
 
 
 def _table_columns(db: sqlite3.Connection, table: str) -> set[str]:
@@ -449,6 +470,48 @@ def _auto_lease_public_async_methods(cls):
         if inspect.iscoroutinefunction(attr):
             setattr(cls, name, _leased(attr))
     return cls
+
+
+def default_episode_title(number: int, language: AssetLanguage) -> str:
+    return f"Episode {number}" if language == "en" else f"第{number}集"
+
+
+def _episode_metadata_prompt(content: str, language: AssetLanguage) -> str:
+    if language == "en":
+        return f"""{asset_language_instruction(language)}
+
+Analyse the chapter below and extract its key information.
+
+Chapter text:
+{content}
+
+Return JSON with exactly these keys:
+{{
+    "title": "A compelling title (at most 8 words)",
+    "summary": "A summary of the chapter (40-80 words)",
+    "conflict": "The main conflict",
+    "cliffhanger": "The ending hook, if any",
+    "key_events": ["key event 1", "key event 2"],
+    "characters": ["character 1", "character 2"]
+}}
+
+Write title, summary, conflict, cliffhanger and key_events in English. Keep character names exactly as they appear in the text. Return JSON only."""
+    return f"""请分析以下章节内容，提取关键信息。
+
+章节内容：
+{content}
+
+请用 JSON 格式返回以下信息：
+{{
+    "title": "一个吸引人的标题（10字以内）",
+    "summary": "内容摘要（50-100字）",
+    "conflict": "主要冲突或矛盾",
+    "cliffhanger": "结尾悬念（如果有）",
+    "key_events": ["关键事件1", "关键事件2"],
+    "characters": ["出场角色1", "出场角色2"]
+}}
+
+只返回 JSON，不要有其他内容。"""
 
 
 @_auto_lease_public_async_methods
@@ -534,6 +597,7 @@ class SQLiteStore:
                             state_dir=Path(self.state_dir),
                             connection=connection,
                         )
+                        await self._relabel_scene_headings(connection)
                         if self._closing or self._closed:
                             raise StoreClosedError(self.project_dir)
                     except BaseException:
@@ -630,6 +694,7 @@ class SQLiteStore:
             "shot_order": "INTEGER",
             "duration_seconds": "REAL",
             "is_manual_shot": "INTEGER DEFAULT 0",
+            "camera_kind": "TEXT DEFAULT ''",
         }
         for name, definition in columns.items():
             _add_column_if_missing(db, "beats", name, definition)
@@ -1025,12 +1090,80 @@ class SQLiteStore:
             return
         db = await self._ensure_db()
         await db.execute("DELETE FROM characters WHERE name = ?", (name,))
+        await self._cascade_character_delete(
+            name, other_names=[c.name for c in self._characters.values() if c.name != name]
+        )
         await db.commit()
         self._characters.pop(name, None)
         remove_keys = [k for k, v in self._alias_index.items() if v == name]
         for key in remove_keys:
             self._alias_index.pop(key, None)
+        # 级联走的是裸 SQL，内存里的 episodes / beats 还是旧引用，重载一次对齐。
+        await self.load_graph_state()
         console.print(f"[green]已删除角色: {name}[/green]")
+
+    async def _cascade_character_delete(
+        self, name: str, other_names: Iterable[str] = ()
+    ) -> None:
+        """删除角色后，去掉各集里指向它的引用，免得同名重建后 identity_id 悬空。
+
+        列清单见 ``novelvideo.utils.identity_refs``。只清「身份引用」类的列：分镜台词
+        ``speaker`` 和 ``visual_description`` 里的 marker 是用户可见的文本，不替用户
+        改写；``props.owner`` 只是归属标注，悬空无害，也不动。
+        """
+
+        db = await self._ensure_db()
+        async with db.execute(
+            "SELECT number, character_names, identity_ids, "
+            "identity_default_map_json, sketch_colors_json, prop_menu_json "
+            "FROM episodes"
+        ) as cursor:
+            episodes = await cursor.fetchall()
+        for row in episodes:
+            updates: Dict[str, str] = {}
+            for column, value in (
+                ("character_names", drop_id_list(row["character_names"], name, other_names)),
+                ("identity_ids", drop_id_list(row["identity_ids"], name, other_names)),
+                (
+                    "identity_default_map_json",
+                    drop_default_map(row["identity_default_map_json"], name),
+                ),
+                (
+                    "sketch_colors_json",
+                    drop_keyed_by_identity(row["sketch_colors_json"], name, other_names),
+                ),
+                (
+                    "prop_menu_json",
+                    clear_object_field(
+                        row["prop_menu_json"], "owner_identity_id", name, other_names
+                    ),
+                ),
+            ):
+                if value is not None:
+                    updates[column] = value
+            if not updates:
+                continue
+            assignments = ", ".join(f"{column} = ?" for column in updates)
+            await db.execute(
+                f"UPDATE episodes SET {assignments}, updated_at = datetime('now') "
+                "WHERE number = ?",
+                (*updates.values(), row["number"]),
+            )
+
+        async with db.execute(
+            "SELECT episode_number, beat_number, detected_identities_json FROM beats"
+        ) as cursor:
+            beats = await cursor.fetchall()
+        for row in beats:
+            detected = drop_id_list(row["detected_identities_json"], name, other_names)
+            if detected is None:
+                continue
+            await db.execute(
+                "UPDATE beats SET detected_identities_json = ?, "
+                "updated_at = datetime('now') "
+                "WHERE episode_number = ? AND beat_number = ?",
+                (detected, row["episode_number"], row["beat_number"]),
+            )
 
     async def _cascade_character_rename(self, old_name: str, new_name: str) -> None:
         """角色改名后，把散在库里各处的角色名 / identity_id 引用一起改掉。
@@ -1342,6 +1475,31 @@ class SQLiteStore:
         """统一别名查找键，降低空格/大小写差异导致的失配。"""
         return " ".join((value or "").replace("\u3000", " ").strip().lower().split())
 
+    def _localized_scene_headings(self, environment_prompt: str) -> str:
+        """Scene section headings are stored in the project's asset language."""
+        return localize_scene_headings(environment_prompt, project_asset_language(self.state_dir))
+
+    async def _relabel_scene_headings(self, db: aiosqlite.Connection) -> None:
+        """Bring scenes saved before the project had a language onto its headings.
+
+        Only the markers change, so ``updated_at`` stays and no asset looks stale.
+        """
+        cursor = await db.execute(
+            "SELECT name, environment_prompt FROM scenes WHERE environment_prompt != ''"
+        )
+        rows = await cursor.fetchall()
+        changed = [
+            (localized, row["name"])
+            for row in rows
+            if (localized := self._localized_scene_headings(row["environment_prompt"]))
+            != row["environment_prompt"]
+        ]
+        if changed:
+            await db.executemany(
+                "UPDATE scenes SET environment_prompt = ? WHERE name = ?", changed
+            )
+            await db.commit()
+
     async def add_scene(self, scene: NovelScene) -> None:
         """添加或更新场景。"""
         db = await self._ensure_db()
@@ -1369,7 +1527,7 @@ class SQLiteStore:
                 scene.base_scene_id,
                 scene.variant_id,
                 scene.time_of_day,
-                scene.environment_prompt,
+                self._localized_scene_headings(scene.environment_prompt),
                 scene.variant_prompt,
                 scene.description,
                 scene.spatial_layout_image,
@@ -1425,6 +1583,8 @@ class SQLiteStore:
                 set_parts.append("aliases_json = ?")
                 values.append(json.dumps(value, ensure_ascii=False))
             else:
+                if key == "environment_prompt":
+                    value = self._localized_scene_headings(value)
                 set_parts.append(f"{key} = ?")
                 values.append(value)
         if not set_parts:
@@ -1623,8 +1783,32 @@ class SQLiteStore:
         """删除道具。"""
         db = await self._ensure_db()
         cursor = await db.execute("DELETE FROM props WHERE name = ?", (name,))
+        # An episode's prop menu lists props by name. Left behind, the entry
+        # shows the deleted prop again as a "local" one and feeds it back to
+        # later planning.
+        async with db.execute("SELECT number, prop_menu_json FROM episodes") as menus:
+            rows = await menus.fetchall()
+        for row in rows:
+            try:
+                items = json.loads(row["prop_menu_json"] or "[]")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(items, list):
+                continue
+            kept = [
+                item
+                for item in items
+                if not (isinstance(item, dict) and item.get("prop_id") == name)
+            ]
+            if len(kept) != len(items):
+                await db.execute(
+                    "UPDATE episodes SET prop_menu_json = ?, "
+                    "updated_at = datetime('now') WHERE number = ?",
+                    (json.dumps(kept, ensure_ascii=False), row["number"]),
+                )
         await db.commit()
         self._props.pop(name, None)
+        await self.load_graph_state()
         return (cursor.rowcount or 0) > 0
 
     @staticmethod
@@ -1670,6 +1854,94 @@ class SQLiteStore:
                 # while planning is running, and a whole-row write here would
                 # discard whatever menu landed in between.
                 await self.patch_episode(ep.number, identity_ids=ids)
+        await self._cascade_identity_columns(old_id, new_id)
+
+    async def _cascade_identity_columns(self, old_id: str, new_id: str | None) -> None:
+        """Carry an identity rename (or delete) into the columns besides ``identity_ids``.
+
+        ``identity_default_map_json`` is what the script writer checks against
+        ``identity_ids``; left pointing at the old id it silently falls back to
+        every identity. Sketch colors, prop owners and beat detections hold the
+        same id. Ids are matched exactly, never by prefix: ``林_a`` must not touch
+        ``林_ab``.
+        """
+
+        def swap(value: Any) -> Any:
+            return new_id if value == old_id else value
+
+        db = await self._ensure_db()
+        async with db.execute(
+            "SELECT number, identity_default_map_json, sketch_colors_json, "
+            "prop_menu_json FROM episodes"
+        ) as cursor:
+            episodes = await cursor.fetchall()
+        for row in episodes:
+            updates: Dict[str, str] = {}
+            try:
+                default_map = json.loads(row["identity_default_map_json"] or "{}")
+                sketch = json.loads(row["sketch_colors_json"] or "{}")
+                menu = json.loads(row["prop_menu_json"] or "[]")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(default_map, dict) and old_id in default_map.values():
+                updates["identity_default_map_json"] = json.dumps(
+                    {
+                        k: swap(v)
+                        for k, v in default_map.items()
+                        if not (new_id is None and v == old_id)
+                    },
+                    ensure_ascii=False,
+                )
+            if isinstance(sketch, dict) and old_id in sketch:
+                updates["sketch_colors_json"] = json.dumps(
+                    {
+                        (new_id if k == old_id else k): v
+                        for k, v in sketch.items()
+                        if not (new_id is None and k == old_id)
+                    },
+                    ensure_ascii=False,
+                )
+            if isinstance(menu, list) and any(
+                isinstance(i, dict) and i.get("owner_identity_id") == old_id
+                for i in menu
+            ):
+                updates["prop_menu_json"] = json.dumps(
+                    [
+                        {**i, "owner_identity_id": new_id or ""}
+                        if isinstance(i, dict) and i.get("owner_identity_id") == old_id
+                        else i
+                        for i in menu
+                    ],
+                    ensure_ascii=False,
+                )
+            if not updates:
+                continue
+            assignments = ", ".join(f"{column} = ?" for column in updates)
+            await db.execute(
+                f"UPDATE episodes SET {assignments}, updated_at = datetime('now') "
+                "WHERE number = ?",
+                (*updates.values(), row["number"]),
+            )
+        async with db.execute(
+            "SELECT episode_number, beat_number, detected_identities_json FROM beats"
+        ) as cursor:
+            beats = await cursor.fetchall()
+        for row in beats:
+            try:
+                detected = json.loads(row["detected_identities_json"] or "[]")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(detected, list) or old_id not in detected:
+                continue
+            kept = [swap(i) for i in detected if not (new_id is None and i == old_id)]
+            await db.execute(
+                "UPDATE beats SET detected_identities_json = ?, "
+                "updated_at = datetime('now') "
+                "WHERE episode_number = ? AND beat_number = ?",
+                (json.dumps(kept, ensure_ascii=False), row["episode_number"], row["beat_number"]),
+            )
+        await db.commit()
+        await self.load_graph_state()
 
     async def update_character_identity(
         self,
@@ -1718,12 +1990,13 @@ class SQLiteStore:
             if old_img.exists() and not new_img.exists():
                 old_img.replace(new_img)
         char.identities = identities
+        await self._update_character_field(char.name, "identities_json", char.identities_json)
+        # After the write above: the cascade reloads graph state from the db.
         if "identity_name" in updates:
             old_id = identity_id
             new_id = target_identity.identity_id
             if old_id != new_id:
                 await self._cascade_identity_change(old_id, new_id)
-        await self._update_character_field(char.name, "identities_json", char.identities_json)
         console.print(f"[green]已更新 {char.name} 的身份: {target_identity.identity_id}[/green]")
 
     async def delete_character_identity(self, character_name: str, identity_id: str) -> None:
@@ -1739,8 +2012,8 @@ class SQLiteStore:
         if not target_identity:
             raise ValueError(f"身份 {identity_id} 不存在")
         char.identities = identities
-        await self._cascade_identity_change(identity_id, None)
         await self._update_character_field(char.name, "identities_json", char.identities_json)
+        await self._cascade_identity_change(identity_id, None)
         console.print(f"[green]已删除 {char.name} 的身份: {identity_id}[/green]")
 
     async def delete_identity_image(self, character_name: str, identity_id: str) -> bool:
@@ -1896,7 +2169,7 @@ class SQLiteStore:
                 if len(chapter.content) > 200:
                     summary += "..."
                 metadata = {
-                    "title": f"第{chapter.number}集",
+                    "title": default_episode_title(chapter.number, self._asset_language()),
                     "summary": summary,
                     "conflict": "",
                     "cliffhanger": "",
@@ -1906,7 +2179,9 @@ class SQLiteStore:
 
             episode = NovelEpisode(
                 number=chapter.number,
-                title=metadata.get("title", f"第{chapter.number}集"),
+                title=metadata.get(
+                    "title", default_episode_title(chapter.number, self._asset_language())
+                ),
                 chapter_start=chapter.number,
                 chapter_end=chapter.number,
                 content_summary=metadata.get("summary", ""),
@@ -1963,13 +2238,17 @@ class SQLiteStore:
 
         return episodes
 
+    def _asset_language(self) -> AssetLanguage:
+        return project_asset_language(self.state_dir)
+
     async def _generate_episode_metadata(self, episode_num: int, content: str) -> dict:
         """使用 LLM 生成剧集元数据。"""
+        language = self._asset_language()
         try:
             import litellm
 
             from novelvideo.config import (
-                claude_wrapper_enabled,
+                claude_wrapper_enabled_for,
                 get_claude_wrapper_credentials,
                 get_claude_wrapper_model_name,
                 get_newapi_structured_output_litellm_kwargs,
@@ -1977,55 +2256,57 @@ class SQLiteStore:
 
             truncated = content[:8000] if len(content) > 8000 else content
 
-            prompt = f"""请分析以下章节内容，提取关键信息。
+            prompt = _episode_metadata_prompt(truncated, language)
 
-章节内容：
-{truncated}
+            async def ask(extra: str) -> dict:
+                messages = [
+                    {"role": "user", "content": f"{prompt}\n\n{extra}" if extra else prompt}
+                ]
+                if claude_wrapper_enabled_for("LLM_MODEL"):
+                    # The wrapper has no response_format; the prompt asks for JSON only.
+                    api_key, base_url = get_claude_wrapper_credentials()
+                    response = await litellm.acompletion(
+                        model=f"openai/{get_claude_wrapper_model_name('LLM_MODEL')}",
+                        api_base=base_url,
+                        api_key=api_key,
+                        messages=messages,
+                        temperature=0.3,
+                    )
+                else:
+                    response = await litellm.acompletion(
+                        model=os.environ.get("LLM_MODEL", "").strip()
+                        or DEFAULT_COGNEE_LLM_MODEL,
+                        messages=messages,
+                        temperature=0.3,
+                        response_format={"type": "json_object"},
+                        **get_newapi_structured_output_litellm_kwargs(),
+                    )
 
-请用 JSON 格式返回以下信息：
-{{
-    "title": "一个吸引人的标题（10字以内）",
-    "summary": "内容摘要（50-100字）",
-    "conflict": "主要冲突或矛盾",
-    "cliffhanger": "结尾悬念（如果有）",
-    "key_events": ["关键事件1", "关键事件2"],
-    "characters": ["出场角色1", "出场角色2"]
-}}
+                import json
+                import re
 
-只返回 JSON，不要有其他内容。"""
+                text = response.choices[0].message.content.strip()
+                fenced = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, re.DOTALL)
+                return json.loads(fenced.group(1) if fenced else text)
 
-            if claude_wrapper_enabled():
-                # The wrapper has no response_format; the prompt asks for JSON only.
-                api_key, base_url = get_claude_wrapper_credentials()
-                response = await litellm.acompletion(
-                    model=f"openai/{get_claude_wrapper_model_name('LLM_MODEL')}",
-                    api_base=base_url,
-                    api_key=api_key,
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=0.3,
-                )
-            else:
-                response = await litellm.acompletion(
-                    model=os.environ.get("LLM_MODEL", "").strip()
-                    or DEFAULT_COGNEE_LLM_MODEL,
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=0.3,
-                    response_format={"type": "json_object"},
-                    **get_newapi_structured_output_litellm_kwargs(),
-                )
-
-            import json
-            import re
-
-            text = response.choices[0].message.content.strip()
-            fenced = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, re.DOTALL)
-            result = json.loads(fenced.group(1) if fenced else text)
-            return result
+            return await retry_on_foreign_han(
+                ask,
+                lambda meta: [
+                    meta.get("title"),
+                    meta.get("summary"),
+                    meta.get("conflict"),
+                    meta.get("cliffhanger"),
+                    *(meta.get("key_events") or []),
+                ],
+                language,
+                supplied_text=truncated,
+                fields_hint="title, summary, conflict, cliffhanger and key_events",
+            )
 
         except Exception as e:
             console.print(f"[yellow]元数据生成失败: {e}，使用默认值[/yellow]")
             return {
-                "title": f"第{episode_num}集",
+                "title": default_episode_title(episode_num, language),
                 "summary": content[:200] + "..." if len(content) > 200 else content,
                 "conflict": "",
                 "cliffhanger": "",
@@ -2492,6 +2773,7 @@ class SQLiteStore:
                 if "is_manual_shot" in row.keys() and row["is_manual_shot"] is not None
                 else False
             ),
+            camera_kind=row["camera_kind"] if "camera_kind" in row.keys() and row["camera_kind"] else "",
         )
 
     async def list_visual_beats(self) -> List[NovelVisualBeat]:
@@ -2560,6 +2842,7 @@ class SQLiteStore:
             primary = int(order) if order is not None else int(b.beat_number) * 10
             return (primary, int(b.beat_number))
 
+        language = project_asset_language(self.state_dir)
         for b in sorted(beats, key=_order_key):
             result.append(
                 {
@@ -2570,7 +2853,7 @@ class SQLiteStore:
                     "scene_ref": (
                         b.scene_ref.model_dump() if getattr(b, "scene_ref", None) else None
                     ),
-                    "estimated_duration": len(b.narration or "") / 4.0,
+                    "estimated_duration": estimate_speech_seconds(b.narration, language),
                     "audio_type": b.audio_type,
                     "speaker": b.speaker,
                     "speaker_kind": getattr(b, "speaker_kind", "character"),
@@ -2588,6 +2871,7 @@ class SQLiteStore:
                     "shot_order": getattr(b, "shot_order", None),
                     "duration_seconds": getattr(b, "duration_seconds", None),
                     "is_manual_shot": bool(getattr(b, "is_manual_shot", False)),
+                    "camera_kind": getattr(b, "camera_kind", "") or "",
                 }
             )
         return result
@@ -2711,8 +2995,8 @@ class SQLiteStore:
                    detected_identities_json, detected_props_json, scene_ref_json,
                    audio_type, speaker, speaker_kind, time_of_day,
                    video_mode, video_prompt, keyframe_prompt,
-                   shot_order, duration_seconds, is_manual_shot, source_text_sha256)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   shot_order, duration_seconds, is_manual_shot, source_text_sha256, camera_kind)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(episode_number, beat_number) DO UPDATE SET
                    narration=excluded.narration, visual_description=excluded.visual_description,
                    detected_identities_json=excluded.detected_identities_json,
@@ -2728,6 +3012,7 @@ class SQLiteStore:
                    duration_seconds=excluded.duration_seconds,
                    is_manual_shot=excluded.is_manual_shot,
                    source_text_sha256=excluded.source_text_sha256,
+                   camera_kind=excluded.camera_kind,
                    updated_at=datetime('now')""",
                 (
                     b.episode_number,
@@ -2748,6 +3033,7 @@ class SQLiteStore:
                     getattr(b, "duration_seconds", None),
                     1 if getattr(b, "is_manual_shot", False) else 0,
                     getattr(b, "source_text_sha256", "") or "",
+                    getattr(b, "camera_kind", "") or "",
                 ),
             )
         await db.commit()
@@ -2870,9 +3156,30 @@ class SQLiteStore:
         await db.commit()
         return count
 
+    async def replace_h3_takes(self, episode_number: int, takes: List[Dict[str, Any]]) -> None:
+        """Store the episode's H3 takes, replacing the previous plan."""
+        db = await self._ensure_db()
+        await db.execute("DELETE FROM h3_takes WHERE episode_number = ?", (episode_number,))
+        for take in takes:
+            await db.execute(
+                "INSERT INTO h3_takes (episode_number, anchor_beat, take_json) VALUES (?, ?, ?)",
+                (episode_number, int(take["anchor"]), json.dumps(take, ensure_ascii=False)),
+            )
+        await db.commit()
+
+    async def list_h3_takes(self, episode_number: int) -> List[Dict[str, Any]]:
+        db = await self._ensure_db()
+        async with db.execute(
+            "SELECT take_json FROM h3_takes WHERE episode_number = ? ORDER BY anchor_beat",
+            (episode_number,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [json.loads(row["take_json"]) for row in rows]
+
     async def delete_beats_for_episode(self, episode_number: int) -> int:
         """删除指定剧集的所有 beat。"""
         db = await self._ensure_db()
+        await db.execute("DELETE FROM h3_takes WHERE episode_number = ?", (episode_number,))
         cursor = await db.execute(
             "DELETE FROM beats WHERE episode_number = ?",
             (episode_number,),
@@ -3179,6 +3486,48 @@ class SQLiteStore:
                  result_json = excluded.result_json,
                  created_at = excluded.created_at""",
             rows,
+        )
+        await db.commit()
+
+    async def reset_character_analysis(self) -> None:
+        """Forget every stored character-build result so the next build asks the model again.
+
+        Chunk rows stay as the plan and go back to pending; the settled cast and
+        the appearance answers are dropped. Scene caches share the table and are
+        left alone.
+        """
+        db = await self._ensure_db()
+        try:
+            await db.execute("BEGIN")
+            await db.execute(
+                """UPDATE story_analysis_chunks
+                   SET status = 'pending', error = '', result_json = '{}'"""
+            )
+            await db.execute(
+                "DELETE FROM story_analysis_artifacts WHERE artifact_type = 'characters'"
+            )
+            await db.execute(
+                """DELETE FROM story_analysis_item_cache
+                   WHERE artifact_type IN ('character_appearance', 'character_narrator')"""
+            )
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+
+    async def reset_scene_analysis(self) -> None:
+        """Forget every stored scene-build result so the next build asks the model again.
+
+        Only the scene stages' cache rows go: the normalized blocks, each scene's
+        environment description and the location adjudication. Character caches
+        share the table and are left alone, and so are the scenes themselves — a
+        build still adds only what is missing.
+        """
+        db = await self._ensure_db()
+        await db.execute(
+            """DELETE FROM story_analysis_item_cache
+               WHERE artifact_type IN
+                 ('scene_blocks', 'scene_environment', 'scene_adjudication')"""
         )
         await db.commit()
 

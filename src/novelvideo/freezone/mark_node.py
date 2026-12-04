@@ -17,6 +17,8 @@ from novelvideo.freezone.vision_gateway import (
 )
 from novelvideo.egress_context import TrustedEgressContext
 from novelvideo.official_defaults import DEFAULT_FREEZONE_VISION_MODEL
+from novelvideo.utils.language_guard import language_scope
+from novelvideo.utils.source_language import AssetLanguage
 
 FREEZONE_MARK_PROVIDER = "newapi"
 
@@ -29,7 +31,28 @@ def build_mark_detection_task(
     box_y: float | None = None,
     box_width: float | None = None,
     box_height: float | None = None,
+    language: AssetLanguage = "zh",
 ) -> str:
+    if language == "en":
+        lines_en = [
+            "You are an assistant that recognises local elements of a canvas node.",
+            "I will give you one full image and one cropped detail of it.",
+            "Identify the most important nameable visual element in the clicked or box-selected area.",
+            'Output only a JSON object, with no markdown and no explanation, for example: {"label":"old man","note":"main figure"}',
+            "Rules:",
+            '- label is a short English noun, preferably 1-3 words, for example "old man", "oxygen tube", "hospital bed", "glasses".',
+            '- note may be empty; if needed, add only a very short remark, for example "main figure", "keep consistent".',
+            "- For a person, prefer a type or an appearance-based description rather than a full sentence.",
+        ]
+        if point_x is not None and point_y is not None:
+            lines_en.append(f"Normalized click point: x={point_x:.4f}, y={point_y:.4f}")
+        if all(v is not None for v in [box_x, box_y, box_width, box_height]):
+            lines_en.append(
+                "Normalized selection box: "
+                f"x={float(box_x):.4f}, y={float(box_y):.4f}, "
+                f"w={float(box_width):.4f}, h={float(box_height):.4f}"
+            )
+        return "\n".join(lines_en)
     lines = [
         "你是一个画布节点局部元素识别助手。",
         "我会给你一张完整图片，以及一张局部裁剪图。",
@@ -119,6 +142,7 @@ async def detect_freezone_mark(
     box_height: float | None = None,
     provider: str = FREEZONE_MARK_PROVIDER,
     model: str | None = None,
+    language: AssetLanguage = "zh",
     egress_context: TrustedEgressContext | None = None,
 ) -> dict[str, Any]:
     prompt = build_mark_detection_task(
@@ -128,6 +152,7 @@ async def detect_freezone_mark(
         box_y=box_y,
         box_width=box_width,
         box_height=box_height,
+        language=language,
     )
     crop_bytes = crop_mark_focus_image(
         image_path,
@@ -154,21 +179,22 @@ async def detect_freezone_mark(
         images=[full_image, crop_bytes],
         timeout_seconds=FREEZONE_MARK_TIMEOUT_SECONDS,
     )
-    used_model, text = await call_freezone_vision_model(
-        prompt=prompt,
-        images=[
-            VisionInput(
-                data=full_image,
-                media_type=image_media_type(image_path.name),
+    with language_scope(language):
+        used_model, text = await call_freezone_vision_model(
+            prompt=prompt,
+            images=[
+                VisionInput(
+                    data=full_image,
+                    media_type=image_media_type(image_path.name),
+                ),
+                VisionInput(data=crop_bytes, media_type="image/png"),
+            ],
+            model_override=model or None,
+            timeout_seconds=FREEZONE_MARK_TIMEOUT_SECONDS,
+            transport_context=(
+                vision_egress.transport_context if vision_egress is not None else None
             ),
-            VisionInput(data=crop_bytes, media_type="image/png"),
-        ],
-        model_override=model or None,
-        timeout_seconds=FREEZONE_MARK_TIMEOUT_SECONDS,
-        transport_context=(
-            vision_egress.transport_context if vision_egress is not None else None
-        ),
-    )
+        )
     payload = _extract_json_object(text)
     label = str(payload.get("label") or "").strip()
     note = str(payload.get("note") or "").strip()

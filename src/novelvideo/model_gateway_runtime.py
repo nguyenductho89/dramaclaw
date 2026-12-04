@@ -577,6 +577,8 @@ def _clear_agent_singletons() -> list[str]:
             "_translation_agent",
             "_story_script_agent",
             "_video_story_script_agent",
+            "_story_script_agent_en",
+            "_video_story_script_agent_en",
         ),
         "novelvideo.agents.global_video_optimizer": ("_global_video_optimizer",),
     }

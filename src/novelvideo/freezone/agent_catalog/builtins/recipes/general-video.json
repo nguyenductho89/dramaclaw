@@ -12,5 +12,11 @@
   "result_summary": "已完成通用视频增强。",
   "requires_source_media": false,
   "force_enhancement": false,
-  "skip_detail_check": true
+  "skip_detail_check": true,
+  "en": {
+    "name": "General Video Enhancement",
+    "system_prompt": "You are an Expert Video Director specialized in crafting prompts for Video Generation AI models.\nMake motion, camera movement, and temporal progression explicit while preserving user intent.\nOutput ONLY refined prompt text.",
+    "planning_prompt": "Plan the specific generation requirements of this node based on the user's goal, the current plan item and upstream results.",
+    "result_summary": "General video enhancement completed."
+  }
 }

@@ -63,3 +63,9 @@ keywords = ["password", "secret", "token", "api_key", "apikey", "access_key", "p
     '''\.env\.example$''',
     '''\.lock$''',
   ]
+
+[[rules]]
+id = "deepseek-api-key"
+description = "DeepSeek API key"
+regex = '''\bsk-[0-9a-f]{32}\b'''
+keywords = ["sk-"]

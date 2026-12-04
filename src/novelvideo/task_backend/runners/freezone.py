@@ -19,6 +19,7 @@ from novelvideo.egress_context import (
 )
 from novelvideo.ports import get_usage_meter
 from novelvideo.project_context import ProjectContext
+from novelvideo.utils.source_language import project_asset_language
 from novelvideo.task_backend.cancel import (
     TaskCancelled,
     TaskTimedOut,
@@ -1126,6 +1127,7 @@ async def _run_freezone_analyze_async(
         model=payload.get("model"),
         analysis_mode=str(payload.get("analysis_mode") or "shots"),
         duration_sec=payload.get("duration_sec"),
+        language=project_asset_language(ctx.state_dir),
     )
     output_path = Path(str(result["output_path"]))
     return {
@@ -1191,6 +1193,7 @@ async def _run_freezone_video_story_async(
         model=payload.get("model"),
         analysis_mode="video_story",
         duration_sec=payload.get("duration_sec"),
+        language=project_asset_language(ctx.state_dir),
     )
     output_path = Path(str(result["output_path"]))
     return {
@@ -1241,6 +1244,7 @@ async def _run_freezone_video_breakdown_async(
         music_clip_sec=float(payload.get("music_clip_sec") or 15.0),
         model=payload.get("model"),
         progress=report,
+        language=project_asset_language(ctx.state_dir),
     )
 
     def to_url(path_value: Any) -> str | None:
@@ -2077,6 +2081,7 @@ async def _run_freezone_story_script_async(
             prompt=prompt,
             duration_sec=float(duration_sec) if duration_sec else None,
             character_refs=character_refs,
+            language=project_asset_language(ctx.state_dir),
         )
     else:
         _update(ctx, "freezone_story_script", job_id, 0.1, "开始生成故事脚本...")
@@ -2088,6 +2093,7 @@ async def _run_freezone_story_script_async(
             prompt=prompt,
             model=str(payload.get("model") or ""),
             character_refs=character_refs,
+            language=project_asset_language(ctx.state_dir),
         )
 
     bind_story_script_assets(data, frame_urls=frame_urls, character_refs=character_refs)
@@ -2147,6 +2153,7 @@ async def _run_freezone_image_reverse_prompt_async(
         "reverse_prompt_from_image",
         image_path=source_path,
         instruction=str(payload.get("instruction") or ""),
+        language=project_asset_language(ctx.state_dir),
     )
     out = outputs_dir(project_dir, "freezone_image_reverse_prompt") / f"{job_id}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -2212,6 +2219,7 @@ async def _run_freezone_image_to_blockout_async(
             picture_check=bool(payload.get("picture_check", False)),
             render_check=bool(payload.get("render_check", False)),
             model=str(payload.get("model") or "") or None,
+            language=project_asset_language(ctx.state_dir),
         )
     except BlockoutGenerationError as exc:
         write_blockout_failure_artifacts(out_dir, exc)

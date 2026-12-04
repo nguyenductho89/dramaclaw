@@ -375,6 +375,8 @@ export function useGlobalOptimizeBillingQuote(
 
 export interface Seedance2BeatStatus {
   beat_number: number;
+  /** Present for a beat that stands for a whole H3 take (H3 Shots only). */
+  take?: Omit<H3Take, "references" | "segments"> & { segments: number[][]; shots?: never };
   audio_type: string;
   seedance2_config_json: string;
   media: {
@@ -397,6 +399,8 @@ export interface Seedance2BeatStatus {
     text_overlay_enabled: boolean;
     text_overlay: Record<string, unknown>;
     inputs_stale: boolean;
+    /** Reference problems of the saved prompt (H3 Shots only). */
+    issues?: { code: string; refs: string[] }[];
   };
   assets: {
     total: number;
@@ -472,14 +476,18 @@ export function useSeedance2BeatStatus(
   episode: number,
   beatNum: number,
   enabled: boolean,
+  options?: { assetsOnly?: boolean },
 ) {
+  const assetsOnly = options?.assetsOnly === true;
   return useQuery({
-    queryKey: seedance2BeatStatusKey(project, episode, beatNum),
+    queryKey: assetsOnly
+      ? [...seedance2BeatStatusKey(project, episode, beatNum), "assets-only"]
+      : seedance2BeatStatusKey(project, episode, beatNum),
     queryFn: ({ signal }) =>
       api
         .get(
           p`api/v1/projects/${project}/episodes/${episode}/beats/${beatNum}/seedance2-status`,
-          { signal },
+          { signal, ...(assetsOnly ? { searchParams: { assets_only: "true" } } : {}) },
         )
         .json<OkResponse<Seedance2BeatStatus> | ErrorResponse>(),
     enabled: enabled && !!project && !!episode && !!beatNum,
@@ -641,12 +649,14 @@ export function useGenerateSeedance2Prompt(project: string, episode: number) {
       manualPromptReference,
       promptGuidance,
       promptGuidanceTemplateKeys,
+      assetsOnly,
     }: {
       beatNum: number;
       videoBackend?: string;
       manualPromptReference?: string;
       promptGuidance?: string;
       promptGuidanceTemplateKeys?: string[];
+      assetsOnly?: boolean;
     }) =>
       jsonWithBackendError<OkResponse<Seedance2PromptResult> | ErrorResponse>(
         api.post(
@@ -657,6 +667,7 @@ export function useGenerateSeedance2Prompt(project: string, episode: number) {
               manual_prompt_reference: manualPromptReference ?? "",
               prompt_guidance: promptGuidance ?? "",
               prompt_guidance_template_keys: promptGuidanceTemplateKeys ?? [],
+              ...(assetsOnly ? { assets_only: true } : {}),
             },
             throwHttpErrors: false,
           },
@@ -761,5 +772,71 @@ export function useRegenerateBeatVideo(project: string, episode: number) {
           },
         ),
       ),
+  });
+}
+
+export type H3TakeKind = "dialogue" | "continuous" | "long_move" | "montage";
+
+/** A run of beats that H3 renders as one clip, planned on the server (seedance2_i2v/h3_takes.py). */
+export interface H3TakeIssue {
+  code: "space_change" | "long_move_inside" | "montage_mixed" | "time_jump" | "other";
+  beats: number[];
+  note: string;
+}
+
+export interface H3Take {
+  anchor: number;
+  beats: number[];
+  segments: number[][];
+  /** Length of every segment, in seconds. */
+  seconds: number;
+  engine: "v16" | "multishot";
+  kind: H3TakeKind;
+  split_reason: string;
+  note: string;
+  references: string[];
+  /** The model review of this take (the review task fills it; planning the takes again drops it). */
+  review?: { issues: H3TakeIssue[]; reviewed_at: string };
+}
+
+export function useH3Takes(project: string, episode: number) {
+  return useQuery({
+    queryKey: queryKeys.h3Takes(project, episode),
+    queryFn: ({ signal }) =>
+      api
+        .get(p`api/v1/projects/${project}/episodes/${episode}/h3-takes`, { signal })
+        .json<OkResponse<{ takes: H3Take[] }>>(),
+    enabled: !!project && episode > 0,
+  });
+}
+
+export function usePlanH3Takes(project: string, episode: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api
+        .post(p`api/v1/projects/${project}/episodes/${episode}/h3-takes/plan`)
+        .json<OkResponse<{ takes: H3Take[] }>>(),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.h3Takes(project, episode) });
+      void qc.invalidateQueries({ queryKey: queryKeys.beats(project, episode) });
+    },
+  });
+}
+
+/** Starts the model review of an episode's takes; progress arrives through the `h3_take_review` task. */
+export function useReviewH3Takes(project: string, episode: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      jsonWithBackendError<TaskResponse | ErrorResponse>(
+        api.post(p`api/v1/projects/${project}/episodes/${episode}/h3-takes/review`, {
+          throwHttpErrors: false,
+        }),
+      ),
+    onSuccess: (res) => {
+      if (res.ok === false) return;
+      void qc.invalidateQueries({ queryKey: queryKeys.tasks(project) });
+    },
   });
 }

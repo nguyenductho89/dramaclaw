@@ -1,3 +1,4 @@
+import json
 import struct
 from pathlib import Path
 
@@ -8,6 +9,15 @@ from novelvideo.seedance2_i2v.models import Seedance2I2VMode
 
 
 pytestmark = pytest.mark.m09
+
+
+def _chinese_state_dir(tmp_path: Path) -> Path:
+    state_dir = tmp_path / "state" / "alice" / "project"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    config = state_dir / "project_config.json"
+    stored = json.loads(config.read_text(encoding="utf-8")) if config.exists() else {}
+    config.write_text(json.dumps({**stored, "asset_language": "zh"}), encoding="utf-8")
+    return state_dir
 
 
 def _write_png(path: Path, *, width: int = 512, height: int = 768) -> None:
@@ -81,7 +91,7 @@ def test_multimodal_assets_resolve_scene_variant_to_derived_scene_master(tmp_pat
 
     assets = build_seedance2_project_assets(
         project_output=project_dir,
-        state_dir=tmp_path / "state" / "alice" / "project",
+        state_dir=_chinese_state_dir(tmp_path),
         episode=1,
         beat={
             "beat_number": 1,
@@ -114,7 +124,7 @@ def test_multimodal_assets_resolve_time_of_day_to_time_plate(tmp_path):
 
     assets = build_seedance2_project_assets(
         project_output=project_dir,
-        state_dir=tmp_path / "state" / "alice" / "project",
+        state_dir=_chinese_state_dir(tmp_path),
         episode=1,
         beat={
             "beat_number": 1,
@@ -150,7 +160,7 @@ def test_multimodal_assets_resolve_variant_time_to_variant_time_plate(tmp_path):
 
     assets = build_seedance2_project_assets(
         project_output=project_dir,
-        state_dir=tmp_path / "state" / "alice" / "project",
+        state_dir=_chinese_state_dir(tmp_path),
         episode=1,
         beat={
             "beat_number": 1,
@@ -187,7 +197,7 @@ def test_multimodal_assets_fall_back_to_base_scene_master_when_variant_image_mis
 
     assets = build_seedance2_project_assets(
         project_output=project_dir,
-        state_dir=tmp_path / "state" / "alice" / "project",
+        state_dir=_chinese_state_dir(tmp_path),
         episode=1,
         beat={
             "beat_number": 1,
@@ -296,7 +306,7 @@ def test_multimodal_dialogue_assets_use_character_voice_reference_not_beat_audio
 
     assets = build_seedance2_project_assets(
         project_output=project_dir,
-        state_dir=tmp_path / "state" / "alice" / "project",
+        state_dir=_chinese_state_dir(tmp_path),
         episode=1,
         beat={
             "beat_number": 1,
@@ -395,7 +405,7 @@ def test_multimodal_narration_assets_use_project_narrator_voice_not_beat_audio(
 
     assets = build_seedance2_project_assets(
         project_output=project_dir,
-        state_dir=tmp_path / "state" / "alice" / "project",
+        state_dir=_chinese_state_dir(tmp_path),
         episode=1,
         beat={
             "beat_number": 1,
@@ -440,7 +450,7 @@ def test_multimodal_narration_keeps_project_narrator_mentionable_when_duration_n
 
     assets = build_seedance2_project_assets(
         project_output=project_dir,
-        state_dir=tmp_path / "state" / "alice" / "project",
+        state_dir=_chinese_state_dir(tmp_path),
         episode=1,
         beat={
             "beat_number": 1,
@@ -547,7 +557,7 @@ def test_drama_narration_assets_ignore_first_person_protagonist_voice(tmp_path, 
 
     assets = build_seedance2_project_assets(
         project_output=project_dir,
-        state_dir=tmp_path / "state" / "alice" / "project",
+        state_dir=_chinese_state_dir(tmp_path),
         episode=1,
         beat={
             "beat_number": 1,
@@ -910,3 +920,110 @@ async def test_prepare_dialogue_uses_configured_voice_only_when_audio_enabled(tm
             again.seedance2_config_json, reference_images=["https://example.com/frame.png"],
         )
         assert "reference_audios" not in params
+
+
+def test_multimodal_assets_can_drop_render(tmp_path):
+    from novelvideo.seedance2_i2v.assets import (
+        build_seedance2_project_assets,
+        selected_reference_paths,
+    )
+
+    project_dir = tmp_path / "project"
+    frame = project_dir / "frames" / "ep001" / "beat_01.png"
+    identity = project_dir / "assets" / "characters" / "秦" / "identities" / "青年.png"
+    for image_path in (frame, identity):
+        _write_png(image_path)
+
+    kwargs = dict(
+        project_output=project_dir,
+        state_dir=tmp_path / "state" / "alice" / "project",
+        episode=1,
+        beat={"beat_number": 1, "detected_identities": ["秦_青年"]},
+        mode=Seedance2I2VMode.MULTIMODAL_REFERENCE,
+    )
+    kept = build_seedance2_project_assets(**kwargs)
+    assert any(asset.key == "first_frame" for asset in kept)
+
+    assets = build_seedance2_project_assets(**kwargs, include_render=False)
+    assert all(asset.key != "first_frame" for asset in assets)
+    assert selected_reference_paths(assets, "reference_images") == [str(identity)]
+    assert next(a for a in assets if a.key.startswith("identity:")).image_number == 1
+
+
+def test_first_frame_mode_ignores_include_render(tmp_path):
+    from novelvideo.seedance2_i2v.assets import (
+        build_seedance2_project_assets,
+        selected_reference_paths,
+    )
+
+    project_dir = tmp_path / "project"
+    frame = project_dir / "frames" / "ep001" / "beat_02.png"
+    _write_png(frame)
+
+    assets = build_seedance2_project_assets(
+        project_output=project_dir,
+        state_dir=tmp_path / "state" / "alice" / "project",
+        episode=1,
+        beat={"beat_number": 2},
+        mode=Seedance2I2VMode.FIRST_FRAME,
+        include_render=False,
+    )
+    assert selected_reference_paths(assets, "image_url") == [str(frame)]
+
+
+def _reverse_assets(tmp_path, *, include, scene_dirs, time_of_day=None):
+    from novelvideo.seedance2_i2v.assets import build_seedance2_project_assets
+
+    project_dir = tmp_path / "output" / "alice" / "project"
+    for name, filename in scene_dirs:
+        _write_png(project_dir / "assets" / "scenes" / name / filename)
+    beat = {"beat_number": 1, "scene_ref": {"scene_id": "客厅"}}
+    if time_of_day:
+        beat["time_of_day"] = time_of_day
+    return build_seedance2_project_assets(
+        project_output=project_dir,
+        state_dir=_chinese_state_dir(tmp_path),
+        episode=1,
+        beat=beat,
+        mode=Seedance2I2VMode.MULTIMODAL_REFERENCE,
+        include_render=False,
+        include_scene_reverse=include,
+    ), project_dir
+
+
+def test_scene_reverse_master_is_sent_after_the_master_only_when_asked_and_present(tmp_path):
+    assets, project_dir = _reverse_assets(
+        tmp_path,
+        include=True,
+        scene_dirs=[("客厅", "master.png"), ("客厅", "reverse_master.png")],
+    )
+
+    scene_keys = [a.key for a in assets if a.key.startswith("scene")]
+    assert scene_keys == ["scene:客厅", "scene_reverse:客厅"]
+    reverse = next(a for a in assets if a.key.startswith("scene_reverse:"))
+    assert reverse.path == project_dir / "assets" / "scenes" / "客厅" / "reverse_master.png"
+    assert reverse.selected and reverse.request_field == "reference_images"
+    assert reverse.reference_label == "图片2"
+    assert reverse.label == "场景反打锚点 · 客厅"
+
+
+def test_scene_reverse_master_is_left_out_by_default_and_when_missing(tmp_path):
+    with_files = [("客厅", "master.png"), ("客厅", "reverse_master.png")]
+    off, _ = _reverse_assets(tmp_path / "a", include=False, scene_dirs=with_files)
+    missing, _ = _reverse_assets(tmp_path / "b", include=True, scene_dirs=[("客厅", "master.png")])
+
+    assert not any(a.key.startswith("scene_reverse:") for a in off)
+    assert not any(a.key.startswith("scene_reverse:") for a in missing)
+
+
+def test_a_time_plate_uses_the_reverse_master_of_its_base_scene(tmp_path):
+    assets, project_dir = _reverse_assets(
+        tmp_path,
+        include=True,
+        scene_dirs=[("客厅", "master.png"), ("客厅", "reverse_master.png"), ("客厅_夜", "master.png")],
+        time_of_day="夜晚",
+    )
+
+    reverse = next(a for a in assets if a.key.startswith("scene_reverse:"))
+    assert reverse.key == "scene_reverse:客厅_夜"
+    assert reverse.path == project_dir / "assets" / "scenes" / "客厅" / "reverse_master.png"

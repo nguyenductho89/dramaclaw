@@ -6,6 +6,7 @@ Qwen-Image 2.1 is licensed for research and evaluation only: test output only.
 from __future__ import annotations
 
 import io
+import re
 import os
 
 from PIL import Image
@@ -54,6 +55,21 @@ def compose_graph(prompt: str, image_names: list[str], seed: int, steps: int = E
         "clip": ["2", 0], "vae": ["3", 0], "prompt": prompt, "negative_prompt": "",
         "resolution": EDIT_RESOLUTION, **images_inputs}}
     return {**graph, **sampler(["9", 0], ["4", 2], seed, steps)}
+
+
+_REFERENCE_RE = re.compile(r"\bREFERENCE (\d+)\b")
+
+
+def address_images(prompt: str, reference_count: int) -> str:
+    """Qwen-Image 2.1 reads ``<imageN>``, and image_1 here is the grey canvas, so reference k is ``<image{k+1}>``.
+
+    Prompts written for any image model say ``REFERENCE k``; this puts them in Qwen's own form and gives the canvas
+    its role (an unnamed canvas gets copied into the result).
+    """
+    if not reference_count:
+        return prompt
+    body = _REFERENCE_RE.sub(lambda m: f"<image{int(m.group(1)) + 1}>", prompt)
+    return f"<image1> is a blank grey canvas that only sets the output size; do not copy it.\n{body}"
 
 
 def canvas_png(ratio: str, long_side: int = EDIT_RESOLUTION) -> bytes:

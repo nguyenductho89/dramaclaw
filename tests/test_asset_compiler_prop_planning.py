@@ -233,3 +233,147 @@ async def test_short_block_reuses_prior_episode_prop_without_ai_reanalysis(monke
         "  道具[1]: 笔记本 [本集局部]",
         "  道具[2]: 笔记本 [本集复用]",
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("language", "lines", "expected", "absent"),
+    [
+        (
+            "en",
+            ["Maya runs down the stairs.", "△ The platform is empty.", "△ A light flickers."],
+            "Write every user-visible prose field in English",
+            "所有面向用户的自由文本字段都使用中文",
+        ),
+        (
+            "zh",
+            ["林夏跑下楼梯。", "△ 站台空无一人。", "△ 灯光闪烁。"],
+            "所有面向用户的自由文本字段都使用中文",
+            "Write every user-visible prose field in English",
+        ),
+    ],
+)
+async def test_derived_scene_analysis_follows_source_language(
+    monkeypatch, language, lines, expected, absent
+):
+    import novelvideo.agents.asset_compiler as asset_compiler
+
+    monkeypatch.setattr(
+        "novelvideo.utils.source_language.project_asset_language", lambda _state_dir: language
+    )
+    captured: dict[str, str] = {}
+
+    class FakeAgent:
+        def __init__(self, model, **kwargs):
+            pass
+
+        async def run(self, task: str):
+            captured["task"] = task
+            return SimpleNamespace(output=SimpleNamespace(derived_scenes=[]))
+
+    monkeypatch.setattr(
+        asset_compiler, "get_newapi_text_pydantic_model", lambda *_a, **_k: "m"
+    )
+    monkeypatch.setattr(
+        asset_compiler, "get_newapi_structured_output_model_settings", lambda: {}
+    )
+    monkeypatch.setattr(asset_compiler, "Agent", FakeAgent)
+
+    compiler = asset_compiler.AssetCompiler(_FakeCogneeStore(raw_content=""))
+    block = SimpleNamespace(header_line="1-1 Platform", lines=lines)
+
+    await compiler._analyze_derived_scenes("Platform", block)
+
+    assert expected in captured["task"]
+    assert absent not in captured["task"]
+
+
+def test_english_prop_names_match_whole_words_only():
+    from novelvideo.workflows.literal_script_writing import LiteralScriptWritingWorkflow
+
+    contains = LiteralScriptWritingWorkflow._contains_text
+    assert contains("She turns the key.", "key")
+    assert not contains("Monkey Wrench on the shelf", "key")
+    assert not contains("They bring in the tray", "ring")
+    assert contains("他戴着戒指", "戒指")
+
+
+def test_english_background_props_are_filtered_unless_handled():
+    from novelvideo.agents.asset_compiler import AssetCompiler, PropRequirementEN
+
+    def req(name):
+        return PropRequirementEN(
+            prop_name=name, prop_type="object", visual_prompt="x", description="x"
+        )
+
+    kept = AssetCompiler._filter_background_props(
+        [req("door"), req("Lamp"), req("Subtitle"), req("brass key")],
+        "A door stands in the corner. A lamp hangs above. Mara pockets the brass key.",
+    )
+    assert [r.prop_name for r in kept] == ["brass key"]
+
+    handled = AssetCompiler._filter_background_props(
+        [req("door")], "Mara slams the door shut."
+    )
+    assert [r.prop_name for r in handled] == ["door"]
+
+
+async def test_refresh_rewrites_auto_props_and_prunes_unreferenced_ones():
+    from novelvideo.models import NovelProp
+    from novelvideo.services.prop_promotion_service import (
+        AUTO_PROMOTED_NOTE,
+        promote_episode_props_to_global,
+    )
+
+    class Store:
+        def __init__(self):
+            self.props = {
+                "locket": NovelProp(
+                    name="locket", visual_prompt="old", notes=AUTO_PROMOTED_NOTE
+                ),
+                "ghost": NovelProp(name="ghost", notes=AUTO_PROMOTED_NOTE),
+                "heirloom": NovelProp(name="heirloom", visual_prompt="mine", notes=""),
+            }
+            self.episodes = [
+                SimpleNamespace(
+                    prop_menu=[
+                        {"prop_id": "locket", "visual_prompt": "new silver locket"},
+                        {"prop_id": "heirloom", "visual_prompt": "overwrite attempt"},
+                    ]
+                )
+            ]
+
+        async def list_props(self):
+            return list(self.props.values())
+
+        async def add_prop(self, prop):
+            self.props[prop.name] = prop
+
+        async def update_prop(self, name, **fields):
+            for key, value in fields.items():
+                setattr(self.props[name], key, value)
+
+        async def delete_prop(self, name):
+            return self.props.pop(name, None) is not None
+
+        def get_all_episodes(self):
+            return self.episodes
+
+    store = Store()
+    await promote_episode_props_to_global(store, store.episodes[0].prop_menu)
+    assert store.props["locket"].visual_prompt == "old"  # off by default
+
+    await promote_episode_props_to_global(store, store.episodes[0].prop_menu, refresh=True)
+    assert store.props["locket"].visual_prompt == "new silver locket"
+    assert "ghost" not in store.props
+    assert store.props["heirloom"].visual_prompt == "mine"
+
+
+def test_latin_names_still_match_next_to_chinese_text():
+    from novelvideo.workflows.literal_script_writing import LiteralScriptWritingWorkflow
+
+    contains = LiteralScriptWritingWorkflow._contains_text
+    assert contains("Tom拿起杯子", "Tom")
+    assert contains("桌上放着A4纸", "A4")
+    assert contains("Mary Jane smiled", "Mary-Jane")
+    assert not contains("Tommy left", "Tom")

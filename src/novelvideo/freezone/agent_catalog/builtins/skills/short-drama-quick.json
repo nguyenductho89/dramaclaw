@@ -76,5 +76,24 @@
     "domain_constraints": [
       "工作流必须符合用户目标并保持输入素材一致性"
     ]
+  },
+  "en": {
+    "name": "Short Drama (Quick Test)",
+    "description": "For quickly validating the dynamic short-drama workflow: story planning, character anchors, storyboard, video, voice-over and automatic compositing.",
+    "planning": {
+      "planning_notes": "This is a lightweight test flow; formal, complex short dramas should continue to use the original short-drama Skill. First settle visual_style: if the user has confirmed a visual style, fill in its original meaning; if not confirmed, fill in \"Unspecified\" and do not choose a style yourself. A confirmed style must enter every image and video task itself, or be consumed through prompt_for/context_for from an upstream text node that contains that style; passing it only via image-material edges or Plan input does not count. Every shot item must provide title, prompt and a non-empty narration, where narration is the single line of voice-over or dialogue actually read aloud for that shot.",
+      "prompt_guide": "Keep character identity, costumes, scenes and narrative continuous, with each plan item corresponding to one story shot. A confirmed visual style must be traceable in the image prompt of the visual task or in the upstream text it can consume; if unconfirmed, do not impose a style. The prompt describes only the picture; narration contains only the voice-over or dialogue actually read aloud for that shot, and must not include timecodes, duration, emotion tags, ambient sound, sound effects or music notes.",
+      "conduct_rules": [
+        "Decide the number of nodes and their dependencies dynamically according to the user's goal",
+        "Use only the capabilities declared in allowed_recipe_ids",
+        "Before creating canvas nodes, first generate the dynamic plan and have it confirmed",
+        "The visual style decision must not be omitted: fill in visual_style with a confirmed style and pass it to the visual tasks; fill in \"Unspecified\" if unconfirmed, and never impose one on your own"
+      ]
+    },
+    "evaluation": {
+      "domain_constraints": [
+        "The workflow must match the user's goal and keep the input materials consistent"
+      ]
+    }
   }
 }

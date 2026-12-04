@@ -12,6 +12,8 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from novelvideo.time_of_day import time_of_day_label
+from novelvideo.utils.source_language import DEFAULT_ASSET_LANGUAGE, AssetLanguage
 from novelvideo.time_of_day import is_time_of_day_token, time_of_day_name_candidates
 from novelvideo.utils.asset_names import coerce_path_safe_asset_name, path_safe_asset_name
 from novelvideo.utils.derived_scenes import compose_derived_scene_name
@@ -872,6 +874,10 @@ class VisualBeat(BaseModel):
     )
     duration_seconds: Optional[float] = Field(default=None, description="用户指定目标时长（秒）")
     is_manual_shot: bool = Field(default=False, description="是否为用户手工插入的分镜")
+    camera_kind: str = Field(
+        default="",
+        description="Camera kind of the beat: continuous, long_move or montage (empty = continuous)",
+    )
 
     # ==========================================================================
     # 资产生成状态（Phase 5 新增）
@@ -937,16 +943,20 @@ class VisualBeat(BaseModel):
         self.scene_ref = build_scene_ref(value)
 
 
-def format_beat_narration(audio_type: str, speaker: str, narration: str) -> str:
+def format_beat_narration(
+    audio_type: str, speaker: str, narration: str, language: str = "zh"
+) -> str:
     """统一格式化 beat 的 narration 显示文本。
 
-    dialogue beat → 【台词·{speaker}】{narration}
+    dialogue beat → 【台词·{speaker}】{narration}（英文项目：[Dialogue · {speaker}] …）
     narration beat → {narration}
     silence/action beat → ""
     """
     if audio_type in {"silence", "action"}:
         return ""
     if audio_type == "dialogue" and narration:
+        if language == "en":
+            return f"[Dialogue · {speaker}] {narration}" if speaker else f"[Dialogue] {narration}"
         if speaker:
             return f"【台词·{speaker}】{narration}"
         return f"【台词】{narration}"
@@ -1462,6 +1472,10 @@ class NovelVisualBeat(BaseModel):
     )
     duration_seconds: Optional[float] = Field(default=None, description="用户指定目标时长（秒）")
     is_manual_shot: bool = Field(default=False, description="是否为用户手工插入的分镜")
+    camera_kind: str = Field(
+        default="",
+        description="Camera kind of the beat: continuous, long_move or montage (empty = continuous)",
+    )
 
     @model_validator(mode="after")
     def ensure_fields_not_empty(self) -> "NovelVisualBeat":
@@ -1523,7 +1537,20 @@ class NovelScene(BaseModel):
         return self
 
 
-def build_scene_effective_prompt(scene: NovelScene, base_scene: NovelScene | None = None) -> str:
+def _time_plate_lighting_line(time_of_day: str, language: AssetLanguage) -> str:
+    if language == "zh":
+        return f"整体光照为{time_of_day}时段；未声明改变的结构、陈设和材质继承基础场景。"
+    return (
+        f"Overall lighting: {time_of_day_label(time_of_day, language)}. Structures, furnishings and "
+        "materials that are not declared as changed are inherited from the base scene."
+    )
+
+
+def build_scene_effective_prompt(
+    scene: NovelScene,
+    base_scene: NovelScene | None = None,
+    language: AssetLanguage = DEFAULT_ASSET_LANGUAGE,
+) -> str:
     """Build the display/generation fallback prompt for a scene record.
 
     New derived scenes store only sparse deltas in variant_prompt.  Old derived
@@ -1564,7 +1591,7 @@ def build_scene_effective_prompt(scene: NovelScene, base_scene: NovelScene | Non
             [
                 "",
                 "[Time-of-Day Plate]",
-                f"整体光照为{time_of_day}时段；未声明改变的结构、陈设和材质继承基础场景。",
+                _time_plate_lighting_line(time_of_day, language),
             ]
         )
     if own_prompt and own_prompt != base_prompt and not variant_prompt:

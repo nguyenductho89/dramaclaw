@@ -130,3 +130,111 @@ async def test_structured_agent_sends_no_tools(wrapper_env, monkeypatch):
     assert "tools" not in seen["body"]
     assert "response_format" not in seen["body"]
     assert seen["body"]["model"] == "sonnet"
+
+
+def test_a_claude_model_value_routes_only_that_task(monkeypatch):
+    monkeypatch.delenv("TEXT_LLM_BACKEND", raising=False)
+    monkeypatch.delenv("CLAUDE_CHARACTER_BUILD_MODEL", raising=False)
+    monkeypatch.setenv("CHARACTER_BUILD_MODEL", "sonnet")
+    monkeypatch.setenv("SCENE_BUILD_MODEL", "deepseek-flash")
+
+    assert config.claude_wrapper_enabled_for("CHARACTER_BUILD_MODEL") is True
+    assert config.get_effective_newapi_text_model_name("CHARACTER_BUILD_MODEL") == "sonnet"
+    assert config.claude_wrapper_enabled_for("SCENE_BUILD_MODEL") is False
+
+
+def test_a_task_env_value_beats_the_table_default(monkeypatch):
+    monkeypatch.delenv("CLAUDE_EPISODE_SCENE_PLANNER_MODEL", raising=False)
+    monkeypatch.setenv("EPISODE_SCENE_PLANNER_MODEL", "haiku")
+
+    assert config.get_claude_wrapper_model_name("EPISODE_SCENE_PLANNER_MODEL") == "haiku"
+
+
+def test_the_wrapper_client_retries_transient_failures(wrapper_env):
+    """A 502 from the wrapper (Claude overloaded) is retried; the gateway keeps its own policy."""
+    model = config.get_newapi_text_pydantic_model("SCENE_BUILD_MODEL")
+    assert model.client.max_retries == config.CLAUDE_WRAPPER_HTTP_RETRIES == 2
+
+    gateway = config._newapi_text_openai_model(
+        "deepseek-flash",
+        api_key="k",
+        base_url="http://127.0.0.1:1/v1",
+        timeout_seconds=1.0,
+        profile=None,
+    )
+    assert gateway.client.max_retries == 0
+
+
+async def test_a_wrapper_502_is_retried_then_succeeds(wrapper_env, monkeypatch):
+    attempts = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            return httpx.Response(502, json={"error": {"message": "overloaded"}})
+        return httpx.Response(
+            200,
+            json={
+                "id": "x",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "sonnet",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": '{"title": "ok"}'},
+                    }
+                ],
+            },
+        )
+
+    monkeypatch.setattr(
+        config,
+        "_newapi_text_http_client_factory",
+        lambda *, timeout_seconds: (
+            lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        ),
+    )
+    model = config.get_newapi_text_pydantic_model("SCENE_BUILD_MODEL")
+    result = await Agent(model, output_type=_Plan).run("plan it")
+
+    assert result.output == _Plan(title="ok")
+    assert attempts["n"] == 2
+
+
+async def test_a_raw_line_break_in_the_wrapper_answer_costs_no_retry(wrapper_env, monkeypatch):
+    attempts = {"n": 0}
+    content = '```json\n{"title": "line one\nline two"}\n```'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts["n"] += 1
+        return httpx.Response(
+            200,
+            json={
+                "id": "x",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "sonnet",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": content},
+                    }
+                ],
+            },
+        )
+
+    monkeypatch.setattr(
+        config,
+        "_newapi_text_http_client_factory",
+        lambda *, timeout_seconds: (
+            lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        ),
+    )
+    model = config.get_newapi_text_pydantic_model("SCENE_BUILD_MODEL")
+    result = await Agent(model, output_type=_Plan).run("plan it")
+
+    assert result.output == _Plan(title="line one\nline two")
+    assert attempts["n"] == 1

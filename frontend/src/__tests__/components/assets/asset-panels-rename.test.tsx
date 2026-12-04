@@ -562,9 +562,37 @@ describe("asset panel rename behavior", () => {
     renderWithProviders(<ScenesPanel project="demo" />);
 
     await screen.findByText("Hall_Snow");
-    const buildButton = screen.getByRole("button", { name: "Build from graph" });
+    const buildButton = screen.getByRole("button", { name: "Build scenes" });
     expect(buildButton).not.toBeDisabled();
     expect(buildButton).not.toHaveAttribute("title");
+  });
+
+
+  it("asks the server to forget cached scene results when rebuilding from scratch", async () => {
+    const user = userEvent.setup();
+    let buildBody: unknown = null;
+    server.use(
+      http.get("http://localhost:3000/api/v1/projects/demo/scenes", () =>
+        HttpResponse.json({
+          ok: true,
+          data: [{ name: "Hall", scene_type: "interior", derived_from_scene: "" }],
+        }),
+      ),
+      http.post("http://localhost:3000/api/v1/projects/demo/scenes/build", async ({ request }) => {
+        buildBody = await request.json();
+        return HttpResponse.json({ ok: true, task_id: "t1", task_type: "build_scenes" });
+      }),
+    );
+
+    renderWithProviders(<ScenesPanel project="demo" />);
+
+    await screen.findByText("Hall");
+    await user.click(screen.getByRole("button", { name: "Clear cache and rebuild" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(buildBody).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Clear cache and rebuild" }));
+
+    await waitFor(() => expect(buildBody).toEqual({ fresh: true }));
   });
 
 

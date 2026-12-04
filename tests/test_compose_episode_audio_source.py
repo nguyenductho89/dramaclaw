@@ -217,3 +217,39 @@ def test_compose_episode_rejects_unknown_video_duration(monkeypatch, tmp_path, d
             _ctx(tmp_path),
         )
     assert all(cmd[0] != "ffmpeg" for cmd in commands)
+
+
+def test_compose_fields_make_every_take_an_h3_clip_that_keeps_its_own_sound():
+    from novelvideo.api.routes.generation import compose_take_fields
+
+    takes = [{"anchor": 1, "beats": [1, 2, 3]}, {"anchor": 4, "beats": [4]}, {"anchor": 5, "beats": [5, 6]}]
+    assert compose_take_fields(takes) == {"take_anchors": [1, 4, 5], "take_members": [2, 3, 6]}
+    assert compose_take_fields([]) == {"take_anchors": [], "take_members": []}
+
+
+def test_a_single_beat_take_keeps_the_clips_own_audio_even_when_a_voice_file_exists(monkeypatch, tmp_path):
+    from novelvideo.task_backend.runners import video
+
+    _write_beat_video(tmp_path, episode=1, beat_num=3)
+    audio_dir = tmp_path / "audio" / "ep001"
+    audio_dir.mkdir(parents=True)
+    (audio_dir / "beat_03.mp3").write_bytes(b"tts")
+    manager = _FakeTaskManager()
+    commands = []
+
+    def fake_run(cmd, **_kwargs):
+        commands.append(cmd)
+        if cmd[0] == "ffprobe":
+            if "stream=duration" in cmd:
+                return SimpleNamespace(returncode=0, stdout="1.0\n", stderr="")
+            return SimpleNamespace(returncode=0, stdout="0\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(video, "get_task_manager", lambda: manager)
+    monkeypatch.setattr(video, "run_project_subprocess", fake_run)
+    payload = {"output_dir": str(tmp_path), "beats": [{"beat_number": 3}], "take_anchors": [3], "take_members": []}
+    video.run_compose_episode({"episode": 1, "payload": payload}, _ctx(tmp_path))
+
+    clip_cmd = next(cmd for cmd in commands if cmd[0] == "ffmpeg" and "beat_0003.mp4" in cmd[-1])
+    assert "beat_03.mp3" not in " ".join(clip_cmd)  # the voice file is not an input
+    assert "1:a:0" not in clip_cmd

@@ -13,6 +13,9 @@ pytestmark = pytest.mark.m09
 
 
 class _FakeStore:
+    async def list_h3_takes(self, episode: int):
+        return []
+
     async def get_beats_as_dicts(self, episode: int):
         assert episode == 3
         return [{"beat_number": 1, "narration_segment": "Hello"}]

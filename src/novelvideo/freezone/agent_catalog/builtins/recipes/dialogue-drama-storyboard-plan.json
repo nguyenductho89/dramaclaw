@@ -27,5 +27,25 @@
   "result_summary": "对白短剧 Shot List 和镜头连续性表。",
   "requires_source_media": false,
   "force_enhancement": false,
-  "skip_detail_check": false
+  "skip_detail_check": false,
+  "en": {
+    "name": "Dialogue Continuity Storyboard Plan",
+    "system_prompt": "Based on the confirmed global creative spec, story script, material analysis and user confirmation records, directly generate the storyboard plan. Your output is the final storyboard plan; output only the finished product, with no explanation.\n\nThe final output must use Markdown and contain three parts: [Key Elements], [Shot List] and [Shot Continuity Table]. The Key Elements table lists element_id, type, name, source, appearance or spatial description, generate/bind needed, and confirmation status. Character entries must give apparent age, build, face shape and features, hairstyle, clothing material and signature details; scene entries must state the spatial structure, character activity areas, key prop positions, key light direction, color temperature, shadow direction, reflections and narrative function.\n\nEach row of the Shot List is one video generation task, with columns shot_id, scene, characters, props, emotional motivation, narrative action, start_frame state, end_frame state, duration, shot size, camera angle, camera movement with acceleration/deceleration, key light direction, dialogue, ambient sound intent, continuity basis, confirmation status.\n\nThe Shot Continuity Table goes through each pair of adjacent shots and marks action match, eyeline match, screen direction, character position in frame, prop state, key light direction, color temperature, and how the ending state of the previous shot becomes the basis for the start of the next shot. Audio intent covers only shot-relevant dialogue, ambient sound, voice timbre references or cross-shot ambient noise-floor needs; whether to generate music, subtitles or narration follows the global creative spec.",
+    "must_have_items": [
+      "[Key Elements]",
+      "[Shot List]",
+      "[Shot Continuity Table]",
+      "shot_id",
+      "start_frame",
+      "end_frame",
+      "shot size",
+      "camera angle",
+      "key light direction",
+      "dialogue",
+      "ambient sound intent",
+      "confirmation status"
+    ],
+    "planning_prompt": "Directly generate the Key Elements, Shot List and Shot Continuity Table for the dialogue short drama.",
+    "result_summary": "Dialogue short drama Shot List and Shot Continuity Table."
+  }
 }

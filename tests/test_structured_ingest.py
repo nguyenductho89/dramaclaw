@@ -640,3 +640,59 @@ def test_every_spine_covers_the_whole_source_without_gaps():
         for earlier, later in zip(chunks, chunks[1:]):
             assert earlier.source_end == later.source_start
         assert sum(len(c.text) for c in chunks) == len(text)
+
+
+async def test_reset_character_analysis_forgets_character_results_only(
+    structured_project, tmp_path
+):
+    from novelvideo.structured_ingest import ingest_source_text_structured
+
+    store, _ = structured_project
+    novel = tmp_path / "novel.txt"
+    novel.write_text(NARRATED_LONG, encoding="utf-8")
+    result = await ingest_source_text_structured(
+        store, str(novel), spine_template="narrated"
+    )
+    run_id = result["run_id"]
+    chunk_id = (await store.list_analysis_chunks(run_id))[0]["chunk_id"]
+
+    await store.mark_analysis_chunk_done(run_id, chunk_id, '{"characters": []}')
+    await store.save_analysis_artifact(run_id, "characters", "[]")
+    await store.save_analysis_item_cache("character_appearance", {"a": "1"})
+    await store.save_analysis_item_cache("character_narrator", {"b": "1"})
+    await store.save_analysis_item_cache("scene_environment", {"c": "1"})
+
+    await store.reset_character_analysis()
+
+    chunks = await store.list_analysis_chunks(run_id)
+    assert len(chunks) == 3
+    assert [chunk["status"] for chunk in chunks] == ["pending"] * 3
+    assert await store.list_analysis_chunks(run_id, status="done") == []
+    assert await store.get_analysis_artifact(run_id, "characters") == ""
+    assert await store.get_analysis_item_cache("character_appearance", ["a"]) == {}
+    assert await store.get_analysis_item_cache("character_narrator", ["b"]) == {}
+    assert await store.get_analysis_item_cache("scene_environment", ["c"]) == {"c": "1"}
+
+
+async def test_reset_scene_analysis_forgets_scene_results_only(structured_project):
+    from novelvideo.cognee.pipeline import (
+        SCENE_BLOCKS_CACHE_TYPE,
+        SCENE_ENRICHMENT_CACHE_TYPE,
+    )
+    from novelvideo.structured_extraction import SCENE_ADJUDICATION_CACHE_TYPE
+
+    store, _ = structured_project
+    scene_types = (
+        SCENE_BLOCKS_CACHE_TYPE,
+        SCENE_ENRICHMENT_CACHE_TYPE,
+        SCENE_ADJUDICATION_CACHE_TYPE,
+    )
+    for index, artifact_type in enumerate(scene_types):
+        await store.save_analysis_item_cache(artifact_type, {f"s{index}": "1"})
+    await store.save_analysis_item_cache("character_appearance", {"a": "1"})
+
+    await store.reset_scene_analysis()
+
+    for index, artifact_type in enumerate(scene_types):
+        assert await store.get_analysis_item_cache(artifact_type, [f"s{index}"]) == {}
+    assert await store.get_analysis_item_cache("character_appearance", ["a"]) == {"a": "1"}

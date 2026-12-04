@@ -17,8 +17,10 @@ git fetch -q origin
 git checkout -q -f "$pinned_commit"
 git apply "$here"/patches/*.patch
 # The wrapper's pinned deps only ship wheels for Python 3.10-3.13.
-py=$(command -v python3.12 || command -v python3.11 || true)
+py=$(command -v python3.12 || command -v python3.11 || uv python find 3.12 2>/dev/null || true)
 [ -n "$py" ] || { echo "need python3.12 or python3.11 on PATH" >&2; exit 1; }
-poetry env use "$py"
-poetry install --only main
+# poetry is not always installed: fall back to uvx.
+if command -v poetry >/dev/null; then poetry=(poetry); else poetry=(uvx poetry); fi
+"${poetry[@]}" env use "$py"
+"${poetry[@]}" install --only main
 echo "wrapper ready at $wrapper_dir ($pinned_commit + image patch)"

@@ -68,10 +68,10 @@ export function useCharacterDetails(
 
 export function useBuildCharacters(project: string) {
   return useMutation({
-    mutationFn: () =>
+    mutationFn: (options?: { fresh?: boolean }) =>
       jsonWithBackendError<TaskResponse | ErrorResponse>(
         api.post(p`api/v1/projects/${project}/characters/build`, {
-          json: {},
+          json: { fresh: options?.fresh ?? false },
           throwHttpErrors: false,
         }),
       ),

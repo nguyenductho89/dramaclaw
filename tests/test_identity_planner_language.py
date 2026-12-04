@@ -1,6 +1,10 @@
 from types import SimpleNamespace
 
+import json
+
 import pytest
+
+from novelvideo.utils.language_guard import foreign_han_runs
 
 import novelvideo.agents.identity_planner as identity_planner_module
 from novelvideo.agents.identity_planner import (
@@ -11,6 +15,14 @@ from novelvideo.agents.identity_planner import (
     IdentityPlanner,
     IdentityRequirement,
 )
+
+
+@pytest.fixture
+def _chinese_project(monkeypatch):
+    """Declare the project Chinese for a test whose fake store has no config file."""
+    monkeypatch.setattr(
+        "novelvideo.utils.source_language.project_asset_language", lambda _state_dir: "zh"
+    )
 
 
 class _Store:
@@ -53,7 +65,7 @@ async def test_english_identity_analysis_explicitly_requires_english(
 
         async def run(self, task):
             captured.append((task, None))
-            if self.output_type is EpisodeDefaultIdentities:
+            if issubclass(self.output_type, EpisodeDefaultIdentities):
                 output = EpisodeDefaultIdentities(
                     defaults=[
                         DefaultIdentityRequirement(
@@ -98,6 +110,60 @@ async def test_english_identity_analysis_explicitly_requires_english(
 
     prompt_text = "\n".join(value for value, _ in captured if isinstance(value, str))
     assert "Write every user-visible prose field in English" in prompt_text
+    # The whole request is English: no Chinese prompt with an English rule on top.
+    assert not foreign_han_runs(prompt_text, source)
+    assert "Do not include the character's name" in prompt_text or "other identity" in prompt_text
+    assert all(
+        not output_type.__doc__ for _, output_type in captured if output_type is not None
+    )
+    output_types = [output_type for _, output_type in captured if output_type is not None]
+    assert output_types and all(
+        not foreign_han_runs(json.dumps(model.model_json_schema(), ensure_ascii=False))
+        for model in output_types
+    )
+
+
+@pytest.mark.usefixtures("_chinese_project")
+@pytest.mark.asyncio
+async def test_chinese_identity_analysis_omits_english_label_rule(monkeypatch):
+    captured = []
+
+    class FakeAgent:
+        def __init__(self, *args, system_prompt="", **kwargs):
+            captured.append(system_prompt)
+
+        async def run(self, task):
+            return SimpleNamespace(output=EpisodeDefaultIdentities(defaults=[]))
+
+    monkeypatch.setattr(identity_planner_module, "Agent", FakeAgent)
+    monkeypatch.setattr(
+        IdentityPlanner,
+        "_identity_model",
+        staticmethod(lambda _env, **_kwargs: None),
+    )
+    planner = IdentityPlanner(_Store())
+
+    await planner._analyze_default_identities(
+        SimpleNamespace(number=1, title="末班车"),
+        cast_names=["韩智媛"],
+        content_text="内景 车站 夜\n韩智媛独自站在月台上。",
+    )
+
+    assert "identity label and must also be written in English" not in "\n".join(captured)
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("Child", "child"),
+        ("Middle-aged", "middle"),
+        ("Elderly", "elder"),
+        ("Ghost Form", ""),
+        ("中年时期", "middle"),
+    ],
+)
+def test_age_group_is_inferred_from_english_and_chinese_labels(label, expected):
+    assert IdentityPlanner._infer_age_group_from_visual_state(label) == expected
 
 
 @pytest.mark.asyncio
@@ -158,3 +224,56 @@ async def test_resolve_threads_screenplay_language_into_appearance_recovery(monk
     )
 
     assert seen["output_language"] == "en"
+
+
+def test_pass_a_contract_breaks_become_model_retries_in_the_project_language():
+    """One bad default must be corrected by the model, not abort the episode."""
+    from pydantic_ai import ModelRetry
+
+    planner = IdentityPlanner(cognee_store=_Store())
+    registered = []
+
+    class _Agent:
+        def output_validator(self, fn):
+            registered.append(fn)
+
+    planner._attach_default_requirements_check(_Agent(), ["Han Ji-won"], english=True)
+    check = registered[0]
+    ctx = SimpleNamespace(retry=0, max_retries=2)
+
+    two_defaults = SimpleNamespace(
+        defaults=[
+            DefaultIdentityRequirement(
+                character_name="Han Ji-won", visual_state="Youth", reason="a"
+            ),
+            DefaultIdentityRequirement(
+                character_name="Han Ji-won", visual_state="Elderly", reason="b"
+            ),
+        ]
+    )
+    with pytest.raises(ModelRetry) as caught:
+        check(ctx, two_defaults)
+    assert not foreign_han_runs(str(caught.value))
+    assert "Han Ji-won" in str(caught.value)
+
+    # Out of retries: hand the answer back; the caller raises with its own message.
+    assert check(SimpleNamespace(retry=2, max_retries=2), two_defaults) is two_defaults
+
+
+@pytest.mark.parametrize(
+    "label, expected",
+    [
+        ("Middle age", "middle"),
+        ("Boyhood", "child"),
+        ("Toddler", "child"),
+        ("Senior Detective", ""),
+        ("Senior citizen", "elder"),
+        ("Baby Driver", ""),
+        ("Teenage", "youth"),
+        ("Fifteen-year-old", ""),
+        ("Nineteenth-century", ""),
+        ("Wedding day", ""),
+    ],
+)
+def test_english_age_labels_match_whole_words_only(label, expected):
+    assert IdentityPlanner._infer_age_group_from_visual_state(label) == expected

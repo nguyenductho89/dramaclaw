@@ -100,6 +100,33 @@ def test_normalize_strips_punctuation_noise_without_altering_the_name():
     assert normalize_character_name("林 默") == "林 默"
 
 
+def test_normalize_drops_a_speaker_extension():
+    assert normalize_character_name("MOM (PHONE)") == "MOM"
+    assert normalize_character_name("MAYA (V.O.):") == "MAYA"
+    assert normalize_character_name("林默（画外音）") == "林默"
+    assert normalize_character_name("MOM (PHONE") == "MOM"
+    # Nothing but the parenthetical: keep its content rather than return "".
+    assert normalize_character_name("(PHONE)") == "PHONE"
+
+
+def test_a_speaker_cue_merges_into_the_bare_name():
+    text_a = "MOM: Maya?"
+    text_b = "MOM (PHONE): Where are you, sweetheart?"
+    outcomes = [
+        (
+            _chunk(text_a, chunk_id="c0"),
+            ChunkCharacterOutput(characters=[_candidate("MOM", quotes=[text_a])]),
+        ),
+        (
+            _chunk(text_b, chunk_id="c1", start=50),
+            ChunkCharacterOutput(characters=[_candidate("MOM (PHONE)", quotes=[text_b])]),
+        ),
+    ]
+    merged = merge_character_candidates(outcomes)
+    assert [item.name for item in merged] == ["MOM"]
+    assert len(merged[0].evidence) == 2
+
+
 def test_titles_and_kinship_terms_are_generic():
     for term in ("母亲", "陛下", "医生", "他", "少年"):
         assert is_generic_address(term)
@@ -516,7 +543,7 @@ async def structured_store(tmp_path, monkeypatch):
     monkeypatch.setattr(
         structured_extraction,
         "_create_character_appearance_agent",
-        lambda agent=None: agent if agent is not None else EmptyAppearanceAgent(),
+        lambda agent=None, language=None: agent if agent is not None else EmptyAppearanceAgent(),
     )
 
     state_dir = tmp_path / "user" / "structured"
@@ -1180,7 +1207,7 @@ async def test_rarely_seen_candidates_get_source_context():
     agent = AdjudicatorAgent()
 
     await adjudicate_characters(
-        [_merged("郑旭阳", 38), rare], source_text=source, agent=agent
+        [_merged("郑旭阳", 38), rare], source_text=source, agent=agent, language="zh"
     )
     assert "上下文" in agent.prompt
     # The formal name sits next to the nickname, which is what makes the link
@@ -1281,10 +1308,16 @@ async def test_scene_prompt_reports_how_often_each_heading_is_used():
     scenes = [_scene("主任办公室"), _scene("郑家别墅客厅")]
     agent = SceneAdjudicatorAgent()
     await adjudicate_scenes(
-        scenes, occurrences={"主任办公室": 18, "郑家别墅客厅": 16}, agent=agent
+        scenes, occurrences={"主任办公室": 18, "郑家别墅客厅": 16}, agent=agent, language="zh"
     )
     assert "出现 18 场" in agent.prompt
     assert "出现 16 场" in agent.prompt
+
+    english = SceneAdjudicatorAgent()
+    await adjudicate_scenes(
+        scenes, occurrences={"主任办公室": 18, "郑家别墅客厅": 16}, agent=english, language="en"
+    )
+    assert "appears in 18 scenes" in english.prompt
 
 
 def test_scene_heading_counts_come_from_the_script():
@@ -1556,6 +1589,41 @@ def test_a_generic_appellation_is_not_recorded_as_an_alias():
     assert merge_character_candidates(outcomes)[0].aliases == set()
 
 
+def test_english_forms_of_address_are_not_recorded_as_aliases():
+    """"Mom" and "sweetheart" are whoever is being spoken to, in any chunk."""
+    from novelvideo.structured_extraction import is_generic_appellation
+
+    for term in ("Mom", "mom", "Sweetheart", "my father", "Her mother", "Doctor", "ma'am"):
+        assert is_generic_appellation(term), term
+    for term in ("Maya", "Mother Teresa", "Doctor Who", "林默", "母亲"):
+        assert is_generic_appellation(term) == (term == "母亲"), term
+
+    text = "Maya, sweetheart, call me. Mom is waiting."
+    outcomes = [
+        (
+            _chunk(text),
+            ChunkCharacterOutput(
+                characters=[
+                    _candidate_with_appellations("Maya", [text], ["sweetheart"]),
+                    _candidate_with_appellations("Helen", [text], ["Mom"]),
+                ]
+            ),
+        )
+    ]
+    # Helen is not in the text, so only Maya survives attestation; neither gets an alias.
+    for item in merge_character_candidates(outcomes):
+        assert item.aliases == set(), item.name
+
+
+def test_a_script_may_still_cast_a_character_named_mom():
+    """Only aliases are held to the English list; a cue name is the script's own."""
+    text = "MOM\nCall me when you land."
+    outcomes = [
+        (_chunk(text), ChunkCharacterOutput(characters=[_candidate("MOM", quotes=[text])]))
+    ]
+    assert [item.name for item in merge_character_candidates(outcomes)] == ["MOM"]
+
+
 async def test_a_frequently_used_location_is_never_merged_away():
     """A place the script keeps returning to is real, not a spelling variant.
 
@@ -1658,6 +1726,18 @@ async def test_a_completed_build_replays_without_any_model_call(
 
     assert extraction.calls == [], "chunks were re-extracted"
     assert adjudicator.calls == 1, "adjudication ran again on a finished build"
+
+    # A cast stored under the old normalization ("MOM (PHONE") is not replayed.
+    run =await structured_builders._current_run(
+        store,
+        structured_builders.require_imported_novel(store.project_dir),
+        structured_builders.spine_template_for(store),
+    )
+    stale = [{"name": "林默 (PHONE", "aliases": [], "gender": "", "description": "", "evidence": []}]
+    await store.save_analysis_artifact(run["run_id"], "characters", json.dumps(stale))
+    await structured_builders.build_characters_structured(store)
+
+    assert adjudicator.calls == 2, "a cast with stale names was replayed"
 
 
 async def test_replaying_a_build_cannot_split_an_alias_back_into_a_character(
@@ -1825,7 +1905,7 @@ async def _drama_project(tmp_path, script):
     (state / "project_config.json").write_text(
         json.dumps(
             {KNOWLEDGE_PIPELINE_KEY: KNOWLEDGE_PIPELINE_STRUCTURED,
-             "spine_template": "drama"}
+             "spine_template": "drama", "asset_language": "zh"}
         ),
         encoding="utf-8",
     )
@@ -1915,6 +1995,51 @@ async def test_a_user_written_prompt_is_never_replaced(tmp_path, monkeypatch):
 
         stored = await store.get_scene("林家客厅")
         assert stored.environment_prompt == mine
+    finally:
+        await store.close()
+
+
+async def test_rebuild_reuses_a_scene_built_with_capitals_and_relabels_its_notes(
+    tmp_path, monkeypatch
+):
+    """Same place, different case: never inserted twice, name kept, notes in English."""
+    from novelvideo import structured_builders
+    from novelvideo.models import NovelScene
+
+    store = await _drama_project(tmp_path, DRAMA_SCRIPT)
+    try:
+        monkeypatch.setattr(structured_builders, "store_asset_language", lambda _s: "en")
+        mine = "FRONT: my own text\nLEFT: mine\nRIGHT: mine\nBACK: mine"
+        await store.add_scene(
+            NovelScene(
+                name="CHICAGO L PLATFORM",
+                environment_prompt=mine,
+                notes="keep this\nobserved_times: 夜晚×1",
+            )
+        )
+
+        async def fake_extract(text, **kwargs):
+            scene = _fresh_scene("Chicago L Platform")
+            scene.notes = "observed_times: night×1"
+            return [scene]
+
+        monkeypatch.setattr(
+            "novelvideo.cognee.pipeline.extract_scenes_from_script", fake_extract
+        )
+        monkeypatch.setattr(
+            "novelvideo.structured_extraction.adjudicate_scenes",
+            lambda scenes, **kwargs: _async_value(scenes),
+        )
+
+        result = await structured_builders.build_scenes_structured(store)
+        assert result["added_scenes"] == 0
+        assert result["repaired_scenes"] == 1
+
+        assert [s.name for s in await store.list_scenes()] == ["CHICAGO L PLATFORM"]
+        stored = await store.get_scene("CHICAGO L PLATFORM")
+        assert stored.notes == "keep this\nobserved_times: night×1"
+        # The prompt is the user's own and is not replaced.
+        assert "my own text" in stored.environment_prompt
     finally:
         await store.close()
 
@@ -2039,6 +2164,22 @@ async def test_english_appearance_requests_english_prose_and_keeps_the_source_na
     assert result["Maya"].name == "Maya"
     assert result["Maya"].role == "librarian"
     assert "Write every user-visible prose field in English" in agent.prompts[0]
+    # role / body_type / face_prompt are labels, not prose: they need their own rule.
+    for field in ("role", "body_type", "face_prompt"):
+        assert field in agent.prompts[0]
+    assert "never output Chinese characters" in agent.prompts[0]
+
+
+async def test_chinese_appearance_keeps_its_labels_in_chinese():
+    from novelvideo.structured_extraction import enrich_character_appearances
+
+    agent = FakeAppearanceAgent({"郑家悦": _appearance("郑家悦")})
+    await enrich_character_appearances(
+        [_cast_member("郑家悦")], agent=agent, output_language="zh"
+    )
+
+    assert "同样必须使用中文" in agent.prompts[0]
+    assert "never output Chinese characters" not in agent.prompts[0]
 
 
 async def test_pre_language_contract_appearance_cache_keys_are_retired(monkeypatch):
@@ -2070,7 +2211,7 @@ async def test_an_unusable_age_band_falls_back_instead_of_reaching_the_column():
     """The band drives voice selection, so an unknown value would silently disable it."""
     from novelvideo.structured_extraction import enrich_character_appearances
 
-    agent = FakeAppearanceAgent({"郑家悦": _appearance("郑家悦", age_group="middle-aged")})
+    agent = FakeAppearanceAgent({"郑家悦": _appearance("郑家悦", age_group="ageless")})
     result = await enrich_character_appearances([_cast_member("郑家悦")], agent=agent)
 
     assert result["郑家悦"].age_group == "youth"
@@ -2134,7 +2275,7 @@ async def test_a_failed_appearance_call_still_leaves_the_cast_published(
     store, _ = structured_store
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent({}, fail=True),
+        lambda agent=None, language=None: FakeAppearanceAgent({}, fail=True),
     )
     added = await structured_builders._publish_characters(
         store, [_cast_member("郑家悦")], "", lambda *_: None, lambda *_: None
@@ -2157,7 +2298,7 @@ async def test_a_new_character_is_published_with_its_face_and_voice(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", role="主角", body_type="纤细高挑")}
         ),
     )
@@ -2193,7 +2334,7 @@ async def test_a_rebuild_fills_a_face_an_existing_character_never_had(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", role="主角", age_group="elder")}
         ),
     )
@@ -2230,7 +2371,7 @@ async def test_a_rebuild_leaves_an_age_band_a_bound_voice_depends_on(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", age_group="elder")}
         ),
     )
@@ -2261,7 +2402,7 @@ async def test_a_rebuild_never_overwrites_a_face_the_user_wrote(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", role="主角")}
         ),
     )
@@ -2271,6 +2412,123 @@ async def test_a_rebuild_never_overwrites_a_face_the_user_wrote(
 
     assert store.get_character("郑家悦").face_prompt == "我自己写的脸"
     assert store.get_character("郑家悦").role == "配角"
+
+
+@pytest.mark.parametrize(
+    ("stored_age", "described"),
+    [
+        # A band other than the default was chosen by somebody.
+        ("elder", {}),
+        # "youth" is also the default, so a description is what shows that the
+        # band was already settled.
+        ("youth", {"role": "配角", "body_type": "清瘦"}),
+        ("youth", {"role": "配角"}),
+        ("youth", {"body_type": "清瘦"}),
+    ],
+)
+async def test_a_rebuild_keeps_a_settled_age_band_without_a_voice(
+    structured_store, monkeypatch, stored_age, described
+):
+    """No voice preset is configured by default, so a voice cannot mark the choice."""
+    from novelvideo import structured_builders
+    from novelvideo.cognee.pipeline import NovelCharacter
+
+    store, _ = structured_store
+    await store.add_characters_atomic(
+        [
+            NovelCharacter(
+                name="郑家悦", gender="female", age_group=stored_age, **described
+            )
+        ],
+        skip_existing=False,
+    )
+    monkeypatch.setattr("novelvideo.config.FISH_VOICE_PRESETS", {})
+    monkeypatch.setattr(
+        "novelvideo.structured_extraction._create_character_appearance_agent",
+        lambda agent=None, language=None: FakeAppearanceAgent(
+            {"郑家悦": _appearance("郑家悦", age_group="middle")}
+        ),
+    )
+    await structured_builders._publish_characters(
+        store, [_cast_member("郑家悦")], "", lambda *_: None, lambda *_: None
+    )
+
+    repaired = store.get_character("郑家悦")
+    assert repaired.age_group == stored_age
+    assert repaired.fish_voice_id == ""
+
+
+async def test_a_voice_filled_later_follows_the_stored_age_band(
+    structured_store, monkeypatch
+):
+    """The voice is chosen from the band that is kept, not from the model's answer."""
+    from novelvideo import structured_builders
+    from novelvideo.cognee.pipeline import NovelCharacter
+
+    store, _ = structured_store
+    await store.add_characters_atomic(
+        [NovelCharacter(name="郑家悦", gender="female", age_group="elder")],
+        skip_existing=False,
+    )
+    monkeypatch.setattr(
+        "novelvideo.config.FISH_VOICE_PRESETS",
+        {"elder_female": "voice-ef", "middle_female": "voice-mf"},
+    )
+    monkeypatch.setattr(
+        "novelvideo.structured_extraction._create_character_appearance_agent",
+        lambda agent=None, language=None: FakeAppearanceAgent(
+            {"郑家悦": _appearance("郑家悦", age_group="middle")}
+        ),
+    )
+    await structured_builders._publish_characters(
+        store, [_cast_member("郑家悦")], "", lambda *_: None, lambda *_: None
+    )
+
+    repaired = store.get_character("郑家悦")
+    assert repaired.age_group == "elder"
+    assert repaired.fish_voice_id == "voice-ef"
+
+
+async def test_a_second_rebuild_without_voice_presets_writes_nothing(
+    structured_store, monkeypatch
+):
+    """An empty voice lookup is not a repair, and must not be written every time."""
+    from novelvideo import structured_builders
+    from novelvideo.cognee.pipeline import NovelCharacter
+
+    store, _ = structured_store
+    await store.add_characters_atomic(
+        [
+            NovelCharacter(
+                name="郑家悦",
+                gender="female",
+                face_prompt="已有的脸",
+                role="已有定位",
+                body_type="已有身形",
+            )
+        ],
+        skip_existing=False,
+    )
+    writes = []
+    original = store.update_character
+
+    async def recording(name, **updates):
+        writes.append((name, updates))
+        await original(name, **updates)
+
+    monkeypatch.setattr(store, "update_character", recording)
+    monkeypatch.setattr("novelvideo.config.FISH_VOICE_PRESETS", {})
+    monkeypatch.setattr(
+        "novelvideo.structured_extraction._create_character_appearance_agent",
+        lambda agent=None, language=None: FakeAppearanceAgent(
+            {"郑家悦": _appearance("郑家悦", age_group="elder")}
+        ),
+    )
+    await structured_builders._publish_characters(
+        store, [_cast_member("郑家悦")], "", lambda *_: None, lambda *_: None
+    )
+
+    assert writes == []
 
 
 def test_the_voice_lookup_reads_both_spellings_of_a_gender(monkeypatch):
@@ -2321,7 +2579,7 @@ async def test_a_drama_build_reads_the_bible_from_the_imported_source(
     agent = FakeAppearanceAgent({"郑家悦": _appearance("郑家悦")})
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda a=None: agent,
+        lambda a=None, language=None: agent,
     )
     await structured_builders._publish_characters(
         store, [_cast_member("郑家悦")], "", lambda *_: None, lambda *_: None
@@ -2343,7 +2601,7 @@ async def test_a_rebuild_marks_the_narrator_an_existing_project_never_had(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", is_main=True)}
         ),
     )
@@ -2371,7 +2629,7 @@ async def test_a_narrator_marked_by_hand_is_not_joined_by_a_second_one(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", is_main=True)}
         ),
     )
@@ -2401,7 +2659,7 @@ async def test_a_face_written_by_hand_does_not_lock_out_the_other_fields(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {
                 "郑家悦": _appearance(
                     "郑家悦", role="主角", body_type="纤细高挑", age_group="elder"
@@ -2451,7 +2709,7 @@ async def test_a_character_with_nothing_missing_is_left_untouched(
     monkeypatch.setattr(store, "update_character", recording)
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", role="主角", body_type="纤细高挑")}
         ),
     )
@@ -2476,7 +2734,7 @@ async def test_a_newly_discovered_character_cannot_become_a_second_narrator(
     )
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"林某": _appearance("林某", is_main=True)}
         ),
     )
@@ -2515,7 +2773,7 @@ async def test_the_build_still_seeds_a_narrator_when_the_project_has_none(
     store, _ = structured_store
     monkeypatch.setattr(
         "novelvideo.structured_extraction._create_character_appearance_agent",
-        lambda agent=None: FakeAppearanceAgent(
+        lambda agent=None, language=None: FakeAppearanceAgent(
             {"郑家悦": _appearance("郑家悦", is_main=True)}
         ),
     )
@@ -2871,3 +3129,286 @@ async def test_appearance_receives_verified_quotes_from_real_extraction_merge():
     before = character_appearance_cache_key(merged[0])
     merged[0].evidence[0]["evidence_text"] = "林默短发利落，走进房间。"
     assert character_appearance_cache_key(merged[0]) != before
+
+
+# ── names that differ only in letter case ───────────────────────────────────
+
+
+def _old_woman_outcomes(*spellings):
+    """One chunk per spelling, each quoting itself, as a screenplay does."""
+    outcomes = []
+    start = 0
+    for index, spelling in enumerate(spellings):
+        quote = f"{spelling}: Line {index}."
+        chunk = _chunk(quote, chunk_id=f"c{index}", start=start)
+        start += len(quote)
+        outcomes.append(
+            (chunk, ChunkCharacterOutput(characters=[_candidate(spelling, quotes=[quote])]))
+        )
+    return outcomes
+
+
+@pytest.mark.parametrize(
+    "spellings",
+    [
+        ("Old Woman", "old woman", "OLD WOMAN"),
+        # The order chunks arrive in must not decide the stored name.
+        ("OLD WOMAN", "old woman", "Old Woman"),
+    ],
+)
+def test_names_differing_only_in_case_are_one_character(spellings):
+    merged = merge_character_candidates(_old_woman_outcomes(*spellings))
+
+    assert [item.name for item in merged] == ["Old Woman"]
+    assert len(merged[0].evidence) == 3
+    assert merged[0].aliases == set()
+
+
+@pytest.mark.parametrize(
+    ("spellings", "expected"),
+    [
+        (("MOM",), "MOM"),
+        (("old woman", "OLD WOMAN"), "OLD WOMAN"),
+    ],
+)
+def test_the_kept_spelling_is_one_the_source_used(spellings, expected):
+    merged = merge_character_candidates(_old_woman_outcomes(*spellings))
+
+    assert [item.name for item in merged] == [expected]
+
+
+def test_a_case_variant_offered_as_appellation_or_alias_is_not_an_alias():
+    text = "OLD WOMAN: Wait. The old woman turns."
+    candidate = CharacterCandidate(
+        name="OLD WOMAN",
+        aliases=["old woman"],
+        appellations=["old woman"],
+        evidence=[CharacterEvidence(quote="OLD WOMAN: Wait.")],
+    )
+    merged = merge_character_candidates(
+        [(_chunk(text), ChunkCharacterOutput(characters=[candidate]))]
+    )
+
+    assert merged[0].aliases == set()
+    assert merged[0].ambiguous_with == set()
+
+
+async def _publish(store, monkeypatch, *items):
+    from novelvideo import structured_builders
+
+    _disable_appearance_enrichment(monkeypatch)
+    return await structured_builders._publish_characters(
+        store, list(items), "", lambda *_: None, lambda *_: None
+    )
+
+
+async def test_a_rebuild_does_not_add_a_case_variant_of_a_stored_character(
+    structured_store, monkeypatch
+):
+    from novelvideo.cognee.pipeline import NovelCharacter
+
+    store, _ = structured_store
+    await store.add_characters_atomic([NovelCharacter(name="MAYA")])
+
+    added = await _publish(store, monkeypatch, _cast_member("Maya"))
+
+    assert added == []
+    assert [item.name for item in store.get_all_characters()] == ["MAYA"]
+
+
+async def test_a_replayed_cast_does_not_restore_deleted_case_variants(
+    structured_store, monkeypatch
+):
+    """A cast stored before this rule still lists every spelling separately."""
+    from novelvideo.cognee.pipeline import NovelCharacter
+
+    store, _ = structured_store
+    await store.add_characters_atomic([NovelCharacter(name="OLD WOMAN")])
+
+    added = await _publish(
+        store,
+        monkeypatch,
+        _cast_member("OLD WOMAN"),
+        _cast_member("Old Woman"),
+        _cast_member("old woman"),
+    )
+
+    assert added == []
+    assert [item.name for item in store.get_all_characters()] == ["OLD WOMAN"]
+
+
+async def test_a_replayed_cast_publishes_case_variants_as_one_new_character(
+    structured_store, monkeypatch
+):
+    store, _ = structured_store
+
+    added = await _publish(
+        store, monkeypatch, _cast_member("OLD WOMAN"), _cast_member("Old Woman")
+    )
+
+    assert added == ["Old Woman"]
+
+
+async def test_stored_case_variants_are_left_for_the_user_to_clean_up(
+    structured_store, monkeypatch
+):
+    """A rebuild never deletes or renames a row that already exists."""
+    from novelvideo.cognee.pipeline import NovelCharacter
+
+    store, _ = structured_store
+    await store.add_characters_atomic(
+        [NovelCharacter(name="OLD WOMAN"), NovelCharacter(name="old woman")]
+    )
+
+    added = await _publish(
+        store, monkeypatch, _cast_member("OLD WOMAN"), _cast_member("old woman")
+    )
+
+    assert added == []
+    assert sorted(item.name for item in store.get_all_characters()) == [
+        "OLD WOMAN",
+        "old woman",
+    ]
+
+
+def test_a_cast_list_protects_a_name_written_in_another_case():
+    """Merging can keep "Old Woman" where the cast list writes "OLD WOMAN"."""
+    from novelvideo.structured_extraction import _roster_protects
+
+    assert _roster_protects("Old Woman", {"OLD WOMAN"})
+    assert not _roster_protects("Old Woman", {"OLD MAN"})
+
+
+async def test_scene_adjudication_counts_headings_regardless_of_case():
+    """Headings are counted as written in capitals; stored names may be title case."""
+    from novelvideo.structured_extraction import adjudicate_scenes
+
+    scenes = [_scene("Chicago L Platform"), _scene("Chicago L Platform Edge")]
+    agent = SceneAdjudicatorAgent(
+        groups=[("Chicago L Platform", ["Chicago L Platform Edge"])]
+    )
+    # The scene the script keeps returning to is a real place, not a spelling variant.
+    result = await adjudicate_scenes(
+        scenes,
+        occurrences={"CHICAGO L PLATFORM": 5, "CHICAGO L PLATFORM EDGE": 3},
+        agent=agent,
+        language="en",
+    )
+    assert [s.name for s in result] == ["Chicago L Platform", "Chicago L Platform Edge"]
+    assert "(appears in 5 scenes)" in agent.prompt
+
+
+def test_the_adjudicators_get_more_than_one_output_retry(monkeypatch):
+    """Prompted JSON on the Claude route is occasionally malformed; one retry is too thin."""
+    from pydantic_ai.models.test import TestModel
+
+    from novelvideo import config, structured_extraction
+
+    monkeypatch.setattr(
+        config, "get_newapi_text_pydantic_model", lambda *a, **k: TestModel()
+    )
+    character = structured_extraction._create_adjudication_agent(None, "en")
+    scene = structured_extraction._create_scene_adjudication_agent(None, "en")
+    assert character._max_output_retries == 2
+    assert scene._max_output_retries == 2
+
+
+async def test_adjudication_failure_is_reported_to_the_caller():
+    """A failed adjudication must not look like a finished one.
+
+    The caller stores the cast as the run's final answer only when nothing
+    failed; otherwise one 502 would freeze the rule-only merge for good.
+    """
+    from novelvideo.structured_extraction import adjudicate_characters
+
+    merged = [_merged("郑玉琴", 96), _merged("郑太", 3)]
+    failures: list[BaseException] = []
+    agent = AdjudicatorAgent(explode=True)
+
+    result = await adjudicate_characters(merged, agent=agent, failures=failures)
+
+    assert result == merged
+    assert len(failures) == 1
+
+
+async def test_adjudication_does_not_record_a_generic_name_as_an_alias():
+    """``MOM`` is a legitimate English speaker name but never anyone's alias."""
+    from novelvideo.structured_extraction import adjudicate_characters
+
+    merged = [_merged("Maya", 40), _merged("MOM", 1)]
+    agent = AdjudicatorAgent(groups=[("Maya", ["MOM"])])
+
+    result = await adjudicate_characters(merged, agent=agent, language="en")
+
+    assert [item.name for item in result] == ["Maya"]
+    assert "MOM" not in result[0].aliases
+
+
+def test_normalize_age_group_understands_english_answers():
+    from novelvideo.structured_extraction import normalize_age_group
+
+    assert normalize_age_group("Elderly") == "elder"
+    assert normalize_age_group("middle-aged") == "middle"
+    assert normalize_age_group("Middle aged") == "middle"
+    assert normalize_age_group("teen") == "youth"
+    assert normalize_age_group("toddler") == "child"
+    assert normalize_age_group("something odd") == "youth"
+
+
+def test_english_explicit_aliases_are_found():
+    from novelvideo.structured_extraction import find_explicit_aliases
+
+    pairs = find_explicit_aliases(
+        "Everyone knew Maya, also known as Mo, from the platform.", ["Maya", "Mo"]
+    )
+    assert ("Maya", "Mo") in pairs
+
+
+def test_a_name_cued_in_capitals_is_still_attested():
+    from novelvideo.structured_extraction import name_is_attested
+
+    assert name_is_attested("Maya", "MAYA\nI am here.")
+
+
+def test_english_alias_sides_resolve_on_word_boundaries_only():
+    from novelvideo.structured_extraction import find_explicit_aliases
+
+    # "Susanna" must not resolve to the known "Anna", nor "Dana" to "Ana".
+    assert not find_explicit_aliases("Susanna aka Sue", ["Anna", "Sue"])
+    # A relation is not an alias: "Mom" is generic.
+    assert not find_explicit_aliases("Mom, aka Maya, waved.", ["Mom", "Maya"])
+
+
+def test_a_short_name_is_not_attested_by_a_longer_word():
+    from novelvideo.structured_extraction import name_is_attested
+
+    assert not name_is_attested("Eve", "It was an even night.")
+    assert name_is_attested("Eve", "EVE: hello")
+
+
+async def test_scene_adjudication_prefers_a_spelling_that_is_already_stored():
+    from novelvideo.structured_extraction import adjudicate_scenes
+
+    class Agent:
+        async def run(self, prompt):
+            from types import SimpleNamespace
+
+            from novelvideo.structured_extraction import SameLocationGroup, SceneAdjudication
+
+            return SimpleNamespace(
+                output=SceneAdjudication(
+                    groups=[SameLocationGroup(canonical_name="Office", alias_names=["Office Interior"])]
+                )
+            )
+
+    from novelvideo.cognee.pipeline import NovelScene
+
+    scenes = [NovelScene(name="Office"), NovelScene(name="Office Interior")]
+    result = await adjudicate_scenes(
+        scenes,
+        occurrences={"Office": 2, "Office Interior": 1},
+        agent=Agent(),
+        existing_names=["Office Interior"],
+        language="en",
+    )
+    assert [s.name for s in result] == ["Office Interior"]

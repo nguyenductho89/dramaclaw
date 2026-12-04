@@ -178,6 +178,25 @@ class AgentCatalogEvaluation(_CatalogBaseModel):
         ]
 
 
+class AgentCatalogSkillEnglishPlanning(_CatalogBaseModel):
+    planning_notes: str
+    prompt_guide: str = ""
+    conduct_rules: list[str]
+
+
+class AgentCatalogSkillEnglishEvaluation(_CatalogBaseModel):
+    domain_constraints: list[str]
+
+
+class AgentCatalogSkillEnglish(_CatalogBaseModel):
+    """English text of a skill: the planning and constraint text sent to the model."""
+
+    name: str
+    description: str
+    planning: AgentCatalogSkillEnglishPlanning
+    evaluation: AgentCatalogSkillEnglishEvaluation
+
+
 class AgentCatalogSkillConfig(_CatalogBaseModel):
     schema_version: str = "dramaclaw.workflow-skill.v1"
     id: str
@@ -191,6 +210,7 @@ class AgentCatalogSkillConfig(_CatalogBaseModel):
     allowed_recipe_ids: list[str] = Field(default_factory=list)
     planning: AgentCatalogPlanning
     evaluation: AgentCatalogEvaluation
+    en: AgentCatalogSkillEnglish | None = None
 
     @field_validator("id")
     @classmethod
@@ -214,6 +234,22 @@ class AgentCatalogSkillConfig(_CatalogBaseModel):
         return self
 
 
+class AgentCatalogRecipeEnglish(_CatalogBaseModel):
+    """English text of a recipe: what an English project's request carries."""
+
+    name: str
+    description: str = ""
+    system_prompt: str
+    must_have_items: list[str] = Field(default_factory=list)
+    planning_prompt: str
+    result_summary: str
+
+    @field_validator("name", "system_prompt", "planning_prompt", "result_summary")
+    @classmethod
+    def validate_required_strings(cls, value: str) -> str:
+        return _non_empty(value, "required string")
+
+
 class AgentCatalogRecipeConfig(_CatalogBaseModel):
     schema_version: str = "dramaclaw.recipe.v1"
     id: str
@@ -233,6 +269,7 @@ class AgentCatalogRecipeConfig(_CatalogBaseModel):
     requires_generated_audio: bool = False
     force_enhancement: bool = False
     skip_detail_check: bool = False
+    en: AgentCatalogRecipeEnglish | None = None
 
     @field_validator("id")
     @classmethod

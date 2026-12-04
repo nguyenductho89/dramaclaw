@@ -66,7 +66,7 @@ async def test_chapter_mapping_works_on_the_sqlite_store(structured_store):
     episodes = await structured_store.build_episodes_from_chapters()
 
     assert [episode.number for episode in episodes] == [1, 2, 3]
-    assert [episode.title for episode in episodes] == ["第1集", "第2集", "第3集"]
+    assert [episode.title for episode in episodes] == ["Episode 1", "Episode 2", "Episode 3"]
 
 
 async def test_the_episodes_are_actually_persisted(structured_store, tmp_path):
@@ -167,7 +167,7 @@ async def test_legacy_keeps_the_method_and_its_cache(tmp_path):
         # The in-memory cache the facade keeps must reflect the write, or the
         # next reader on this instance sees the pre-mapping world.
         assert store.get_episode(3) is not None
-        assert store.get_episode(3).title == "第3集"
+        assert store.get_episode(3).title == "Episode 3"
     finally:
         await sqlite.close()
 

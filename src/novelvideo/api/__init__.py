@@ -46,6 +46,7 @@ except Exception:
     pass
 
 from novelvideo.api.routes import (  # noqa: E402
+    llm_logs,
     assets,
     auth,
     characters,
@@ -64,6 +65,7 @@ from novelvideo.api.routes import (  # noqa: E402
     story_publications,
     model_gateway,
     model_credits,
+    model_profiles,
     openfilm,
     pipeline,
     piko,
@@ -116,6 +118,7 @@ if not runtime_env.is_ce_effective():
 api_router.include_router(config.router, tags=["config"])
 api_router.include_router(openfilm.router)
 api_router.include_router(diagnostics.router, tags=["diagnostics"])
+api_router.include_router(llm_logs.router, tags=["llm-logs"])
 api_router.include_router(product_surfaces.router, tags=["product-surfaces"])
 api_router.include_router(chat.router, tags=["chat"])
 api_router.include_router(piko.router, tags=["piko"])
@@ -137,6 +140,7 @@ api_router.include_router(files.router, tags=["files"])
 api_router.include_router(styles.router, tags=["styles"])
 api_router.include_router(pipeline.router, tags=["pipeline"])
 api_router.include_router(model_gateway.router, tags=["model-gateway"])
+api_router.include_router(model_profiles.router, tags=["model-profiles"])
 api_router.include_router(model_credits.router, tags=["model-credits"])
 api_router.include_router(freezone.router)
 api_router.include_router(skill_imports.router)

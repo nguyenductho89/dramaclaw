@@ -9,9 +9,10 @@ from pydantic_ai import Agent, BinaryContent
 
 from novelvideo.models import beat_scene_id
 from novelvideo.utils.asset_resolver import AssetResolver
+from novelvideo.utils.language_guard import language_scope
 
 from .models import VerificationResult
-from .prompts import SKETCH_VERIFY_PROMPT
+from .prompts import verification_prompt
 from .sanitize import sanitize_prompt_input
 from .utils import compress_image
 
@@ -42,7 +43,8 @@ def resolve_verification_scene_context(
 
 
 class ImageVerifier:
-    def __init__(self):
+    def __init__(self, language: str = "zh"):
+        self.language = language
         self._agent: Agent | None = None
 
     def _get_agent(self) -> Agent:
@@ -54,7 +56,7 @@ class ImageVerifier:
 
             self._agent = Agent(
                 get_pydantic_model(),
-                system_prompt=SKETCH_VERIFY_PROMPT,
+                system_prompt=verification_prompt("SKETCH_VERIFY", self.language),
                 output_type=VerificationResult,
                 model_settings=get_newapi_structured_output_model_settings(),
                 output_retries=2,
@@ -92,10 +94,26 @@ class ImageVerifier:
         safe_scene_id = sanitize_prompt_input(scene_id)
         safe_resolved_scene = sanitize_prompt_input(resolved_scene_name)
         safe_time = sanitize_prompt_input(prompt_time_of_day or time_of_day)
+        en = self.language == "en"
         resolved_scene_line = (
-            f"\n解析场景: {safe_resolved_scene}" if safe_resolved_scene else ""
+            (f"\nResolved scene: {safe_resolved_scene}" if en else f"\n解析场景: {safe_resolved_scene}")
+            if safe_resolved_scene
+            else ""
         )
-        if safe_time and time_baked:
+        if en and safe_time and time_baked:
+            time_line = (
+                f"\nTime: {safe_time}"
+                f"\nTime/lighting check: the baked time-of-day scene image was matched; its own {safe_time} lighting is locked. "
+                "Do not ask for extra relighting; only report a contradiction when the image clearly does not show that lighting."
+            )
+        elif en and safe_time:
+            time_line = (
+                f"\nTime: {safe_time}"
+                f"\nTime/lighting check: the scene image is not a baked time-of-day version; the image should show {safe_time} through generation / relighting."
+            )
+        elif en:
+            time_line = "\nTime/lighting check: time_of_day is not specified; skip the time/lighting contradiction check."
+        elif safe_time and time_baked:
             time_line = (
                 f"\n时间: {safe_time}"
                 f"\n时间/光线验证: 已命中烘焙时间版场景图，锁定该图自带的{safe_time}光照；"
@@ -108,8 +126,16 @@ class ImageVerifier:
             )
         else:
             time_line = "\n时间/光线验证: 未指定 time_of_day，跳过时间/光线矛盾检查。"
-        chars_text = f"已知命名角色: {', '.join(named_characters)}（共{len(named_characters)}人）" if named_characters else "已知命名角色: 无"
-        camera_line = f"\n镜头参考: {sanitize_prompt_input(camera_context)}" if camera_context else ""
+        if en:
+            chars_text = (
+                f"Known named characters: {', '.join(named_characters)} ({len(named_characters)} in total)"
+                if named_characters
+                else "Known named characters: none"
+            )
+        else:
+            chars_text = f"已知命名角色: {', '.join(named_characters)}（共{len(named_characters)}人）" if named_characters else "已知命名角色: 无"
+        camera_label = "\nCamera reference: " if en else "\n镜头参考: "
+        camera_line = f"{camera_label}{sanitize_prompt_input(camera_context)}" if camera_context else ""
         color_line = ""
         if color_mapping:
             lines = []
@@ -119,9 +145,16 @@ class ImageVerifier:
                 color_name = parts[1] if len(parts) > 1 else ""
                 lines.append(f"- {color_name} ({hex_code}) = {identity_id}")
             if lines:
-                color_line = "\n角色颜色标记:\n" + "\n".join(lines)
+                color_line = ("\nCharacter color markers:\n" if en else "\n角色颜色标记:\n") + "\n".join(lines)
         task = (
-            f"验证草图是否匹配以下描述:\n"
+            f"Check whether the sketch matches this description:\n"
+            f"Image description: {safe_visual}\n"
+            f"{chars_text}\n"
+            f"Judge from the description how many people should appear (possibly more than the known named characters).\n"
+            f"Scene: {safe_scene_id}{resolved_scene_line}{time_line}{camera_line}{color_line}\n"
+            f"Note: \"the other person\", \"he\" and \"she\" in the description may be off-screen characters and need not appear in the image."
+            if en
+            else f"验证草图是否匹配以下描述:\n"
             f"画面描述: {safe_visual}\n"
             f"{chars_text}\n"
             f"请根据画面描述自行判断应该出现多少人物（可能多于已知命名角色数）。\n"
@@ -131,9 +164,13 @@ class ImageVerifier:
         image_bytes = compress_image(image_path)
         agent = self._get_agent()
         start = time.monotonic()
-        result = await agent.run(
-            [task, BinaryContent(data=image_bytes, media_type="image/jpeg")]
-        )
+        with language_scope(
+            self.language,
+            supplied=[visual_prompt, scene_id, resolved_scene_name, camera_context, prompt_time_of_day, time_of_day, *named_characters, *(color_mapping or {}).keys(), *(color_mapping or {}).values()],
+        ):
+            result = await agent.run(
+                [task, BinaryContent(data=image_bytes, media_type="image/jpeg")]
+            )
         elapsed = time.monotonic() - start
         logger.info(
             "Sketch verify: score=%.1f passed=%s elapsed=%.1fs",

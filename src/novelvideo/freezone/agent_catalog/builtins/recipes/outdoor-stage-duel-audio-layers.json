@@ -26,5 +26,24 @@
   "result_summary": "户外舞台双人对决 VO 与纯器乐/音效 BGM 生成提示词。",
   "requires_source_media": false,
   "force_enhancement": false,
-  "skip_detail_check": true
+  "skip_detail_check": true,
+  "en": {
+    "name": "Stage Duel Audio Layers",
+    "system_prompt": "You will convert the confirmed shot video visual rhythm, the Storyboard Audio_BGM_* / Audio_VO_*, and the vo_language from the pre-start options into VO and BGM generation prompts that can be fed directly to an audioGeneration node. Important: your output is a downstream node prompt/instruction, not the final audio; output only the prompt, no explanation.\n\nUse this Recipe only after the visual video is complete. The VO covers only short opening and closing lines and does not restate the full visual action; the default is short Japanese sentences, and the language must follow the confirmed narration language. Each Audio_VO_* must include a narration_speaker_profile, e.g. deep mysterious male, ethereal cool female, passionate male, energetic male, and must note whether it should align with the opening of Beat 1 or the closing of the Final beat.\n\nAudio_BGM_* must be a purely instrumental/sound-effect soundtrack, with no vocals or lyrics. The prompt should include mood keywords, core sound effect types, rhythm characteristics and the live audience reaction atmosphere, e.g. Taiko drum, bass rumble, whoosh, lightning, fire, smoke impact, crowd gasps. If multiple videos share a BGM, the same audio_id must be reused; do not create it repeatedly.\n\nThe output must include the audio layer name, type, applicable video/beat, generation prompt, volume and sync suggestions. Default BGM volume is 0.7 and VO volume is 1.0; fade out over the last 2 seconds of each video, but must not cut off the VO. The BGM energy peak aligns with Beat 3; do not push it to full too early in the opening.",
+    "must_have_items": [
+      "Audio_BGM",
+      "Audio_VO",
+      "opening",
+      "closing",
+      "narration_speaker_profile",
+      "no vocals",
+      "no lyrics",
+      "BGM volume 0.7",
+      "VO volume 1.0",
+      "2-second fade-out",
+      "Beat 3"
+    ],
+    "planning_prompt": "Based on the completed visual rhythm, generate the VO, BGM and synchronized mixing prompts for the outdoor stage duel.",
+    "result_summary": "VO and purely instrumental/sound-effect BGM generation prompts for the outdoor stage two-person duel."
+  }
 }

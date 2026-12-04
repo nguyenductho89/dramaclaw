@@ -348,3 +348,91 @@ async def test_voice_record_conflict_drops_the_stale_row(store, tmp_path):
         conn.close()
     # 新名字下已有的那条留着，旧的丢掉——不是反过来。
     assert rows == [("林满_casual", "new.wav")]
+
+
+@pytest.mark.asyncio
+async def test_delete_character_drops_identity_refs(store, tmp_path):
+    """A deleted character must not leave identity ids dangling in episodes.
+
+    Rebuilding a character with the same name would otherwise find
+    ``林小满_casual`` in ``identity_ids`` with no identity behind it, and the
+    episode would look planned.
+    """
+    project_dir = tmp_path / "user" / "project"
+    await store.add_character(NovelCharacter(name="林小满"))
+    await store.add_character(NovelCharacter(name="林小满月"))
+    _seed_episode_and_beat(project_dir, "林小满")
+    await store.load_graph_state()
+
+    await store.delete_character("林小满")
+
+    refs = _read_refs(project_dir)
+    assert refs["character_names"] == []
+    assert refs["identity_ids"] == []
+    assert refs["identity_default_map"] == {}
+    assert refs["sketch_colors"] == {}
+    assert refs["detected_identities"] == []
+    # Props stay; only their owner reference is cleared.
+    assert [item["prop_id"] for item in refs["prop_menu"]] == ["怀表", "路灯"]
+    assert all(item["owner_identity_id"] == "" for item in refs["prop_menu"])
+    # Dialogue text is the user's, so it is not rewritten.
+    assert refs["speaker"] == "林小满_casual"
+    assert store.get_character("林小满月") is not None
+
+
+@pytest.mark.asyncio
+async def test_delete_prop_removes_it_from_episode_menus(store, tmp_path):
+    from novelvideo.models import NovelProp
+
+    project_dir = tmp_path / "user" / "project"
+    await store.add_character(NovelCharacter(name="林小满"))
+    _seed_episode_and_beat(project_dir, "林小满")
+    await store.add_prop(NovelProp(name="怀表"))
+    await store.load_graph_state()
+
+    assert await store.delete_prop("怀表")
+
+    assert [item["prop_id"] for item in _read_refs(project_dir)["prop_menu"]] == ["路灯"]
+
+
+@pytest.mark.asyncio
+async def test_identity_rename_carries_into_default_map_colors_and_props(store, tmp_path):
+    from novelvideo.models import CharacterIdentity
+
+    project_dir = tmp_path / "user" / "project"
+    char = NovelCharacter(name="林小满")
+    char.identities = [
+        CharacterIdentity(
+            character_name="林小满", identity_name="casual", identity_id="林小满_casual"
+        )
+    ]
+    await store.add_character(char)
+    _seed_episode_and_beat(project_dir, "林小满")
+    await store.load_graph_state()
+
+    await store.update_character_identity(
+        "林小满", "林小满_casual", identity_name="formal"
+    )
+
+    refs = _read_refs(project_dir)
+    assert refs["identity_ids"] == ["林小满_formal"]
+    assert refs["identity_default_map"] == {"林小满": "林小满_formal"}
+    assert refs["sketch_colors"] == {"林小满_formal": "#ff0000"}
+    assert refs["detected_identities"] == ["林小满_formal"]
+    assert refs["prop_menu"][0]["owner_identity_id"] == "林小满_formal"
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_character_leaves_a_longer_named_one_alone(store, tmp_path):
+    """Deleting ``林`` must not drop references of the character ``林_小满``."""
+    project_dir = tmp_path / "user" / "project"
+    await store.add_character(NovelCharacter(name="林"))
+    await store.add_character(NovelCharacter(name="林_小满"))
+    _seed_episode_and_beat(project_dir, "林_小满")
+    await store.load_graph_state()
+
+    await store.delete_character("林")
+
+    refs = _read_refs(project_dir)
+    assert refs["character_names"] == ["林_小满"]
+    assert refs["identity_ids"] == ["林_小满_casual"]

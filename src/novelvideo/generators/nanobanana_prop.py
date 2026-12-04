@@ -14,6 +14,7 @@
 
 import asyncio
 import os
+import re
 import time
 from pathlib import Path
 from typing import Optional
@@ -37,6 +38,7 @@ from novelvideo.generators.nanobanana_grid import (
     normalize_image_size,
     normalize_openai_quality,
 )
+from novelvideo.generators.prop_print import back_view_line, print_instruction, prop_print_kind
 from novelvideo.egress_context import (
     TrustedEgressContext,
     ambient_organization_egress_context,
@@ -71,10 +73,17 @@ def build_prop_reference_prompt(
     style: str | None = None,
     project_dir: str = "",
     state_dir: str = "",
+    prop_name: str = "",
+    print_lines: list[str] | None = None,
 ) -> str:
-    """Build the exact prompt used for prop reference-sheet generation."""
+    """Build the exact prompt used for prop reference-sheet generation.
+
+    A prop that carries print gets the lines its script gives (``print_lines``) as the only readable text; a screen
+    shows no text; any other prop keeps the blanket ban on writing (see ``generators/prop_print.py``)."""
     if style is None:
         style = IMAGE_DEFAULT_STYLE
+    kind = prop_print_kind(prop_name, visual_prompt)
+    lines = list(print_lines or []) if kind == "print" else []
 
     style_preset = get_style_preset(
         style,
@@ -86,6 +95,16 @@ def build_prop_reference_prompt(
 
     all_style = ", ".join(filter(None, [preset_style, style_keywords]))
     all_negative = preset_negative
+    if lines:
+        # A style's own "No text, ..." would forbid the lines the script gives.
+        all_negative = re.sub(r"\bNo text,\s*", "No ", all_negative)
+    avoid_text_line = (
+        "- Do NOT add panel titles, captions, numbers, arrows, logos, watermarks, signatures or any readable words "
+        "other than the lines listed above"
+        if lines
+        else "- Do NOT add text, labels, panel titles, captions, numbers, arrows, logos, watermarks, signatures, "
+        "readable letters, Chinese characters, or English words"
+    )
 
     return f"""Generate a 3-PANEL product reference sheet for a story prop.
 
@@ -108,7 +127,7 @@ PRODUCT PHOTOGRAPHY STYLE:
 
 FRONT VIEW: Straight-on frontal view of the prop, showing its face/main side
 SIDE PROFILE: 90-degree side view showing the prop's profile and thickness
-BACK VIEW: Straight-on rear view of the same prop, showing rear-side details, straps, seams, closures, ports, or worn backside surfaces
+{back_view_line(kind)}
 
 VISUAL STYLE:
 {all_style}
@@ -119,12 +138,11 @@ STRICT REQUIREMENTS:
 - Each panel must be distinguishable by object angle only, never by written labels
 - Consistent lighting, scale, silhouette, and material identity across all three panels
 - Show fine details: gems, stitching, weathering, non-text surface marks, etc.
-- No readable writing anywhere, even if the description mentions a cover title, sign, label, document text, engraving, or lettering
-- If text-like markings are necessary for the prop design, render them as abstract unreadable strokes or blank surface texture
+{print_instruction(kind, lines)}
 
 MUST AVOID:
 {all_negative}
-- Do NOT add text, labels, panel titles, captions, numbers, arrows, logos, watermarks, signatures, readable letters, Chinese characters, or English words
+{avoid_text_line}
 - Do NOT include any people, hands, or body parts
 - Do NOT show the prop being held or worn
 - Do NOT add busy or distracting backgrounds"""
@@ -139,6 +157,8 @@ async def generate_prop_reference(
     state_dir: str = "",
     model: str | None = None,
     egress_context: TrustedEgressContext | None = None,
+    prop_name: str = "",
+    print_lines: list[str] | None = None,
 ) -> Optional[str]:
     """生成道具三视图参考图。
 
@@ -171,6 +191,8 @@ async def generate_prop_reference(
             style=style,
             project_dir=project_dir,
             state_dir=state_dir,
+            prop_name=prop_name,
+            print_lines=print_lines,
         )
         await generate_text_to_image(
             prompt=prompt,
@@ -230,6 +252,8 @@ async def generate_prop_reference(
         style=style,
         project_dir=project_dir,
         state_dir=state_dir,
+        prop_name=prop_name,
+        print_lines=print_lines,
     )
 
     print(f"[PropRefGen] 生成道具三视图: {visual_prompt[:60]}...")

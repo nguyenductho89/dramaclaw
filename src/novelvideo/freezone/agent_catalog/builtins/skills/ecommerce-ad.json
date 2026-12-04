@@ -68,5 +68,23 @@
     "domain_constraints": [
       "工作流必须符合用户目标并保持输入素材一致性"
     ]
+  },
+  "en": {
+    "name": "E-commerce Ad",
+    "description": "Dynamically plans ad shots from the product and its selling points, generates product anchors, ad visuals, video clips and voiceover, and composites them automatically.",
+    "planning": {
+      "planning_notes": "Decide the number of shots dynamically from the user's goal; if there is no product image, generate a product anchor first; if there is a product image, use it as the consistency reference.",
+      "prompt_guide": "Highlight the product's selling points, usage scenarios, brand tone and a clear call to action, and keep the product's appearance consistent across all shots.",
+      "conduct_rules": [
+        "Decide the number of nodes and their dependencies dynamically from the user's goal",
+        "Use only the capabilities declared in allowed_recipe_ids",
+        "Generate and confirm the dynamic plan before creating canvas nodes"
+      ]
+    },
+    "evaluation": {
+      "domain_constraints": [
+        "The workflow must match the user's goal and keep the input materials consistent"
+      ]
+    }
   }
 }

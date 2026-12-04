@@ -19,6 +19,7 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as WatchWorkRouteImport } from './routes/watch.$work'
 import { Route as AppPaymentReturnRouteImport } from './routes/_app/payment-return'
+import { Route as AppLlmLogsRouteImport } from './routes/_app/llm-logs'
 import { Route as AppCreditsRouteImport } from './routes/_app/credits'
 import { Route as AppAccessUnavailableRouteImport } from './routes/_app/access-unavailable'
 import { Route as TermsSubscriptionAgreementIdVersionRouteImport } from './routes/terms.subscription.$agreementId.$version'
@@ -49,6 +50,9 @@ const AppProjectsProjectEpisodesEpisodeScriptLazyRouteImport = createFileRoute(
 )()
 const AppProjectsProjectEpisodesEpisodeOverviewLazyRouteImport =
   createFileRoute('/_app/projects/$project/episodes/$episode/overview')()
+const AppProjectsProjectEpisodesEpisodeH3ShotsLazyRouteImport = createFileRoute(
+  '/_app/projects/$project/episodes/$episode/h3-shots',
+)()
 const AppProjectsProjectEpisodesEpisodeComposeLazyRouteImport = createFileRoute(
   '/_app/projects/$project/episodes/$episode/compose',
 )()
@@ -108,6 +112,11 @@ const WatchWorkRoute = WatchWorkRouteImport.update({
 const AppPaymentReturnRoute = AppPaymentReturnRouteImport.update({
   id: '/payment-return',
   path: '/payment-return',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppLlmLogsRoute = AppLlmLogsRouteImport.update({
+  id: '/llm-logs',
+  path: '/llm-logs',
   getParentRoute: () => AppRoute,
 } as any)
 const AppCreditsRoute = AppCreditsRouteImport.update({
@@ -225,6 +234,16 @@ const AppProjectsProjectEpisodesEpisodeOverviewLazyRoute =
       (d) => d.Route,
     ),
   )
+const AppProjectsProjectEpisodesEpisodeH3ShotsLazyRoute =
+  AppProjectsProjectEpisodesEpisodeH3ShotsLazyRouteImport.update({
+    id: '/$episode/h3-shots',
+    path: '/$episode/h3-shots',
+    getParentRoute: () => AppProjectsProjectEpisodesRoute,
+  } as any).lazy(() =>
+    import('./routes/_app/projects.$project/episodes.$episode/h3-shots.lazy').then(
+      (d) => d.Route,
+    ),
+  )
 const AppProjectsProjectEpisodesEpisodeComposeLazyRoute =
   AppProjectsProjectEpisodesEpisodeComposeLazyRouteImport.update({
     id: '/$episode/compose',
@@ -265,6 +284,7 @@ export interface FileRoutesByFullPath {
   '/download': typeof DownloadLazyRoute
   '/access-unavailable': typeof AppAccessUnavailableRoute
   '/credits': typeof AppCreditsRoute
+  '/llm-logs': typeof AppLlmLogsRoute
   '/payment-return': typeof AppPaymentReturnRoute
   '/watch/$work': typeof WatchWorkRoute
   '/play/$publicId': typeof PlayPublicIdLazyRoute
@@ -279,6 +299,7 @@ export interface FileRoutesByFullPath {
   '/projects/$project/episodes/$episode/audio': typeof AppProjectsProjectEpisodesEpisodeAudioLazyRoute
   '/projects/$project/episodes/$episode/beats': typeof AppProjectsProjectEpisodesEpisodeBeatsLazyRoute
   '/projects/$project/episodes/$episode/compose': typeof AppProjectsProjectEpisodesEpisodeComposeLazyRoute
+  '/projects/$project/episodes/$episode/h3-shots': typeof AppProjectsProjectEpisodesEpisodeH3ShotsLazyRoute
   '/projects/$project/episodes/$episode/overview': typeof AppProjectsProjectEpisodesEpisodeOverviewLazyRoute
   '/projects/$project/episodes/$episode/script': typeof AppProjectsProjectEpisodesEpisodeScriptLazyRoute
   '/projects/$project/episodes/$episode/sketches': typeof AppProjectsProjectEpisodesEpisodeSketchesLazyRoute
@@ -293,6 +314,7 @@ export interface FileRoutesByTo {
   '/download': typeof DownloadLazyRoute
   '/access-unavailable': typeof AppAccessUnavailableRoute
   '/credits': typeof AppCreditsRoute
+  '/llm-logs': typeof AppLlmLogsRoute
   '/payment-return': typeof AppPaymentReturnRoute
   '/watch/$work': typeof WatchWorkRoute
   '/play/$publicId': typeof PlayPublicIdLazyRoute
@@ -308,6 +330,7 @@ export interface FileRoutesByTo {
   '/projects/$project/episodes/$episode/audio': typeof AppProjectsProjectEpisodesEpisodeAudioLazyRoute
   '/projects/$project/episodes/$episode/beats': typeof AppProjectsProjectEpisodesEpisodeBeatsLazyRoute
   '/projects/$project/episodes/$episode/compose': typeof AppProjectsProjectEpisodesEpisodeComposeLazyRoute
+  '/projects/$project/episodes/$episode/h3-shots': typeof AppProjectsProjectEpisodesEpisodeH3ShotsLazyRoute
   '/projects/$project/episodes/$episode/overview': typeof AppProjectsProjectEpisodesEpisodeOverviewLazyRoute
   '/projects/$project/episodes/$episode/script': typeof AppProjectsProjectEpisodesEpisodeScriptLazyRoute
   '/projects/$project/episodes/$episode/sketches': typeof AppProjectsProjectEpisodesEpisodeSketchesLazyRoute
@@ -324,6 +347,7 @@ export interface FileRoutesById {
   '/download': typeof DownloadLazyRoute
   '/_app/access-unavailable': typeof AppAccessUnavailableRoute
   '/_app/credits': typeof AppCreditsRoute
+  '/_app/llm-logs': typeof AppLlmLogsRoute
   '/_app/payment-return': typeof AppPaymentReturnRoute
   '/watch/$work': typeof WatchWorkRoute
   '/play/$publicId': typeof PlayPublicIdLazyRoute
@@ -339,6 +363,7 @@ export interface FileRoutesById {
   '/_app/projects/$project/episodes/$episode/audio': typeof AppProjectsProjectEpisodesEpisodeAudioLazyRoute
   '/_app/projects/$project/episodes/$episode/beats': typeof AppProjectsProjectEpisodesEpisodeBeatsLazyRoute
   '/_app/projects/$project/episodes/$episode/compose': typeof AppProjectsProjectEpisodesEpisodeComposeLazyRoute
+  '/_app/projects/$project/episodes/$episode/h3-shots': typeof AppProjectsProjectEpisodesEpisodeH3ShotsLazyRoute
   '/_app/projects/$project/episodes/$episode/overview': typeof AppProjectsProjectEpisodesEpisodeOverviewLazyRoute
   '/_app/projects/$project/episodes/$episode/script': typeof AppProjectsProjectEpisodesEpisodeScriptLazyRoute
   '/_app/projects/$project/episodes/$episode/sketches': typeof AppProjectsProjectEpisodesEpisodeSketchesLazyRoute
@@ -356,6 +381,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/access-unavailable'
     | '/credits'
+    | '/llm-logs'
     | '/payment-return'
     | '/watch/$work'
     | '/play/$publicId'
@@ -370,6 +396,7 @@ export interface FileRouteTypes {
     | '/projects/$project/episodes/$episode/audio'
     | '/projects/$project/episodes/$episode/beats'
     | '/projects/$project/episodes/$episode/compose'
+    | '/projects/$project/episodes/$episode/h3-shots'
     | '/projects/$project/episodes/$episode/overview'
     | '/projects/$project/episodes/$episode/script'
     | '/projects/$project/episodes/$episode/sketches'
@@ -384,6 +411,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/access-unavailable'
     | '/credits'
+    | '/llm-logs'
     | '/payment-return'
     | '/watch/$work'
     | '/play/$publicId'
@@ -399,6 +427,7 @@ export interface FileRouteTypes {
     | '/projects/$project/episodes/$episode/audio'
     | '/projects/$project/episodes/$episode/beats'
     | '/projects/$project/episodes/$episode/compose'
+    | '/projects/$project/episodes/$episode/h3-shots'
     | '/projects/$project/episodes/$episode/overview'
     | '/projects/$project/episodes/$episode/script'
     | '/projects/$project/episodes/$episode/sketches'
@@ -414,6 +443,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/_app/access-unavailable'
     | '/_app/credits'
+    | '/_app/llm-logs'
     | '/_app/payment-return'
     | '/watch/$work'
     | '/play/$publicId'
@@ -429,6 +459,7 @@ export interface FileRouteTypes {
     | '/_app/projects/$project/episodes/$episode/audio'
     | '/_app/projects/$project/episodes/$episode/beats'
     | '/_app/projects/$project/episodes/$episode/compose'
+    | '/_app/projects/$project/episodes/$episode/h3-shots'
     | '/_app/projects/$project/episodes/$episode/overview'
     | '/_app/projects/$project/episodes/$episode/script'
     | '/_app/projects/$project/episodes/$episode/sketches'
@@ -518,6 +549,13 @@ declare module '@tanstack/react-router' {
       path: '/payment-return'
       fullPath: '/payment-return'
       preLoaderRoute: typeof AppPaymentReturnRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/llm-logs': {
+      id: '/_app/llm-logs'
+      path: '/llm-logs'
+      fullPath: '/llm-logs'
+      preLoaderRoute: typeof AppLlmLogsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/credits': {
@@ -625,6 +663,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppProjectsProjectEpisodesEpisodeOverviewLazyRouteImport
       parentRoute: typeof AppProjectsProjectEpisodesRoute
     }
+    '/_app/projects/$project/episodes/$episode/h3-shots': {
+      id: '/_app/projects/$project/episodes/$episode/h3-shots'
+      path: '/$episode/h3-shots'
+      fullPath: '/projects/$project/episodes/$episode/h3-shots'
+      preLoaderRoute: typeof AppProjectsProjectEpisodesEpisodeH3ShotsLazyRouteImport
+      parentRoute: typeof AppProjectsProjectEpisodesRoute
+    }
     '/_app/projects/$project/episodes/$episode/compose': {
       id: '/_app/projects/$project/episodes/$episode/compose'
       path: '/$episode/compose'
@@ -653,6 +698,7 @@ interface AppProjectsProjectEpisodesRouteChildren {
   AppProjectsProjectEpisodesEpisodeAudioLazyRoute: typeof AppProjectsProjectEpisodesEpisodeAudioLazyRoute
   AppProjectsProjectEpisodesEpisodeBeatsLazyRoute: typeof AppProjectsProjectEpisodesEpisodeBeatsLazyRoute
   AppProjectsProjectEpisodesEpisodeComposeLazyRoute: typeof AppProjectsProjectEpisodesEpisodeComposeLazyRoute
+  AppProjectsProjectEpisodesEpisodeH3ShotsLazyRoute: typeof AppProjectsProjectEpisodesEpisodeH3ShotsLazyRoute
   AppProjectsProjectEpisodesEpisodeOverviewLazyRoute: typeof AppProjectsProjectEpisodesEpisodeOverviewLazyRoute
   AppProjectsProjectEpisodesEpisodeScriptLazyRoute: typeof AppProjectsProjectEpisodesEpisodeScriptLazyRoute
   AppProjectsProjectEpisodesEpisodeSketchesLazyRoute: typeof AppProjectsProjectEpisodesEpisodeSketchesLazyRoute
@@ -668,6 +714,8 @@ const AppProjectsProjectEpisodesRouteChildren: AppProjectsProjectEpisodesRouteCh
       AppProjectsProjectEpisodesEpisodeBeatsLazyRoute,
     AppProjectsProjectEpisodesEpisodeComposeLazyRoute:
       AppProjectsProjectEpisodesEpisodeComposeLazyRoute,
+    AppProjectsProjectEpisodesEpisodeH3ShotsLazyRoute:
+      AppProjectsProjectEpisodesEpisodeH3ShotsLazyRoute,
     AppProjectsProjectEpisodesEpisodeOverviewLazyRoute:
       AppProjectsProjectEpisodesEpisodeOverviewLazyRoute,
     AppProjectsProjectEpisodesEpisodeScriptLazyRoute:
@@ -688,6 +736,7 @@ const AppProjectsProjectEpisodesRouteWithChildren =
 interface AppRouteChildren {
   AppAccessUnavailableRoute: typeof AppAccessUnavailableRoute
   AppCreditsRoute: typeof AppCreditsRoute
+  AppLlmLogsRoute: typeof AppLlmLogsRoute
   AppPaymentReturnRoute: typeof AppPaymentReturnRoute
   AppIndexRoute: typeof AppIndexRoute
   AppProjectsProjectAssistantRoute: typeof AppProjectsProjectAssistantRoute
@@ -702,6 +751,7 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppAccessUnavailableRoute: AppAccessUnavailableRoute,
   AppCreditsRoute: AppCreditsRoute,
+  AppLlmLogsRoute: AppLlmLogsRoute,
   AppPaymentReturnRoute: AppPaymentReturnRoute,
   AppIndexRoute: AppIndexRoute,
   AppProjectsProjectAssistantRoute: AppProjectsProjectAssistantRoute,

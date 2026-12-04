@@ -22,6 +22,16 @@ class DummySqliteStore:
     characters: list[dict] = field(default_factory=list)
     sketch_colors: dict[str, str] = field(default_factory=dict)
     source_text: str = ""
+    takes: list[dict] = field(default_factory=list)
+
+    async def list_h3_takes(self, episode: int):
+        return list(self.takes)
+
+    async def replace_h3_takes(self, episode: int, takes: list[dict]):
+        self.takes = list(takes)
+
+    async def get_beats_as_dicts(self, episode: int):
+        return [dict(beat) for beat in self.beats]
 
     async def get_script_as_dict(self, episode: int):
         return {"episode": episode, "beats": [dict(beat) for beat in self.beats]}
@@ -969,3 +979,119 @@ def test_generate_prompt_for_seedance_backend_does_not_select_h3(monkeypatch, tm
     assert seen["video_backend"] is None
     assert usage_meter.reserve_calls[0]["feature_key"] == "mainline.seedance2_prompt"
     assert usage_meter.reserve_calls[0]["require_price_rule"] is True
+
+
+def test_generate_h3_prompt_assets_only_is_forwarded_and_allows_first_frame_beats(
+    monkeypatch, tmp_path
+):
+    seen: dict = {}
+    _h3_panel_stub(monkeypatch, seen)
+    client, _store = _client(
+        monkeypatch,
+        tmp_path,
+        _beat_with_mode("text_to_video"),
+        ctx=_project_ctx(tmp_path),
+        usage_meter=DummyUsageMeter(),
+    )
+
+    response = client.post(
+        "/projects/demo/episodes/1/beats/1/seedance2-prompt/generate",
+        json={"video_backend": "newapi_MiniMax-H3", "assets_only": True},
+    )
+
+    assert response.json()["ok"] is True
+    assert seen["assets_only"] is True
+    assert seen["video_backend"] == "newapi_MiniMax-H3"
+
+
+def test_generate_prompt_assets_only_requires_h3_backend(monkeypatch, tmp_path):
+    seen: dict = {}
+    _h3_panel_stub(monkeypatch, seen)
+    usage_meter = DummyUsageMeter()
+    client, _store = _client(
+        monkeypatch,
+        tmp_path,
+        _beat_with_mode("multimodal_reference"),
+        ctx=_project_ctx(tmp_path),
+        usage_meter=usage_meter,
+    )
+
+    response = client.post(
+        "/projects/demo/episodes/1/beats/1/seedance2-prompt/generate",
+        json={"video_backend": "newapi_seedance-2.0", "assets_only": True},
+    )
+
+    body = response.json()
+    assert body["ok"] is False and "MiniMax H3" in body["error"]
+    assert seen == {}
+    assert usage_meter.reserve_calls == []
+
+
+def _scene_beats(count: int) -> list[dict]:
+    return [
+        {
+            "beat_number": n,
+            "scene_ref": {"scene_id": "Platform", "variant_id": ""},
+            "time_of_day": "night",
+            "narration_segment": "",
+            "audio_type": "silence",
+            "visual_description": f"Maya does thing {n}.",
+            "detected_identities": ["Maya"],
+            "detected_props": [],
+            "seedance2_config_json": json.dumps({"mode": "multimodal_reference"}),
+        }
+        for n in range(1, count + 1)
+    ]
+
+
+def test_h3_takes_are_planned_and_listed_through_the_api(monkeypatch, tmp_path):
+    client, store = _client(monkeypatch, tmp_path, _scene_beats(8), ctx=_project_ctx(tmp_path))
+
+    assert client.get("/projects/demo/episodes/1/h3-takes").json()["data"]["takes"] == []
+    planned = client.post("/projects/demo/episodes/1/h3-takes/plan").json()["data"]["takes"]
+    assert [t["beats"] for t in planned] == [[1, 2, 3, 4, 5, 6, 7, 8]]
+    assert planned[0]["engine"] == "multishot" and planned[0]["split_reason"] == "start"
+    assert client.get("/projects/demo/episodes/1/h3-takes").json()["data"]["takes"] == planned
+    assert store.takes == planned
+
+
+def test_h3_prompt_for_a_beat_in_a_take_runs_on_the_anchor_beat(monkeypatch, tmp_path):
+    seen: dict = {}
+    _h3_panel_stub(monkeypatch, seen)
+    client, _store = _client(monkeypatch, tmp_path, _scene_beats(4), ctx=_project_ctx(tmp_path), usage_meter=DummyUsageMeter())
+    client.post("/projects/demo/episodes/1/h3-takes/plan")
+
+    response = client.post(
+        "/projects/demo/episodes/1/beats/3/seedance2-prompt/generate",
+        json={"video_backend": "newapi_MiniMax-H3", "assets_only": True},
+    )
+
+    assert response.json()["ok"] is True
+    assert seen["beat"]["beat_number"] == 1
+    assert seen["beat"]["take"]["beats"] == [1, 2, 3, 4] and seen["next_beat"] is None
+
+
+def test_review_takes_enqueues_the_review_task_and_needs_a_plan(monkeypatch, tmp_path):
+    from novelvideo.api.routes import scripts
+
+    enqueued = []
+
+    class Backend:
+        async def enqueue_project_task(self, ctx, **kwargs):
+            enqueued.append(kwargs)
+            return SimpleNamespaceLike(task_state=SimpleNamespaceLike(task_id="t1"), backend="inline", queue=None)
+
+    class SimpleNamespaceLike:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    monkeypatch.setattr(scripts, "get_task_backend", lambda: Backend())
+    client, store = _client(monkeypatch, tmp_path, _scene_beats(4), ctx=_project_ctx(tmp_path))
+
+    refused = client.post("/projects/demo/episodes/1/h3-takes/review").json()
+    assert refused["ok"] is False and "plan the takes first" in refused["error"] and enqueued == []
+
+    client.post("/projects/demo/episodes/1/h3-takes/plan")
+    queued = client.post("/projects/demo/episodes/1/h3-takes/review").json()
+    assert queued["ok"] is True and queued["task_type"] == "h3_take_review" and queued["task_id"] == "t1"
+    assert enqueued[0]["task_type"] == "h3_take_review" and enqueued[0]["episode"] == 1

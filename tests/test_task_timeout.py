@@ -1283,3 +1283,16 @@ def test_run_project_task_core_confirms_runner_result_even_when_read_model_ignor
             },
         )
     ]
+
+
+def test_a_multishot_take_gets_the_task_time_limit_once_per_segment(monkeypatch):
+    from novelvideo.task_backend import run_core
+
+    monkeypatch.delenv("ST_PROJECT_TASK_TIMEOUT_S", raising=False)
+    single = {"payload": {"config": {}}}
+    take = {"payload": {"config": {"segments": [{}, {}, {}]}}}
+    assert run_core._task_timeout_seconds(single) == 30 * 60
+    assert run_core._task_timeout_seconds(take) == 3 * 30 * 60
+    assert run_core._task_timeout_seconds({}) == 30 * 60
+    monkeypatch.setenv("ST_PROJECT_TASK_TIMEOUT_S", "0")
+    assert run_core._task_timeout_seconds(take) == 0  # a disabled limit stays disabled

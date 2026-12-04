@@ -11,6 +11,7 @@ from novelvideo.project_context import ProjectContext
 from novelvideo.scene_prerequisites import SceneCatalogBuildingError
 from novelvideo.ports import get_usage_meter
 from novelvideo.task_backend.cancel import await_envelope_with_cancel_watch
+from novelvideo.task_backend.runners.store_cleanup import close_quietly
 from novelvideo.task_backend.registry import register_project_task_runner
 from novelvideo.task_state import ACTIVE_PROJECT_TASK_STATUSES, get_task_manager
 
@@ -110,69 +111,78 @@ async def _run_episode_asset_planner(
     )
     await sqlite_store.initialize()
     await sqlite_store.load_graph_state()
+    cognee_store = sqlite_store
+    try:
+        # structured_v1 planning needs no graph, so it uses the SQLite store
+        # directly rather than wrapping it in the Cognee facade. Both planners
+        # accept either, so the rest of this runner is unchanged.
+        if is_structured_pipeline(ctx.state_dir):
+            cognee_store = sqlite_store
+        else:
+            cognee_store = CogneeStore(
+                ctx.owner_project_label,
+                output_dir=str(ctx.output_dir),
+                state_dir=str(ctx.state_dir),
+                sqlite_store=sqlite_store,
+            )
+            await cognee_store.initialize()
+            await cognee_store.load_graph_state()
 
-    # structured_v1 planning needs no graph, so it uses the SQLite store
-    # directly rather than wrapping it in the Cognee facade. Both planners
-    # accept either, so the rest of this runner is unchanged.
-    if is_structured_pipeline(ctx.state_dir):
-        cognee_store = sqlite_store
-    else:
-        cognee_store = CogneeStore(
-            ctx.owner_project_label,
-            output_dir=str(ctx.output_dir),
-            state_dir=str(ctx.state_dir),
-            sqlite_store=sqlite_store,
-        )
-        await cognee_store.initialize()
-        await cognee_store.load_graph_state()
+        episode_obj = cognee_store.get_episode(episode)
+        if episode_obj is None:
+            raise ValueError(f"Episode {episode} not found")
 
-    episode_obj = cognee_store.get_episode(episode)
-    if episode_obj is None:
-        raise ValueError(f"Episode {episode} not found")
+        update(0.15, f"规划{label}资产...")
+        compiler = AssetCompiler(cognee_store)
+        project_config = load_project_config_file_from_state_dir(ctx.state_dir)
+        compiler.spine_template = str(project_config.get("spine_template") or "drama")
 
-    update(0.15, f"规划{label}资产...")
-    compiler = AssetCompiler(cognee_store)
-    project_config = load_project_config_file_from_state_dir(ctx.state_dir)
-    compiler.spine_template = str(project_config.get("spine_template") or "drama")
+        def on_log(message: str) -> None:
+            update(log=message)
 
-    def on_log(message: str) -> None:
-        update(log=message)
+        if asset_kind == "scene":
+            scene_menu, new_count = await compiler.compile_episode_scenes(
+                episode_obj,
+                on_log=on_log,
+                on_progress=lambda progress, task: update(0.15 + progress * 0.75, task),
+            )
+            scene_menu_data = _dump_items(scene_menu)
+            if not scene_menu_data:
+                raise ValueError("未识别到任何场景，请先生成逐行解说工作稿或补充场次地点")
+            update(
+                0.95, "场景规划完成", f"场景 {new_count} 新建/{len(scene_menu_data)} 总计"
+            )
+            return {
+                "episode": episode,
+                "kind": "scene",
+                "new_count": new_count,
+                "total_count": len(scene_menu_data),
+                "scene_menu": scene_menu_data,
+            }
 
-    if asset_kind == "scene":
-        scene_menu, new_count = await compiler.compile_episode_scenes(
+        prop_menu = await compiler.compile_episode_props(
             episode_obj,
             on_log=on_log,
             on_progress=lambda progress, task: update(0.15 + progress * 0.75, task),
         )
-        scene_menu_data = _dump_items(scene_menu)
-        if not scene_menu_data:
-            raise ValueError("未识别到任何场景，请先生成逐行解说工作稿或补充场次地点")
-        update(
-            0.95, "场景规划完成", f"场景 {new_count} 新建/{len(scene_menu_data)} 总计"
+        promoted_props = await promote_episode_props_to_global(
+            cognee_store, prop_menu, refresh=bool(payload.get("refresh"))
         )
+        prop_menu_data = _dump_items(prop_menu)
+        update(0.95, "道具规划完成", f"道具 {len(prop_menu_data)} 总计")
         return {
             "episode": episode,
-            "kind": "scene",
-            "new_count": new_count,
-            "total_count": len(scene_menu_data),
-            "scene_menu": scene_menu_data,
+            "kind": "prop",
+            "total_count": len(prop_menu_data),
+            "auto_promoted_props": promoted_props,
+            "prop_menu": prop_menu_data,
         }
-
-    prop_menu = await compiler.compile_episode_props(
-        episode_obj,
-        on_log=on_log,
-        on_progress=lambda progress, task: update(0.15 + progress * 0.75, task),
-    )
-    promoted_props = await promote_episode_props_to_global(cognee_store, prop_menu)
-    prop_menu_data = _dump_items(prop_menu)
-    update(0.95, "道具规划完成", f"道具 {len(prop_menu_data)} 总计")
-    return {
-        "episode": episode,
-        "kind": "prop",
-        "total_count": len(prop_menu_data),
-        "auto_promoted_props": promoted_props,
-        "prop_menu": prop_menu_data,
-    }
+    finally:
+        # The store owns an aiosqlite worker thread; left open it outlives this
+        # task's event loop and dies with "Event loop is closed".
+        if cognee_store is not sqlite_store:
+            await close_quietly(cognee_store)
+        await close_quietly(sqlite_store)
 
 
 register_project_task_runner("episode_scene_planner", run_episode_asset_planner)

@@ -33,6 +33,8 @@ from PIL import Image
 from novelvideo.shared.failure_signals import with_upstream_status
 from novelvideo.freezone.paths import output_path_for_job, outputs_dir
 from novelvideo.freezone.video_slowdown import slowdown_factor
+from novelvideo.utils.language_guard import language_scope
+from novelvideo.utils.source_language import AssetLanguage
 from novelvideo.egress_context import (
     TrustedEgressContext,
     ambient_organization_egress_context,
@@ -2041,6 +2043,39 @@ async def run_freezone_extract_frames(
 # ============================================================
 
 
+_BREAKDOWN_LABELS: dict[str, dict[str, str]] = {
+    "zh": {
+        "storyboard": "分镜组",
+        "motion": "动态｜运镜动作参考",
+        "music": "音乐｜BGM参考片段",
+    },
+    "en": {
+        "storyboard": "Storyboard group",
+        "motion": "Motion | camera movement reference",
+        "music": "Music | BGM reference clip",
+    },
+}
+
+
+SHOT_ANALYSIS_PROMPT_EN = """You are a professional film storyboard artist. Below is a set of video keyframes (in time order); analyze the film language of each frame.
+
+Output one JSON object per frame with these fields:
+- shot_type: shot size ("extreme close-up" | "close-up" | "medium" | "wide" | "long" | "extreme long")
+- angle: camera angle ("eye level" | "high angle" | "low angle" | "bird's-eye" | "tilted", and so on)
+- camera_movement: the inferred camera movement ("static" | "push in" | "pull out" | "pan" | "truck" | "crane" | "follow", and so on; use "static" when there is no context)
+- subject_action: a short description of the subject's action (English, at most 12 words; "environment shot" when there is no subject)
+- mood: the atmosphere ("warm" | "tense" | "oppressive" | "bright" | "lonely", and so on)
+- color_tone: the color tone ("warm" | "cool" | "high saturation" | "low saturation" | "black and white", and so on)
+- suggested_prompt: one English text-to-image prompt that recreates the visual style of this frame (include all the elements above, at most 50 words)
+
+Output strictly a JSON array (no explanation and no markdown wrapper); the i-th element corresponds to the i-th frame. For example:
+[
+  {"shot_type": "close-up", "angle": "eye level", "camera_movement": "static", "subject_action": "environment shot", "mood": "bright", "color_tone": "high saturation", "suggested_prompt": "..."},
+  ...
+]
+"""
+
+
 SHOT_ANALYSIS_PROMPT = """你是一个专业的电影分镜师。下面给你一组视频关键帧（按时间顺序），请逐帧分析每帧的电影语言。
 
 对每帧输出一个 JSON 对象，字段：
@@ -2061,8 +2096,65 @@ SHOT_ANALYSIS_PROMPT = """你是一个专业的电影分镜师。下面给你一
 
 
 def build_video_story_analysis_prompt(
-    *, frame_count: int, duration_sec: Optional[float] = None
+    *,
+    frame_count: int,
+    duration_sec: Optional[float] = None,
+    language: AssetLanguage = "zh",
 ) -> str:
+    if language == "en":
+        duration_hint_en = (
+            f"The video lasts about {duration_sec:.2f} seconds in total. "
+            f"Place start_time/end_time between 0 and {duration_sec:.2f} seconds."
+            if duration_sec and duration_sec > 0
+            else (
+                "The total duration is unknown. Give reasonable relative "
+                "start_time/end_time values by keyframe order; the first shot starts at 0."
+            )
+        )
+        return f"""You are a professional film director and storyboard analyst. Below are {frame_count} keyframes
+sampled in time order from a video; turn them into a libtv-style "video story" table.
+
+{duration_hint_en}
+
+Requirements:
+- Do not describe frame by frame mechanically; group consecutive keyframes into 3-12 narrative shots / action segments.
+- Keep the story continuous within the video: who does what, what changes, how the camera advances.
+- Time fields are numeric seconds, duration = end_time - start_time.
+- The visual description states the subject, action, environment, composition, mood and important props.
+- The narrative content states the role of this shot in the story; do not repeat the visual description.
+- The image-to-video prompt and the video motion prompt are in English, ready to use for video generation.
+- Background music and voice / sound effects are described briefly in English.
+- keyframes use the input frame numbers, 1 to {frame_count}.
+- If you cannot make out any sound, do not invent dialogue; write only sound effects and atmosphere that the picture implies.
+- Output a strict JSON object, with no markdown and no explanation.
+
+JSON schema:
+{{
+  "title": "a short English title",
+  "summary": "a one-sentence English summary of the video story",
+  "duration": seconds as a number, or null,
+  "shots": [
+    {{
+      "shot": 1,
+      "start_time": 0.0,
+      "end_time": 1.2,
+      "duration": 1.2,
+      "visual_description": "English visual description",
+      "narrative": "English narrative content",
+      "shot_size": "extreme close-up/close-up/medium close-up/medium/wide/long/extreme long",
+      "camera_angle": "eye level/high angle/low angle/tilted",
+      "camera_movement": "static/push in/pull out/pan/truck/follow/handheld/slow push",
+      "focus_depth": "shallow/medium/deep",
+      "lighting": "English lighting description",
+      "background_music": "English background-music suggestion",
+      "voice_sound": "English voice or sound effect",
+      "image_prompt": "English image-to-video visual prompt",
+      "motion_prompt": "English motion prompt",
+      "keyframes": [1, 2]
+    }}
+  ]
+}}
+"""
     duration_hint = (
         f"视频总时长约 {duration_sec:.2f} 秒。"
         f"请把 start_time/end_time 分配在 0 到 {duration_sec:.2f} 秒之间。"
@@ -2216,6 +2308,7 @@ async def run_freezone_analyze_shots(
     analysis_mode: str = "shots",
     duration_sec: Optional[float] = None,
     egress_context: TrustedEgressContext | None = None,
+    language: AssetLanguage = "zh",
 ) -> dict:
     """Send N frames to a Vision model and parse a structured JSON response.
 
@@ -2253,9 +2346,10 @@ async def run_freezone_analyze_shots(
         build_video_story_analysis_prompt(
             frame_count=len(frame_paths),
             duration_sec=duration_sec,
+            language=language,
         )
         if mode == "video_story"
-        else SHOT_ANALYSIS_PROMPT
+        else (SHOT_ANALYSIS_PROMPT_EN if language == "en" else SHOT_ANALYSIS_PROMPT)
     )
 
     del api_key
@@ -2272,20 +2366,22 @@ async def run_freezone_analyze_shots(
         timeout_seconds=FREEZONE_VIDEO_ANALYSIS_TIMEOUT_SECONDS,
     )
     try:
-        vision_model, text = await vision_gateway.call_freezone_vision_model(
-            prompt=prompt,
-            images=frame_inputs,
-            # ``prepare_freezone_vision_egress`` has already resolved catalog
-            # aliases and pinned the exact transport model.  Passing the
-            # caller-facing alias again makes the gateway compare two
-            # different namespaces and reject an otherwise valid trusted
-            # transport context.
-            model_override=None if vision_egress else model,
-            timeout_seconds=FREEZONE_VIDEO_ANALYSIS_TIMEOUT_SECONDS,
-            transport_context=(
-                vision_egress.transport_context if vision_egress else None
-            ),
-        )
+        # Only frames travel with this request; everything written is template text.
+        with language_scope(language):
+            vision_model, text = await vision_gateway.call_freezone_vision_model(
+                prompt=prompt,
+                images=frame_inputs,
+                # ``prepare_freezone_vision_egress`` has already resolved catalog
+                # aliases and pinned the exact transport model.  Passing the
+                # caller-facing alias again makes the gateway compare two
+                # different namespaces and reject an otherwise valid trusted
+                # transport context.
+                model_override=None if vision_egress else model,
+                timeout_seconds=FREEZONE_VIDEO_ANALYSIS_TIMEOUT_SECONDS,
+                transport_context=(
+                    vision_egress.transport_context if vision_egress else None
+                ),
+            )
         used_provider = "newapi"
 
         if not text:
@@ -2431,6 +2527,7 @@ def build_video_breakdown_prompt(
     frame_count: int,
     duration_sec: Optional[float] = None,
     group_size: int = 4,
+    language: AssetLanguage = "zh",
 ) -> str:
     """拉片专用的 Vision prompt。
 
@@ -2450,6 +2547,66 @@ def build_video_breakdown_prompt(
     shot_min, shot_max = plan_breakdown_shot_range(
         frame_count=frame_count, duration_sec=duration_sec
     )
+    if language == "en":
+        duration_hint_en = (
+            f"The video lasts about {duration_sec:.2f} seconds in total, "
+            f"and every start_time / end_time must fall between 0 and {duration_sec:.2f} seconds."
+            if duration_sec and duration_sec > 0
+            else "The total duration is unknown; give reasonable times by keyframe order, with the first shot starting at 0."
+        )
+        return f"""You are a professional film shot-by-shot analyst. Below are {frame_count} video keyframes sampled in time order;
+break this video down into reusable reference material.
+
+{duration_hint_en}
+
+Requirements:
+- Split it into {shot_min}-{shot_max} shots at a medium granularity: start a new shot only when the camera position, shot size or scene changes clearly;
+  group continuous action within one scene into the same shot, and never split frame by frame.
+- A shot may span several keyframes; start_time / end_time must cover the whole shot.
+- segment is the storyboard-group number, starting at 1 and increasing continuously, with at most {group_size} shots per group;
+  shots in one segment must belong to the same narrative passage, and a passage longer than {group_size} shots is split into adjacent segments.
+- description is the storyboard card title, in English, at most 10 words, stating the subject and the action.
+- narrative states the role of the shot in the story; do not repeat description.
+- shot_size and lighting are both required and are shown side by side as "shot size · lighting".
+- Fill camera_movement truthfully; when there is truly no camera movement write "static", and do not invent a movement to look good.
+- image_prompt / motion_prompt are in English and ready to feed an image-to-video model.
+- music describes the background music of the whole video, and start_time points to the start of the most representative stretch of BGM;
+  set music to null when you cannot hear any music (or the video has no score).
+- Output a strict JSON object, with no markdown and no explanation.
+
+JSON schema:
+{{
+  "title": "a short English title",
+  "summary": "a one-sentence English summary",
+  "segments": [
+    {{"segment": 1, "label": "an English passage name, at most 5 words"}}
+  ],
+  "shots": [
+    {{
+      "shot": 1,
+      "segment": 1,
+      "keyframe": 1,
+      "start_time": 0.0,
+      "end_time": 1.2,
+      "shot_size": "extreme close-up/close-up/medium close-up/medium/wide/long/extreme long",
+      "lighting": "an English lighting description, at most 4 words",
+      "camera_angle": "eye level/high angle/low angle/tilted",
+      "camera_movement": "static/push in/pull out/pan/truck/follow/handheld/crane",
+      "description": "an English visual description, at most 10 words",
+      "narrative": "the English narrative role",
+      "image_prompt": "English image prompt",
+      "motion_prompt": "English motion prompt"
+    }}
+  ],
+  "music": {{
+    "description": "an English BGM description",
+    "mood": "an English mood, at most 3 words",
+    "instruments": ["English instrument names"],
+    "bpm": 96,
+    "start_time": 0.0
+  }}
+}}
+"""
     return f"""你是专业的影视拉片师。下面给你 {frame_count} 张按时间顺序抽取的视频关键帧，
 请把这条视频拆解成可复用的参考素材。
 
@@ -2629,12 +2786,19 @@ async def _extract_breakdown_frames(
     return sort_extracted_frames_by_pts(out_dir.glob("even_*.jpg"))
 
 
+_BREAKDOWN_FALLBACKS = {
+    "zh": {"shot_size": "中景", "lighting": "自然光", "angle": "平视", "movement": "固定", "shot": "镜头 {n}", "group": "分镜组{n:02d}", "part": "（{part}/{total}）"},
+    "en": {"shot_size": "medium", "lighting": "natural light", "angle": "eye level", "movement": "static", "shot": "Shot {n}", "group": "Storyboard group {n:02d}", "part": " ({part}/{total})"},
+}
+
+
 def _normalize_breakdown_shots(
     raw_shots: list[Any],
     *,
     duration_sec: float,
     frame_count: int,
     group_size: int,
+    language: AssetLanguage = "zh",
 ) -> list[dict[str, Any]]:
     """把模型返回的 shots 洗成时间单调、字段齐全的列表。
 
@@ -2674,6 +2838,7 @@ def _normalize_breakdown_shots(
         if keyframe is None or not (1 <= keyframe <= max(frame_count, 1)):
             keyframe = min(index + 1, max(frame_count, 1))
 
+        fallback = _BREAKDOWN_FALLBACKS["en" if language == "en" else "zh"]
         shots.append(
             {
                 "shot": _bd_int(entry.get("shot"), index + 1) or index + 1,
@@ -2682,12 +2847,14 @@ def _normalize_breakdown_shots(
                 "start_time": round(start, 3),
                 "end_time": round(end, 3),
                 "duration": round(max(end - start, 0.0), 3),
-                "shot_size": _bd_text(entry.get("shot_size"), "中景"),
-                "lighting": _bd_text(entry.get("lighting"), "自然光"),
-                "camera_angle": _bd_text(entry.get("camera_angle"), "平视"),
-                "camera_movement": _bd_text(entry.get("camera_movement"), "固定"),
+                "shot_size": _bd_text(entry.get("shot_size"), fallback["shot_size"]),
+                "lighting": _bd_text(entry.get("lighting"), fallback["lighting"]),
+                "camera_angle": _bd_text(entry.get("camera_angle"), fallback["angle"]),
+                "camera_movement": _bd_text(entry.get("camera_movement"), fallback["movement"]),
                 "description": _bd_text(entry.get("description"))
-                or _bd_text(entry.get("visual_description"), f"镜头 {index + 1}"),
+                or _bd_text(
+                    entry.get("visual_description"), fallback["shot"].format(n=index + 1)
+                ),
                 "narrative": _bd_text(entry.get("narrative")),
                 "image_prompt": _bd_text(entry.get("image_prompt")),
                 "motion_prompt": _bd_text(entry.get("motion_prompt")),
@@ -2702,6 +2869,7 @@ def _group_breakdown_shots(
     *,
     segments: list[Any],
     group_size: int,
+    language: AssetLanguage = "zh",
 ) -> list[dict[str, Any]]:
     """按 ``segment`` 聚成分镜组；模型没给分组就按 ``group_size`` 均切。
 
@@ -2746,12 +2914,13 @@ def _group_breakdown_shots(
         base = labels.get(segment) or ""
         for part, chunk in enumerate(chunks, start=1):
             position = len(groups) + 1
+            group_words = _BREAKDOWN_FALLBACKS["en" if language == "en" else "zh"]
             if not base:
-                label = f"分镜组{position:02d}"
+                label = group_words["group"].format(n=position)
             elif len(chunks) == 1:
                 label = base
             else:
-                label = f"{base}（{part}/{len(chunks)}）"
+                label = base + group_words["part"].format(part=part, total=len(chunks))
             for shot in chunk:
                 shot["segment"] = position
             groups.append(
@@ -2799,6 +2968,7 @@ async def run_freezone_video_breakdown(
     model: Optional[str] = None,
     progress: Optional[Callable[[float, MessageLike], None]] = None,
     egress_context: TrustedEgressContext | None = None,
+    language: AssetLanguage = "zh",
 ) -> dict[str, Any]:
     """逐帧拉片：抽帧 → Vision 拆解 → 真的把分镜图 / 运镜片段 / BGM 切出来。
 
@@ -2882,6 +3052,7 @@ async def run_freezone_video_breakdown(
         frame_count=len(frame_paths),
         duration_sec=total_duration,
         group_size=storyboard_group_size,
+        language=language,
     )
     images = await load_compact_vision_inputs(
         [path for path in frame_paths if path.exists()]
@@ -2904,15 +3075,16 @@ async def run_freezone_video_breakdown(
             timeout_seconds=FREEZONE_VIDEO_ANALYSIS_TIMEOUT_SECONDS,
         )
         try:
-            vision_model, text = await vision_gateway.call_freezone_vision_model(
-                prompt=prompt,
-                images=images,
-                model_override=model,
-                timeout_seconds=FREEZONE_VIDEO_ANALYSIS_TIMEOUT_SECONDS,
-                transport_context=(
-                    vision_egress.transport_context if vision_egress else None
-                ),
-            )
+            with language_scope(language):
+                vision_model, text = await vision_gateway.call_freezone_vision_model(
+                    prompt=prompt,
+                    images=images,
+                    model_override=model,
+                    timeout_seconds=FREEZONE_VIDEO_ANALYSIS_TIMEOUT_SECONDS,
+                    transport_context=(
+                        vision_egress.transport_context if vision_egress else None
+                    ),
+                )
         except BaseException:
             # 帧字节在 claim 之前就读完了，claim 与提交之间没有会抛的步骤。
             await abandon_freezone_vision_egress(vision_egress, submitted=True)
@@ -2951,6 +3123,7 @@ async def run_freezone_video_breakdown(
         duration_sec=total_duration,
         frame_count=len(frame_paths),
         group_size=storyboard_group_size,
+        language=language,
     )
 
     payload: dict[str, Any] = {
@@ -2982,6 +3155,7 @@ async def run_freezone_video_breakdown(
             shots,
             segments=segments if isinstance(segments, list) else [],
             group_size=storyboard_group_size,
+            language=language,
         )
         code = 0
         for group in groups:
@@ -2997,7 +3171,10 @@ async def run_freezone_video_breakdown(
                 )
                 shot["code"] = f"S{code:02d}"
                 shot["image_path"] = str(image_path)
-        payload["storyboard"] = {"label": "分镜组", "groups": groups}
+        payload["storyboard"] = {
+            "label": _BREAKDOWN_LABELS[language]["storyboard"],
+            "groups": groups,
+        }
 
     # ---- 动态：按运镜切视频片段 ----------------------------------------
     if "motion" in wanted:
@@ -3051,7 +3228,10 @@ async def run_freezone_video_breakdown(
                     "preview_image_path": str(preview_path),
                 }
             )
-        payload["motion"] = {"label": "动态｜运镜动作参考", "clips": clips}
+        payload["motion"] = {
+            "label": _BREAKDOWN_LABELS[language]["motion"],
+            "clips": clips,
+        }
 
     # ---- 音乐：从原片截一段 BGM ----------------------------------------
     if "music" in wanted:
@@ -3093,7 +3273,10 @@ async def run_freezone_video_breakdown(
                     "audio_path": str(audio_path),
                 }
         # clip 为 None 表示源片没有音轨（或短到截不出来），前端据此不建音频节点。
-        payload["music"] = {"label": "音乐｜BGM参考片段", "clip": clip}
+        payload["music"] = {
+            "label": _BREAKDOWN_LABELS[language]["music"],
+            "clip": clip,
+        }
 
     out_file = out_dir / "breakdown.json"
     out_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

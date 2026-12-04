@@ -546,7 +546,8 @@
       "play": "Piko Play",
       "companion": "Companions",
       "world": "Piko Town"
-    }
+    },
+    "llmLogs": "Registos LLM"
   },
   "organization": {
     "unavailable": "As verificações de acesso à organização não estão disponíveis nesta edição.",
@@ -2376,7 +2377,9 @@
       "description": "O sistema está a identificar personagens a partir do grafo. Estas aparecerão aqui quando estiverem prontas."
     },
     "reExtractTitle": "Voltar a extrair personagens",
-    "reExtractDesc": "Voltar a extrair as personagens? Esta ação voltará a extraí-las do grafo e substituirá os dados existentes.",
+    "reExtractDesc": "Voltar a extrair as personagens? As em falta são adicionadas e as existentes são mantidas.",
+    "reExtractFresh": "Descartar a análise em cache e consultar o modelo de novo",
+    "reExtractFreshHint": "Chama o modelo para cada trecho e gasta tokens. Apague uma personagem antes se quiser que o nome ou os detalhes sejam gerados de novo.",
     "costumeAlt": "Traje",
     "identityPeriods": {
       "earlyChildhood": "Primeira infância",
@@ -2568,6 +2571,12 @@
     "actionsLabel": "Ações do projeto",
     "name": "Nome do projeto",
     "namePlaceholder": "Introduza o nome do seu projeto",
+    "assetLanguage": "Idioma do conteúdo",
+    "assetLanguageHint": "Idioma dos roteiros, recursos e prompts gerados. Não pode ser alterado depois.",
+    "assetLanguageOptions": {
+      "en": "Inglês",
+      "zh": "Chinês"
+    },
     "clearName": "Limpar nome do projeto",
     "nameNoChinese": "O nome do projeto não pode conter caracteres chineses.",
     "nameInvalid": "O nome do projeto só pode conter letras, números e sublinhados.",
@@ -2775,7 +2784,10 @@
     "scenes": {
       "title": "Cenas",
       "count": "{{count}} cenas",
-      "build": "Criar a partir do grafo",
+      "build": "Criar cenas",
+      "rebuildFresh": "Limpar cache e recriar",
+      "rebuildFreshTitle": "Limpar o cache das cenas?",
+      "rebuildFreshDescription": "Isto descarta as respostas do modelo guardadas para a criação de cenas e consulta o modelo de novo. As cenas existentes são mantidas; só as que faltam são adicionadas.",
       "buildDisabledByDerivedScenes": "Existem cenas derivadas. A reconstrução completa está desativada.",
       "newScene": "Nova cena",
       "newPlate": "Adicionar variante de cena",
@@ -3371,7 +3383,8 @@
       "freezone_image_vectorize": "Gerar imagem vetorial",
       "freezone_image_animate_gif": "Converter GIF animado",
       "freezone_skill_import": "Conversão de competência externa",
-      "freezone_image_to_blockout": "Reference image to blockout"
+      "freezone_image_to_blockout": "Reference image to blockout",
+      "h3_take_review": "Revisar takes"
     },
     "cancelRunning": {
       "title": "Parar tarefa",
@@ -3859,7 +3872,8 @@
       "sketch": "Esboço",
       "render": "Renderização",
       "audio": "Áudio",
-      "video": "Vídeo"
+      "video": "Vídeo",
+      "h3Shots": "H3 Shots"
     },
     "script": {
       "rhythmDuration": "Duração",
@@ -4807,6 +4821,80 @@
     },
     "video": {
       "switchFailed": "Não foi possível mudar de vídeo"
+    },
+    "h3Shots": {
+      "listLabel": "Shots H3",
+      "noBeats": "Ainda não há shots. Gere o roteiro primeiro.",
+      "noBackend": "Nenhum modelo MiniMax H3 disponível",
+      "noBackendHint": "Configure um modelo de vídeo MiniMax H3 nas Configurações para usar esta aba.",
+      "assets": "Assets enviados ao H3",
+      "assetsHint": "Apenas personagens, cenários, props e vozes. Sketch e render não são usados.",
+      "noAssets": "Nenhum asset para este shot.",
+      "upload": "Adicionar referência",
+      "removeAsset": "Remover asset",
+      "missingAsset": "Sem imagem (só texto)",
+      "notSent": "Não enviado",
+      "unused": "não usado no prompt",
+      "prompt": "Prompt H3",
+      "guidance": "Orientação (opcional)",
+      "generatePrompt": "Gerar prompt",
+      "promptFailed": "Falha ao gerar o prompt",
+      "edit": "Editar",
+      "preview": "Pré-visualizar",
+      "unknownReference": "Referência desconhecida",
+      "backend": "Modelo",
+      "duration": "Duração (s)",
+      "ratio": "Proporção",
+      "generateVideo": "Gerar vídeo",
+      "stop": "Parar",
+      "videoStarted": "Vídeo do beat {{n}} iniciado",
+      "videoFailed": "Falha ao gerar o vídeo",
+      "promptReady": "Prompt pronto",
+      "promptEmpty": "Sem prompt",
+      "videoReady": "Vídeo",
+      "promptFallback": "O prompt da IA foi rejeitado; este é o rascunho básico baseado em regras. Revise antes de gerar o vídeo.",
+      "issues": {
+        "storyboard_without_render": "O prompt cita uma imagem de storyboard, mas nenhum render é enviado. Gere o prompt novamente ou edite-o.",
+        "unknown_picture": "Estas imagens não são enviadas: {{refs}}. Gere o prompt novamente ou edite-o.",
+        "unknown_audio": "Estas referências de áudio não são enviadas: {{refs}}. Gere o prompt novamente ou edite-o."
+      },
+      "filterLabel": "Filtrar por tipo",
+      "kind": {
+        "all": "Todos",
+        "dialogue": "Diálogo",
+        "continuous": "Mesmo lugar",
+        "long_move": "Movimento longo",
+        "montage": "Montagem"
+      },
+      "multishot": "Multishot ×{{n}}",
+      "singleClip": "Um clipe",
+      "splitReason": "Novo clipe: {{reason}}",
+      "split": {
+        "start": "primeiro clipe",
+        "scene": "a cena muda",
+        "time_of_day": "a hora do dia muda",
+        "references": "imagens de referência demais",
+        "length": "duração completa",
+        "long_move": "movimento de câmera longo",
+        "montage": "inserts de montagem",
+        "camera": "o tipo de câmera muda"
+      },
+      "takeMultishotHint": "{{n}} segmentos de {{seconds}} s gerados em sequência; o último quadro de um segmento inicia o próximo.",
+      "takeSingleHint": "Um clipe de {{seconds}} s cobre estes beats.",
+      "reviewTakes": "Revisar takes",
+      "reviewing": "Revisando…",
+      "reviewDone": "Revisão dos takes concluída",
+      "reviewFailed": "A revisão dos takes falhou",
+      "filterWarnings": "Com observações",
+      "remarks": "Observações",
+      "notReviewed": "Ainda não revisado",
+      "issue": {
+        "space_change": "Dois lugares no mesmo take",
+        "long_move_inside": "Movimento longo de câmera dentro do take",
+        "montage_mixed": "Montagem misturada com beats comuns",
+        "time_jump": "Salto no tempo",
+        "other": "Outro"
+      }
     }
   },
   "audioType": {
@@ -8130,8 +8218,51 @@
     "statusNotConfigured": "{{page}} não está configurada",
     "secretSavedBadge": "Guardado",
     "secretSavedPlaceholder": "Guardado · {{preview}} (introduza um novo valor para substituir)",
+    "profiles": {
+      "title": "Perfis de modelo",
+      "description": "Escolha o modelo de cada tarefa de texto: DeepSeek ou Claude pelo wrapper local. Aplicar um perfil reinicia a API.",
+      "loadFailed": "Não foi possível carregar os perfis.",
+      "profile": "Perfil",
+      "builtin": "Incluído",
+      "inUse": "Em uso",
+      "setAllDeepseek": "Todos DeepSeek",
+      "setAllClaude": "Todos Claude (Sonnet)",
+      "wrapperDown": "Não foi possível alcançar o wrapper do Claude. Inicie com scripts/claude_wrapper/run.sh.",
+      "sendsImages": "Envia imagens",
+      "saveAs": "Salvar como",
+      "namePlaceholder": "ex.: planejamento-barato",
+      "nameRule": "Use de 1 a 40 letras minúsculas, números ou hifens, com um nome novo.",
+      "nameTaken": "Já existe outro perfil com esse nome.",
+      "applyAndRestart": "Salvar e reiniciar a API",
+      "save": "Salvar",
+      "applying": "Reiniciando a API…",
+      "restarted": "A API reiniciou com o novo perfil.",
+      "savedNeedsRestart": "Salvo. Reinicie a API para aplicar.",
+      "notLoaded": "A API em execução não foi iniciada com um perfil; a escolha só vale quando ela for iniciada com scripts/start-gpu-stack.sh.",
+      "manualRestart": "Esta API não consegue reiniciar sozinha. Reinicie manualmente após salvar.",
+      "pending": "{{active}} foi salvo, mas a API ainda usa {{running}}.",
+      "tasksRunning": "Tarefas não concluídas: {{total}}. Aguarde antes de reiniciar.",
+      "delete": {
+        "action": "Excluir perfil",
+        "title": "Excluir este perfil?",
+        "description": "{{name}} será removido desta máquina.",
+        "confirm": "Excluir",
+        "cancel": "Cancelar"
+      },
+      "errors": {
+        "tasks_running": "Há tarefas em execução, então nada foi alterado.",
+        "restarting": "A API já está reiniciando.",
+        "invalid_name": "Nome de perfil não permitido.",
+        "read_only": "Perfis incluídos não podem ser alterados. Salve com um novo nome.",
+        "in_use": "Mude para outro perfil antes de excluir este.",
+        "needs_vision": "Tarefas que enviam imagens precisam do modelo que aceita imagens.",
+        "gateway_only": "Esta tarefa só roda no DeepSeek.",
+        "restart_timeout": "A API não voltou a tempo. Verifique o log."
+      }
+    },
     "pages": {
       "models": "Modelos e canais",
+      "profiles": "Perfis de modelo",
       "storage": "Armazenamento de multimédia",
       "freezoneSkills": "Competências da Freezone",
       "freezoneRecipes": "Receitas da Freezone",
@@ -8662,6 +8793,7 @@
           "GLOBAL_VIDEO_OPTIMIZER": "Otimizar prompts de vídeo a partir de elementos visuais",
           "SEEDANCE2_PROMPT_COMPOSER": "Compor prompts de geração de vídeo",
           "H3_PROMPT_COMPOSER": "Compor prompts MiniMax H3",
+          "QWEN_RENDER_PROMPT": "Escrever prompts Qwen para renders sem esboço",
           "GLOBAL_VIDEO_IDENTITY_DETECTOR": "Detetar marcadores de personagens e adereços nos esboços",
           "IDENTITY_PLANNER_CAST": "Planear o elenco do episódio",
           "IDENTITY_PLANNER_ANALYSIS": "Analisar as identidades das personagens",
@@ -11304,5 +11436,71 @@
     "locateIssue": "Locate issue",
     "issueTargetMissing": "The original choice or segment was removed. Check again.",
     "choiceAreaOutside": "The choice area extends beyond the frame. Move it inside or reduce its size."
+  },
+  "llmLogs": {
+    "title": "Registos LLM",
+    "stats": "{{count}} chamadas · {{size}} / {{max}}",
+    "disabled": "registo desativado (LLM_CALL_LOG_ENABLED=false)",
+    "refresh": "Atualizar",
+    "searchPlaceholder": "Pesquisar prompt, resposta, modelo, erro…",
+    "loadMore": "Carregar mais",
+    "empty": "Ainda não há chamadas LLM registadas. Execute uma tarefa de texto e atualize.",
+    "selectHint": "Selecione uma chamada para ver a entrada e a saída completas.",
+    "notFound": "Este registo já não existe.",
+    "noTask": "(sem tarefa)",
+    "copyFailed": "Não foi possível copiar para a área de transferência",
+    "filters": {
+      "allTasks": "Todas as tarefas",
+      "allProjects": "Todos os projetos",
+      "allStatuses": "Todos os estados",
+      "language": "Verificação de idioma",
+      "violationsOnly": "Chinês no pedido"
+    },
+    "status": {
+      "ok": "OK",
+      "error": "Erro",
+      "blocked": "Bloqueada"
+    },
+    "tabs": {
+      "input": "Entrada",
+      "output": "Saída",
+      "meta": "Detalhes"
+    },
+    "meta": {
+      "time": "Hora",
+      "model": "Modelo",
+      "source": "Origem",
+      "duration": "Duração",
+      "inputTokens": "Tokens de entrada",
+      "outputTokens": "Tokens de saída",
+      "taskType": "Tipo de tarefa",
+      "taskId": "ID da tarefa",
+      "project": "Projeto",
+      "size": "Tamanho guardado",
+      "error": "Erro"
+    },
+    "json": {
+      "expandAll": "Expandir tudo",
+      "collapseAll": "Recolher tudo",
+      "copy": "Copiar JSON",
+      "showMore": "Mostrar tudo ({{count}} caracteres)",
+      "showLess": "Mostrar menos",
+      "parsedString": "Texto JSON",
+      "empty": "(vazio)"
+    },
+    "clear": {
+      "button": "Limpar registos",
+      "title": "Limpar todos os registos LLM?",
+      "description": "Apaga todas as chamadas LLM registadas e liberta o espaço em disco. Projetos, tarefas e recursos gerados não são afetados.",
+      "confirm": "Limpar",
+      "done": "{{count}} registos apagados"
+    },
+    "badge": {
+      "language": "Chinês"
+    },
+    "violations": {
+      "title": "O pedido ao modelo ainda continha chinês num projeto em inglês"
+    },
+    "statsViolations": "{{count}} pedidos com chinês"
   }
 }

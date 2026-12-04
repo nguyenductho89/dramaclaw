@@ -55,7 +55,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Iterable
 
 
 def remap_identity_id(identity_id: Any, old_name: str, new_name: str) -> str:
@@ -155,6 +155,98 @@ def remap_keyed_by_identity(
     if remapped == mapping:
         return None
     return json.dumps(remapped, ensure_ascii=False)
+
+
+def _refers_to(value: Any, name: str, other_names: Iterable[str] = ()) -> bool:
+    """``value`` 是角色名本身，或 ``<角色名>_<身份名>`` 形式的 identity_id。
+
+    ``other_names`` 是仍然存在的其他角色名：删除 ``A`` 时，``A_B`` 若属于另一个叫
+    ``A_B`` 的角色（路径安全改名会把 ``A:B`` 变成 ``A_B``），就不是 ``A`` 的身份。
+    """
+
+    text = str(value or "")
+    if text == name:
+        return True
+    if not text.startswith(f"{name}_"):
+        return False
+    return not any(
+        other != name and other.startswith(f"{name}_") and (
+            text == other or text.startswith(f"{other}_")
+        )
+        for other in other_names
+    )
+
+
+def drop_id_list(
+    raw_json: str | None, name: str, other_names: Iterable[str] = ()
+) -> str | None:
+    """删除角色时，从 ``[identity_id, ...]`` / ``[角色名, ...]`` 数组里去掉它的引用。"""
+
+    try:
+        values = json.loads(raw_json or "[]")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(values, list):
+        return None
+    kept = [item for item in values if not _refers_to(item, name, other_names)]
+    if kept == values:
+        return None
+    return json.dumps(kept, ensure_ascii=False)
+
+
+def drop_default_map(raw_json: str | None, name: str) -> str | None:
+    """删除角色时，去掉 ``{角色名: identity_id}`` 里属于它的键。"""
+
+    try:
+        mapping = json.loads(raw_json or "{}")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(mapping, dict):
+        return None
+    kept = {k: v for k, v in mapping.items() if str(k) != name}
+    if kept == mapping:
+        return None
+    return json.dumps(kept, ensure_ascii=False)
+
+
+def drop_keyed_by_identity(
+    raw_json: str | None, name: str, other_names: Iterable[str] = ()
+) -> str | None:
+    """删除角色时，去掉 ``{identity_id: 任意值}`` 里属于它的键。"""
+
+    try:
+        mapping = json.loads(raw_json or "{}")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(mapping, dict):
+        return None
+    kept = {
+        k: v for k, v in mapping.items() if not _refers_to(k, name, other_names)
+    }
+    if kept == mapping:
+        return None
+    return json.dumps(kept, ensure_ascii=False)
+
+
+def clear_object_field(
+    raw_json: str | None, field: str, name: str, other_names: Iterable[str] = ()
+) -> str | None:
+    """删除角色时，把 ``[{...}]`` 里指向它的字段清空（道具本身留着，只是没有主人了）。"""
+
+    try:
+        items = json.loads(raw_json or "[]")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(items, list):
+        return None
+    cleared: list[Any] = []
+    for item in items:
+        if isinstance(item, dict) and _refers_to(item.get(field), name, other_names):
+            item = {**item, field: ""}
+        cleared.append(item)
+    if cleared == items:
+        return None
+    return json.dumps(cleared, ensure_ascii=False)
 
 
 def remap_identity_markers(text: str | None, old_name: str, new_name: str) -> str | None:

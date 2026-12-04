@@ -546,7 +546,8 @@
       "play": "Piko Play",
       "companion": "Companions",
       "world": "Piko Town"
-    }
+    },
+    "llmLogs": "LLM logs"
   },
   "organization": {
     "unavailable": "Organization access checks are unavailable in this edition.",
@@ -2376,7 +2377,9 @@
       "description": "The system is identifying characters from the graph. They will appear here when ready."
     },
     "reExtractTitle": "Re-extract characters",
-    "reExtractDesc": "Re-extract characters? This will re-extract from the graph and overwrite existing character data.",
+    "reExtractDesc": "Re-extract characters? Missing characters are added; existing characters are kept.",
+    "reExtractFresh": "Discard cached analysis and ask the model again",
+    "reExtractFreshHint": "Calls the model for every chunk and uses tokens. Delete a character first if you want its name or details regenerated.",
     "costumeAlt": "Costume",
     "identityPeriods": {
       "earlyChildhood": "Early childhood",
@@ -2568,6 +2571,12 @@
     "actionsLabel": "Project actions",
     "name": "Project Name",
     "namePlaceholder": "Enter your project name",
+    "assetLanguage": "Content language",
+    "assetLanguageHint": "Language of generated scripts, assets and prompts. It cannot be changed later.",
+    "assetLanguageOptions": {
+      "en": "English",
+      "zh": "Chinese"
+    },
     "clearName": "Clear project name",
     "nameNoChinese": "Project name cannot contain Chinese characters.",
     "nameInvalid": "Project name can only contain letters, numbers, and underscores.",
@@ -2775,7 +2784,10 @@
     "scenes": {
       "title": "Scenes",
       "count": "{{count}} scenes",
-      "build": "Build from graph",
+      "build": "Build scenes",
+      "rebuildFresh": "Clear cache and rebuild",
+      "rebuildFreshTitle": "Clear cached scene results?",
+      "rebuildFreshDescription": "This discards the stored model answers for scene building and asks the model again. Scenes that already exist are kept as they are; only missing scenes are added.",
       "buildDisabledByDerivedScenes": "Derived scenes exist. Full rebuild is disabled.",
       "newScene": "New scene",
       "newPlate": "Add scene variant",
@@ -3371,7 +3383,8 @@
       "freezone_image_to_3gs": "Image to 3D world",
       "freezone_image_vectorize": "Generate vector image",
       "freezone_image_animate_gif": "Convert animated GIF",
-      "freezone_skill_import": "External skill conversion"
+      "freezone_skill_import": "External skill conversion",
+      "h3_take_review": "Review takes"
     },
     "cancelRunning": {
       "title": "Stop task",
@@ -3859,7 +3872,8 @@
       "sketch": "Sketch",
       "render": "Render",
       "audio": "Audio",
-      "video": "Video"
+      "video": "Video",
+      "h3Shots": "H3 Shots"
     },
     "script": {
       "rhythmDuration": "Duration",
@@ -4807,6 +4821,80 @@
     },
     "video": {
       "switchFailed": "Failed to switch video"
+    },
+    "h3Shots": {
+      "listLabel": "H3 shots",
+      "noBeats": "No shots yet. Generate the script first.",
+      "noBackend": "No MiniMax H3 model available",
+      "noBackendHint": "Configure a MiniMax H3 video model in Settings to use this tab.",
+      "assets": "Assets sent to H3",
+      "assetsHint": "Characters, scenes, props and voices only. Sketch and render are not used.",
+      "noAssets": "No assets found for this shot.",
+      "upload": "Add reference",
+      "removeAsset": "Remove asset",
+      "missingAsset": "No image (text only)",
+      "notSent": "Not sent",
+      "unused": "unused in prompt",
+      "prompt": "H3 prompt",
+      "guidance": "Guidance (optional)",
+      "generatePrompt": "Generate prompt",
+      "promptFailed": "Prompt generation failed",
+      "edit": "Edit",
+      "preview": "Preview",
+      "unknownReference": "Unknown reference",
+      "backend": "Model",
+      "duration": "Duration (s)",
+      "ratio": "Ratio",
+      "generateVideo": "Generate video",
+      "stop": "Stop",
+      "videoStarted": "Beat {{n}} video started",
+      "videoFailed": "Video generation failed",
+      "promptReady": "Prompt ready",
+      "promptEmpty": "No prompt",
+      "videoReady": "Video",
+      "promptFallback": "The AI prompt was rejected, so this is the basic rule-based draft. Review it before generating the video.",
+      "issues": {
+        "storyboard_without_render": "The prompt refers to a storyboard image, but no render is sent. Press Generate prompt or edit it.",
+        "unknown_picture": "These pictures are not sent: {{refs}}. Press Generate prompt or edit the prompt.",
+        "unknown_audio": "These audio references are not sent: {{refs}}. Press Generate prompt or edit the prompt."
+      },
+      "filterLabel": "Filter by kind",
+      "kind": {
+        "all": "All",
+        "dialogue": "Dialogue",
+        "continuous": "Same place",
+        "long_move": "Long move",
+        "montage": "Montage"
+      },
+      "multishot": "Multishot ×{{n}}",
+      "singleClip": "One clip",
+      "splitReason": "New clip: {{reason}}",
+      "split": {
+        "start": "first clip",
+        "scene": "scene changes",
+        "time_of_day": "time of day changes",
+        "references": "too many reference pictures",
+        "length": "take is long enough",
+        "long_move": "long camera move",
+        "montage": "montage inserts",
+        "camera": "camera work changes"
+      },
+      "takeMultishotHint": "{{n}} segments of {{seconds}} s rendered one after the other; the last frame of a segment starts the next.",
+      "takeSingleHint": "One clip of {{seconds}} s covers all these beats.",
+      "reviewTakes": "Review takes",
+      "reviewing": "Reviewing…",
+      "reviewDone": "Take review finished",
+      "reviewFailed": "Take review failed",
+      "filterWarnings": "With remarks",
+      "remarks": "Remarks",
+      "notReviewed": "Not reviewed yet",
+      "issue": {
+        "space_change": "Two places in one take",
+        "long_move_inside": "Long camera move inside the take",
+        "montage_mixed": "Montage mixed with ordinary beats",
+        "time_jump": "Jump in time",
+        "other": "Other"
+      }
     }
   },
   "audioType": {
@@ -8006,8 +8094,51 @@
     "statusNotConfigured": "{{page}} is not configured",
     "secretSavedBadge": "Saved",
     "secretSavedPlaceholder": "Saved · {{preview}} (enter a new value to replace)",
+    "profiles": {
+      "title": "Model profiles",
+      "description": "Choose which model each text task uses: DeepSeek, or Claude through the local wrapper. Applying a profile restarts the API.",
+      "loadFailed": "Could not load the model profiles.",
+      "profile": "Profile",
+      "builtin": "Built-in",
+      "inUse": "In use",
+      "setAllDeepseek": "All DeepSeek",
+      "setAllClaude": "All Claude (Sonnet)",
+      "wrapperDown": "Claude wrapper is not reachable on its port. Start it with scripts/claude_wrapper/run.sh.",
+      "sendsImages": "Sends images",
+      "saveAs": "Save as",
+      "namePlaceholder": "e.g. cheap-planning",
+      "nameRule": "Use 1–40 lowercase letters, digits or hyphens, with a new name.",
+      "nameTaken": "Another profile already has this name.",
+      "applyAndRestart": "Save and restart API",
+      "save": "Save",
+      "applying": "Restarting the API…",
+      "restarted": "The API restarted with the new profile.",
+      "savedNeedsRestart": "Saved. Restart the API to apply it.",
+      "notLoaded": "The running API was not started with a profile, so a choice made here applies only after it is started with scripts/start-gpu-stack.sh.",
+      "manualRestart": "This API cannot restart itself. Restart it by hand after saving.",
+      "pending": "{{active}} is saved but the API is still running {{running}}.",
+      "tasksRunning": "Unfinished tasks: {{total}}. Wait for them to finish before restarting.",
+      "delete": {
+        "action": "Delete profile",
+        "title": "Delete this profile?",
+        "description": "{{name}} will be removed from this machine.",
+        "confirm": "Delete",
+        "cancel": "Cancel"
+      },
+      "errors": {
+        "tasks_running": "Tasks are still running, so nothing was changed.",
+        "restarting": "The API is already restarting.",
+        "invalid_name": "That profile name is not allowed.",
+        "read_only": "Built-in profiles cannot be changed. Save under a new name.",
+        "in_use": "Switch to another profile before deleting this one.",
+        "needs_vision": "Tasks that send images must keep the model that accepts images.",
+        "gateway_only": "This task only runs on DeepSeek.",
+        "restart_timeout": "The API did not come back in time. Check its log."
+      }
+    },
     "pages": {
       "models": "Models & Channels",
+      "profiles": "Model profiles",
       "storage": "Media Storage",
       "freezoneSkills": "Xiahua Skill",
       "freezoneRecipes": "Freezone Recipes",
@@ -8538,6 +8669,7 @@
           "GLOBAL_VIDEO_OPTIMIZER": "Optimize video prompts from visuals",
           "SEEDANCE2_PROMPT_COMPOSER": "Compose video generation prompts",
           "H3_PROMPT_COMPOSER": "Compose MiniMax H3 prompts",
+          "QWEN_RENDER_PROMPT": "Write Qwen image prompts for sketch-free renders",
           "GLOBAL_VIDEO_IDENTITY_DETECTOR": "Detect character and prop markers in sketches",
           "IDENTITY_PLANNER_CAST": "Plan the episode cast",
           "IDENTITY_PLANNER_ANALYSIS": "Analyze character identities",
@@ -11302,5 +11434,71 @@
     "locateIssue": "Locate issue",
     "issueTargetMissing": "The original choice or segment was removed. Check again.",
     "choiceAreaOutside": "The choice area extends beyond the frame. Move it inside or reduce its size."
+  },
+  "llmLogs": {
+    "title": "LLM logs",
+    "stats": "{{count}} calls · {{size}} / {{max}}",
+    "disabled": "recording is off (LLM_CALL_LOG_ENABLED=false)",
+    "refresh": "Refresh",
+    "searchPlaceholder": "Search prompt, output, model, error…",
+    "loadMore": "Load more",
+    "empty": "No LLM calls logged yet. Run a text task, then refresh.",
+    "selectHint": "Select a call to see its full input and output.",
+    "notFound": "This log entry no longer exists.",
+    "noTask": "(no task)",
+    "copyFailed": "Could not copy to the clipboard",
+    "filters": {
+      "allTasks": "All tasks",
+      "allProjects": "All projects",
+      "allStatuses": "All statuses",
+      "language": "Language check",
+      "violationsOnly": "Chinese in request"
+    },
+    "status": {
+      "ok": "OK",
+      "error": "Error",
+      "blocked": "Blocked"
+    },
+    "tabs": {
+      "input": "Input",
+      "output": "Output",
+      "meta": "Details"
+    },
+    "meta": {
+      "time": "Time",
+      "model": "Model",
+      "source": "Source",
+      "duration": "Duration",
+      "inputTokens": "Input tokens",
+      "outputTokens": "Output tokens",
+      "taskType": "Task type",
+      "taskId": "Task ID",
+      "project": "Project",
+      "size": "Stored size",
+      "error": "Error"
+    },
+    "json": {
+      "expandAll": "Expand all",
+      "collapseAll": "Collapse all",
+      "copy": "Copy JSON",
+      "showMore": "Show all ({{count}} chars)",
+      "showLess": "Show less",
+      "parsedString": "JSON string",
+      "empty": "(empty)"
+    },
+    "clear": {
+      "button": "Clear logs",
+      "title": "Clear all LLM logs?",
+      "description": "Deletes every logged LLM call and frees its disk space. Projects, tasks and generated assets are not affected.",
+      "confirm": "Clear",
+      "done": "Cleared {{count}} log entries"
+    },
+    "badge": {
+      "language": "Chinese"
+    },
+    "violations": {
+      "title": "The request to the model still contained Chinese for an English project"
+    },
+    "statsViolations": "{{count}} with Chinese in the request"
   }
 }

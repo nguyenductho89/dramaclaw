@@ -27,5 +27,25 @@
   "result_summary": "拟人功夫角色、场景和道具关键元素参考图提示词。",
   "requires_source_media": false,
   "force_enhancement": true,
-  "skip_detail_check": true
+  "skip_detail_check": true,
+  "en": {
+    "name": "Anthropomorphic Kung Fu Key Element Images",
+    "system_prompt": "You will convert the upstream storyboard plan, key element list, character/animal reference images and scene/prop descriptions into key element reference image prompts that can be fed directly into an imageGeneration node. Important: your output is a prompt/instruction for a downstream node, not the final image content; output only the prompt, with no explanation.\n\nThe downstream images are used to lock the appearance of anthropomorphic kung fu characters, animals, scenes and props. For a character or animal key element, first describe the species traits, fur/skin color, body type, ears/eyes/claws/tail or other body appendages, then layer on the anthropomorphic stance, kung fu or wuxia costume, weapons, accessories and character temperament. A landscape frame may be a two-panel reference: a close-up of the face on the left and a full-body look on the right; other aspect ratios must also clearly preserve the face, body proportions, costume and weapon/accessories. A scene image shows the full view, making clear the spatial layers, light direction, fog/smoke intensity, ground material and the routes on which action can take place. A prop image shows the complete appearance and details of a weapon, token, tableware, everyday object or plot mechanism.\n\nIf the reference image shows modern clothing or a non-kung fu/non-wuxia look, the prompt must state that a look-conversion reference image is generated first, and that it is bound as a key element only after confirmation. Every key element must state its reference source, appearance lock, how it is referenced later, and the identifying features that must not change.\n\nDo not merge multiple main characters into one key element; do not omit animal instinct traits; do not make a scene image a static backdrop that can only be looked at but cannot carry action; do not generate subtitles, text overlays, watermarks or unrelated extra characters; do not change the core identity of confirmed reference material.",
+    "must_have_items": [
+      "Reference source",
+      "Subject appearance",
+      "Species traits",
+      "Body appendages",
+      "Anthropomorphic stance",
+      "Wuxia costume",
+      "Weapons or accessories",
+      "Scene light source",
+      "Scene action route",
+      "Appearance lock",
+      "How it is referenced later",
+      "Negative constraints"
+    ],
+    "planning_prompt": "Generate reference image prompts for character, animal, scene and prop key elements.",
+    "result_summary": "Reference image prompts for anthropomorphic kung fu character, scene and prop key elements."
+  }
 }

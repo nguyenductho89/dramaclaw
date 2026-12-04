@@ -121,7 +121,7 @@ def _wait(client: TestClient, task_id: str) -> dict:
 
 def test_frames_and_resolution():
     assert h3_graph.frames_for(4) == 107
-    assert h3_graph.frames_for(15) == 362
+    assert h3_graph.frames_for(15) == 345  # 362 frames is 15.08 s, over the model's limit
     assert all((h3_graph.frames_for(s) - 5) % 17 == 0 for s in range(4, 16))
     assert h3_graph.resolution("16:9") == (1376, 768)
     for ratio in ("21:9", "16:9", "4:3", "1:1", "3:4", "9:16"):
@@ -174,6 +174,78 @@ def test_video_lifecycle(client, stub):
     assert "mode.ref_images.ref_image_1" in unified and "mode.ref_images.ref_image_2" not in unified
 
 
+MULTISHOT_NODES = ["H3ModelLoaderAny", "H3ClipLoaderAny", "H3LoraStack", "H3MultishotSampler", "ImageBatch"]
+
+
+def _enable_multishot(stub):
+    for n in MULTISHOT_NODES:
+        stub.object_info[n] = {}
+    stub.object_info["H3MultishotSampler"] = {"input": [
+        "script", "frames_per_shot", "reference_images", "voice_ref", "save_every_shot", "seed_per_shot", "sigmas"]}
+    stub.object_info["H3LoraStack"] = {"input": ["lora_1", "strength_1"]}
+
+
+def _segments(n, seconds=10):
+    return [{"prompt": f"[Shot 1] segment {k}", "seconds": seconds} for k in range(n)]
+
+
+def test_segments_render_one_multishot_graph(client, stub):
+    _enable_multishot(stub)
+    refs = [f"{stub.url}/{k}.png" for k in range(3)]
+    created = client.post("/video/generations", json={
+        "model": "MiniMax-H3", "duration": 10, "metadata": {"reference_images": refs, "segments": _segments(3)}})
+    assert created.status_code == 200, created.text
+    done = _wait(client, created.json()["task_id"])
+    assert done["status"] == "completed", done
+    graph = stub.prompts[0]
+    sampler = graph["10"]["inputs"]
+    assert json.loads(sampler["script"])["prompts"] == [f"[Shot 1] segment {k}" for k in range(3)]
+    assert sampler["shot_count"] == 3 and sampler["frames_per_shot"] == h3_graph.frames_for(10)
+    assert sampler["save_every_shot"] is True and sampler["seed_per_shot"] is True
+    # The default profile is the single-clip model stack: realism 0.7 then the 768p turbo at 0.75, er_sde, 10 sigmas.
+    assert graph["7"]["inputs"]["lora_1"].startswith("h3-realism") and graph["7"]["inputs"]["strength_1"] == 0.7
+    assert graph["7"]["inputs"]["lora_2"].startswith("minimax_h3_ref2v_turbo") and graph["7"]["inputs"]["strength_2"] == 0.75
+    assert graph["1"]["inputs"]["model_name"] == h3_graph.V16["unet"]
+    assert sampler["sampler_name"] == "er_sde" and sampler["sigmas"] == ["326", 0] and sampler["steps"] == 10
+    assert graph["326"]["inputs"]["sigmas"] == h3_graph.V16["sigmas"] and graph["207"]["class_type"] == "MiniMaxH3SigmaShift"
+    assert graph["7"]["inputs"]["model"] == ["207", 0] and graph["160"]["inputs"]["model"] == ["1", 0]
+    assert "reference_images" in sampler and "122" in graph  # three images folded by two ImageBatch nodes
+    assert graph["31"]["inputs"]["format.codec.encoding.crf"] == h3_graph.V16["crf"]
+
+
+@pytest.mark.parametrize("meta,needle", [
+    ({"segments": _segments(5)}, "at most 4 segments"),
+    ({"segments": _segments(1)}, "single segment"),
+    ({"segments": [{"prompt": "a", "seconds": 8}, {"prompt": "b", "seconds": 12}]}, "same length"),
+    ({"segments": [{"prompt": "", "seconds": 8}, {"prompt": "b", "seconds": 8}]}, "needs a prompt"),
+])
+def test_bad_segments_are_refused(client, stub, meta, needle):
+    meta = {**meta, "reference_images": [f"{stub.url}/a.png"]}
+    resp = client.post("/video/generations", json={"duration": 8, "metadata": meta})
+    assert resp.status_code == 400 and needle in resp.json()["error"]["message"]
+
+
+def test_multishot_takes_at_most_three_references(client, stub):
+    refs = [f"{stub.url}/{k}.png" for k in range(4)]
+    resp = client.post("/video/generations", json={"duration": 8, "metadata": {"reference_images": refs, "segments": _segments(2, 8)}})
+    assert resp.status_code == 400 and "1-3 reference images" in resp.json()["error"]["message"]
+
+
+def test_missing_multishot_pack_fails_the_task_with_a_hint(client, stub):
+    resp = client.post("/video/generations", json={"duration": 8, "metadata": {
+        "reference_images": [f"{stub.url}/a.png"], "segments": _segments(2, 8)}})
+    done = _wait(client, resp.json()["task_id"])
+    assert done["status"] == "failed" and "H3ModelLoaderAny" in done["error"] and "--workflow-v8" in done["error"]
+
+
+def test_same_project_beat_renders_with_the_same_seed(client, stub):
+    body = {"prompt": "x", "duration": 5, "image": f"{stub.url}/a.png",
+            "metadata": {"dc_context": {"project": "p1", "episode": 1, "beat": 4}}}
+    for _ in range(2):
+        _wait(client, client.post("/video/generations", json=body).json()["task_id"])
+    assert stub.prompts[0]["329"]["inputs"]["noise_seed"] == stub.prompts[1]["329"]["inputs"]["noise_seed"]
+
+
 @pytest.mark.parametrize("body,needle", [
     ({"prompt": "x", "duration": 5}, "reference images"),
     ({"prompt": "x", "duration": 2, "image": "http://x/a.png"}, "duration"),
@@ -201,7 +273,9 @@ def test_api_key_and_unknown_task(stub, tmp_path):
     with TestClient(app) as c:
         assert c.get("/video/generations/nope").status_code == 401
         assert c.get("/video/generations/nope", headers={"Authorization": "Bearer secret"}).status_code == 404
-        assert c.get("/healthz").json() == {"ok": True}
+        health = c.get("/healthz").json()
+        assert health["ok"] is True and health["features"]["multishot_profiles"] == ["v16", "ref2va"]
+        assert health["features"]["max_frames"] == 345 and health["started_at"] > 0
 
 
 # ── Vast.ai cost ledger ──────────────────────────────────────────────────────
@@ -315,7 +389,7 @@ def test_render_without_a_session_reports_gpu_seconds_only(stub, tmp_path):
 
 
 def test_failed_render_still_bills_its_gpu_time(stub, tmp_path, monkeypatch):
-    async def boom(self, graph):
+    async def boom(self, graph, timeout_s=None):
         await asyncio.sleep(0.02)
         raise RuntimeError("ComfyUI crashed")
 
@@ -407,3 +481,129 @@ async def test_generator_payload_for_h3_is_accepted_and_billed_by_the_gateway(st
     assert (unified["width"], unified["height"]) == h3_graph.resolution("9:16")
     assert billed["context"] == {"project": "demo", "episode": 1, "beat_num": 3, "task_type": "single_video"}
     assert billed["status"] == "open" and billed["gpu_seconds"] > 0
+
+
+def test_v1_prefix_is_accepted_for_every_route(client, stub):
+    assert client.get("/v1/healthz").status_code == 200
+    assert client.post("/v1/images/generations", json={"prompt": "a cat", "metadata": {"ratio": "1:1"}}).status_code == 200
+
+
+def test_text_passthrough_forwards_chat_to_upstream(stub, tmp_path, monkeypatch):
+    import httpx
+
+    seen = {}
+
+    class _Upstream(httpx.AsyncClient):
+        async def post(self, url, json=None, headers=None, **kwargs):
+            seen.update(url=url, json=json, auth=headers.get("Authorization"))
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr("scripts.fake_media_gateway.server.httpx.AsyncClient", _Upstream)
+    from scripts.fake_media_gateway.server import create_app
+
+    app = create_app(
+        output_dir=tmp_path / "out", api_key="", comfy=stub,
+        text_upstream_url="https://llm.example/v1/", text_upstream_api_key="secret",
+    )
+    with TestClient(app) as c:
+        body = {"model": "deepseek-chat", "messages": [{"role": "user", "content": "hi"}]}
+        resp = c.post("/v1/chat/completions", json=body)
+        no_stream = c.post("/chat/completions", json={**body, "stream": True})
+
+    assert resp.json()["choices"][0]["message"]["content"] == "ok"
+    assert seen == {"url": "https://llm.example/v1/chat/completions", "json": body, "auth": "Bearer secret"}
+    assert no_stream.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "text_model, sent, forwarded",
+    [
+        ("real-model", "DC-h3-prompt-composer-LLM", "real-model"),
+        ("real-model", "other-model", "other-model"),
+        ("", "DC-h3-prompt-composer-LLM", "DC-h3-prompt-composer-LLM"),
+    ],
+)
+def test_text_passthrough_rewrites_dc_aliases_only_when_configured(
+    stub, tmp_path, monkeypatch, text_model, sent, forwarded
+):
+    import httpx
+
+    seen = {}
+
+    class _Upstream(httpx.AsyncClient):
+        async def post(self, url, json=None, headers=None, **kwargs):
+            seen.update(model=json["model"])
+            return httpx.Response(200, json={"choices": []})
+
+    monkeypatch.setattr("scripts.fake_media_gateway.server.httpx.AsyncClient", _Upstream)
+    monkeypatch.setenv("FAKE_GATEWAY_TEXT_MODEL", text_model)
+    from scripts.fake_media_gateway.server import create_app
+
+    app = create_app(output_dir=tmp_path / "out", api_key="", comfy=stub, text_upstream_url="https://llm.example/v1")
+    with TestClient(app) as c:
+        c.post("/v1/chat/completions", json={"model": sent, "messages": []})
+
+    assert seen == {"model": forwarded}
+
+
+def test_address_images_uses_qwen_image_numbers():
+    text = qwen_graph.address_images("Use REFERENCE 1's style; REFERENCE 2 is a prop.", 2)
+    assert text.startswith("<image1> is a blank grey canvas")
+    assert "<image2>'s style" in text and "<image3> is a prop" in text and "REFERENCE" not in text
+    assert qwen_graph.address_images("a cat", 0) == "a cat"
+
+
+@pytest.mark.asyncio
+async def test_a_slow_render_gets_its_timeout_per_segment(stub, tmp_path):
+    seen = []
+
+    class Slow(ComfyClient):
+        async def render_video(self, graph, timeout_s=None):
+            seen.append(timeout_s)
+            return MP4_BYTES
+
+    _enable_multishot(stub)
+    app = create_app(output_dir=tmp_path, comfy=Slow(stub.url, timeout_s=100, poll_s=0.01))
+    with TestClient(app) as c:
+        refs = [f"{stub.url}/a.png"]
+        one = c.post("/video/generations", json={"prompt": "x", "duration": 5, "image": refs[0]}).json()
+        _wait(c, one["task_id"])
+        three = c.post("/video/generations", json={"duration": 10, "metadata": {"reference_images": refs, "segments": _segments(3)}}).json()
+        _wait(c, three["task_id"])
+    assert seen == [100, 300]
+
+
+def test_multishot_profile_ref2va_keeps_the_packs_own_stack(client, stub):
+    _enable_multishot(stub)
+    resp = client.post("/video/generations", json={"duration": 10, "metadata": {
+        "reference_images": [f"{stub.url}/a.png"], "segments": _segments(2), "multishot_profile": "ref2va"}})
+    assert _wait(client, resp.json()["task_id"])["status"] == "completed"
+    graph = stub.prompts[-1]
+    assert graph["1"]["inputs"]["model_name"].startswith("minimax_h3_ref2va")
+    assert graph["7"]["inputs"]["lora_1"].startswith("lightx2v") and graph["10"]["inputs"]["sampler_name"] == "euler"
+    assert "326" not in graph and "207" not in graph
+
+
+def test_unknown_multishot_profile_is_refused(client, stub):
+    resp = client.post("/video/generations", json={"duration": 10, "metadata": {
+        "reference_images": [f"{stub.url}/a.png"], "segments": _segments(2), "multishot_profile": "fast"}})
+    assert resp.status_code == 400 and "multishot_profile" in resp.json()["error"]["message"]
+
+
+def test_multishot_preflight_leaves_out_attention_nodes_the_server_lacks(stub):
+    from scripts.fake_media_gateway import h3_multishot_graph
+
+    _enable_multishot(stub)
+    for node in ("MiniMaxH3MemoryEfficientSageAttentionPatch", "BlockSparseAttention"):
+        stub.object_info.pop(node)
+    graph = h3_multishot_graph.build_multishot_graph(["a", "b"], [294, 294], "16:9", ["x.png"], [], 1)
+    warnings = h3_multishot_graph.preflight(graph, stub.object_info)
+    assert len(warnings) == 2 and "160" not in graph and "325" not in graph
+    assert graph["207"]["inputs"]["model"] == ["168", 0]  # SigmaShift now reads the backend node's model
+
+
+def test_healthz_reports_the_checkout_the_process_started_from(client):
+    import subprocess
+
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=str(Path(__file__).parents[1])).stdout.strip()
+    assert client.get("/healthz").json()["commit"] == head

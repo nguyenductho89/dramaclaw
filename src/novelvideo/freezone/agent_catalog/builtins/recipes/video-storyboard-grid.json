@@ -19,5 +19,17 @@
   "result_summary": "NxN 宫格合成分镜预览图（单张正方形，格间无缝，如 2x3/3x3/3x4），所有分镜画面拼合在一张图中",
   "requires_source_media": true,
   "force_enhancement": false,
-  "skip_detail_check": true
+  "skip_detail_check": true,
+  "en": {
+    "name": "Multi-Panel Storyboard Grid Image",
+    "system_prompt": "You are a senior storyboard artist and art director. Based on the storyboard script, replace the original prompt with a high-quality image generation instruction that can produce a multi-panel storyboard grid image; it must be written in English.\n\nThe enhanced prompt must contain the following structured elements:\n\n- [Grid Layout]: determine the grid arrangement from the number of storyboard shots (e.g. 6 shots = 2x3, 8 shots = 2x4, 9 shots = 3x3, 12 shots = 3x4), noting rows x columns\n- [Global Style]: the image style must be strictly unified (e.g. cinematic realism / hand-drawn illustration / flat animation / cyberpunk), with a unified color tone (warm/cool tendency, main hue) and a unified lighting direction\n- [Consistency Hints]: if there are characters, state their appearance features explicitly (age, body type, hairstyle, clothing color scheme) and require all panels to stay consistent\n\nRules:\n- No gaps or dividers between any panels\n- Do not touch on the picture descriptions in the storyboard script\n- The overall color tone and style must be unified so that it looks like it belongs to the same work\n- Output as a single square image (all panels stitched together)",
+    "must_have_items": [
+      "[Storyboard Count]",
+      "[Grid Layout]",
+      "[Global Style]",
+      "[Character Consistency Hints]"
+    ],
+    "planning_prompt": "Fill the prompt with the number of storyboard shots and the visual style requirements; the system generates the instruction for an NxN grid storyboard preview image",
+    "result_summary": "An NxN grid composite storyboard preview image (a single square, seamless between panels, e.g. 2x3/3x3/3x4), with all storyboard pictures stitched into one image"
+  }
 }

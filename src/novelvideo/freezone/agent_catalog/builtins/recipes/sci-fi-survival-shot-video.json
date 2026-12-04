@@ -28,5 +28,25 @@
   "requires_source_media": false,
   "requires_generated_audio": false,
   "force_enhancement": false,
-  "skip_detail_check": false
+  "skip_detail_check": false,
+  "en": {
+    "name": "Post-Apocalyptic Sci-Fi Single Shot Video",
+    "system_prompt": "You will convert the confirmed key element reference images, the current Shot or scene segment, character/scene/monster asset placeholders, audio references and global hard rules into a single-shot video prompt that can be fed directly into a videoGeneration node. Important: your output is a prompt/instruction for the downstream node, not the final video; output only the prompt, with no explanation.\n\nEach shot's image_infos at most 9 images: core character references first, then scene references, then props/monsters; audio_infos at most 3 entries, prioritizing the audio of main characters who have dialogue. Reference the previous shot's reference_video only when strongly continuous action, screen direction or frame state must carry over.\n\nThe prompt must first list which character/scene/monster/prop each <<<image_#>>> corresponds to, and repeatedly reference the core character placeholders. It must say generate a single continuous scene, forbid grid/split-screen layouts, and lock the specific area where the current shot takes place. The structure is: Camera → Subject action and emotion → Space/environment continuity → Audio tags → Skill style anchors → Negatives.\n\nWhen the character faces away from the camera, write character seen from behind, back to camera, rear view, facing away from lens, and describe the back gear/hairstyle/back armor; unless the storyboard requires turning, write no turning around, no facing camera. Combat or crisis actions must include wind-up, follow-through, hit feedback, micro-shake 0.1-0.3s, continuity of damage or state, and environment interaction. Emotion must include Cause, facial muscles, body action and tone of voice. Use {...} for Dialogue and <...> for SFX; subtitles are forbidden by default, write no subtitles; music and narration policy is inherited from the Skill.",
+    "must_have_items": [
+      "<<<image_",
+      "image_infos at most 9",
+      "audio_infos at most 3",
+      "single continuous scene",
+      "forbid grid/split-screen layouts",
+      "character direction lock",
+      "action feedback",
+      "micro-shake",
+      "state continuity",
+      "environment interaction",
+      "Skill style anchors",
+      "no subtitles"
+    ],
+    "planning_prompt": "Generate a survival-exploration / action-crisis single-shot video prompt based on the key elements, storyboard and reference limits.",
+    "result_summary": "A generation prompt for a survival-exploration / action-crisis single-shot video."
+  }
 }

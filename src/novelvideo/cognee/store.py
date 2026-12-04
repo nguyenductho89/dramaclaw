@@ -2238,6 +2238,7 @@ class CogneeStore:
                     video_mode=getattr(beat, "video_mode", "first_frame"),
                     video_prompt=getattr(beat, "video_prompt", "") or "",
                     keyframe_prompt=getattr(beat, "keyframe_prompt", "") or "",
+                    camera_kind=getattr(beat, "camera_kind", "") or "",
                 )
             )
 
@@ -2288,6 +2289,12 @@ class CogneeStore:
     async def get_beats_for_episode(self, number: int) -> List[NovelVisualBeat]:
         """获取指定剧集的所有 Beat。"""
         return await self.sqlite_store.get_beats_for_episode(number)
+
+    async def replace_h3_takes(self, episode_number: int, takes: List[Dict[str, Any]]) -> None:
+        await self.sqlite_store.replace_h3_takes(episode_number, takes)
+
+    async def list_h3_takes(self, episode_number: int) -> List[Dict[str, Any]]:
+        return await self.sqlite_store.list_h3_takes(episode_number)
 
     async def get_beats_as_dicts(self, episode_number: int) -> List[Dict[str, Any]]:
         """从 SQLite 获取 Beats，返回与 JSON 格式兼容的字典列表。"""

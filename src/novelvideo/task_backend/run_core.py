@@ -635,6 +635,16 @@ def _project_task_timeout_seconds() -> int:
     return 30 * 60
 
 
+def _task_timeout_seconds(envelope: dict[str, Any]) -> int:
+    """The task time limit, scaled for a multishot H3 take: its segments render one after the other, each with the
+    single-clip allowance, so a take of N segments gets N times the base limit."""
+    base = _project_task_timeout_seconds()
+    config = ((envelope.get("payload") or {}).get("config") or {}) if isinstance(envelope.get("payload"), dict) else {}
+    segments = config.get("segments") if isinstance(config, dict) else None
+    count = len(segments) if isinstance(segments, list) else 0
+    return base * max(1, count) if base > 0 else base
+
+
 def _project_task_failure_for_exception(
     exc: BaseException,
 ) -> tuple[str, dict[str, Any], bool]:
@@ -937,7 +947,7 @@ def run_project_task_core_sync(
         trusted_billing_metadata["result_billing_version_ack"] = 2
     if trusted_billing_metadata:
         envelope["billing_metadata"] = trusted_billing_metadata
-    timeout_seconds = _project_task_timeout_seconds()
+    timeout_seconds = _task_timeout_seconds(envelope)
     deadline_monotonic = (
         time.monotonic() + timeout_seconds if timeout_seconds > 0 else None
     )

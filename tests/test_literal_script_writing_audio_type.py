@@ -882,3 +882,39 @@ def test_script_rules_say_which_way_a_held_screen_faces():
     from novelvideo.workflows.literal_script_writing import LITERAL_SCRIPT_PROMPT, LITERAL_SCRIPT_PROMPT_EN
 
     assert "screen or page faces" in LITERAL_SCRIPT_PROMPT_EN and "屏幕或书页朝向" in LITERAL_SCRIPT_PROMPT
+
+
+@pytest.mark.parametrize("line,kind", [
+    ("[MONTAGE] Quick cuts of the empty station.", "montage"),
+    ("[INSERT] A ticket stub on the floor.", "montage"),
+    ("A series of shots: the clock, the sign, the tracks.", "montage"),
+    ("The camera follows Maya down the stairs.", "long_move"),
+    ("A tracking shot along the platform.", "long_move"),
+    ("镜头跟随她走下楼梯。", "long_move"),
+    ("Maya checks her phone.", ""),
+    ("The adapter lies on the bench.", ""),
+    ('MAYA: Follow me, the camera follows nobody.', ""),            # a dialogue line moves no camera
+    ('She says "the camera pans" and turns away.', ""),            # quoted speech is ignored
+])
+def test_camera_kind_hint_reads_only_what_the_line_states(line, kind):
+    from novelvideo.workflows.literal_script_writing import camera_kind_hint
+
+    assert camera_kind_hint(line) == kind
+
+
+@pytest.mark.asyncio
+async def test_a_camera_kind_the_line_states_wins_over_a_continuous_label(monkeypatch):
+    script, _ = await _run_literal(
+        monkeypatch,
+        [_literal_output("Quick cuts of the empty station."), _literal_output("Maya waits.")],
+        ["[MONTAGE] Quick cuts of the empty station.", "Maya waits."],
+    )
+    assert [b.camera_kind for b in script.beats] == ["montage", ""]
+
+
+def test_both_prompts_give_examples_for_long_move_and_montage_and_do_not_push_toward_continuous():
+    from novelvideo.workflows.literal_script_writing import LITERAL_SCRIPT_PROMPT, LITERAL_SCRIPT_PROMPT_EN
+
+    assert "Maya runs down the station stairs" in LITERAL_SCRIPT_PROMPT_EN and "LAST TRAIN DEPARTED" in LITERAL_SCRIPT_PROMPT_EN
+    assert "Most lines are continuous" not in LITERAL_SCRIPT_PROMPT_EN and "绝大多数行是 continuous" not in LITERAL_SCRIPT_PROMPT
+    assert "跑下车站楼梯" in LITERAL_SCRIPT_PROMPT and "末班车已发出" in LITERAL_SCRIPT_PROMPT

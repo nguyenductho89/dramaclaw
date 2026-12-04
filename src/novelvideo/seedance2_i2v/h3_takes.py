@@ -74,6 +74,21 @@ def beat_camera_kind(beat: dict[str, Any]) -> CameraKind:
     return value if value in ("long_move", "montage") else "continuous"  # type: ignore[return-value]
 
 
+def demote_lone_montage(beats: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A montage is a run of short inserts rendered together. A single insert between ordinary beats stays inside the
+    take around it (a close-up of a phone belongs to the scene it interrupts), so it is treated as continuous."""
+    kinds = [beat_camera_kind(b) for b in beats]
+    out = []
+    for index, beat in enumerate(beats):
+        alone = (
+            kinds[index] == "montage"
+            and (index == 0 or kinds[index - 1] != "montage")
+            and (index + 1 == len(beats) or kinds[index + 1] != "montage")
+        )
+        out.append({**beat, "camera_kind": ""} if alone else beat)
+    return out
+
+
 def beat_seconds(
     beat: dict[str, Any], language: AssetLanguage = DEFAULT_ASSET_LANGUAGE
 ) -> float:
@@ -174,6 +189,7 @@ def plan_h3_takes(
     beats: list[dict[str, Any]], language: AssetLanguage = DEFAULT_ASSET_LANGUAGE
 ) -> list[H3Take]:
     """Takes for beats in display order. Every beat belongs to exactly one take; the first beat is its anchor."""
+    beats = demote_lone_montage(beats)
     takes: list[H3Take] = []
     run: list[dict[str, Any]] = []
     run_refs: set[str] = set()
@@ -232,6 +248,7 @@ def validate_takes(
     ``TAKE_SEGMENT_MAX_SECONDS`` that partition the take and share one length, at most ``TAKE_MAX_SEGMENTS`` of them,
     reference pictures within what the engine takes, and the engine matching the segment count."""
     problems: list[str] = []
+    beats = demote_lone_montage(beats)
     order = [int(b["beat_number"]) for b in beats]
     position = {n: i for i, n in enumerate(order)}
     by_number = {int(b["beat_number"]): b for b in beats}

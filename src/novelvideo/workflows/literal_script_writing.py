@@ -229,6 +229,35 @@ def new_sentences(previous: str, text: str) -> str:
 _ENGLISH_ALTERNATIVE_RE = re.compile(r"\beither\b.{0,80}\bor\b|\balternatively\b", re.IGNORECASE)
 
 
+_MONTAGE_HINT_RE = re.compile(
+    r"\[\s*(?:montage|insert|quick cuts?)\s*\]|\bmontage\b|\bquick cuts?\b|\bseries of (?:shots|images|inserts|cuts)\b"
+    r"|蒙太奇|快切|快速切换",
+    re.IGNORECASE,
+)
+_LONG_MOVE_HINT_RE = re.compile(
+    r"\b(?:camera|cam)\s+(?:follows?|tracks?|pans?|dollies|glides?|sweeps?)\b|\btracking shot\b|\blong take\b"
+    r"|\bsteadicam\b|\bcontinuous (?:shot|take)\b|\bone[- ]take\b|镜头跟随|跟拍|长镜头|一镜到底|推轨",
+    re.IGNORECASE,
+)
+_DIALOGUE_LINE_RE = re.compile(r"^\s*[A-Z][A-Z0-9 .'()-]{0,30}:\s")
+_QUOTED_RE = re.compile(r'"[^"]*"|“[^”]*”')
+
+
+def camera_kind_hint(raw_line: str) -> str:
+    """A camera kind the source line states outright (``[MONTAGE]``, "the camera follows", 长镜头), or "".
+
+    The model labels almost every line ``continuous`` even when the script says otherwise, so an explicit statement in
+    the line wins. Dialogue lines and quoted speech are ignored: a character saying "follow me" moves no camera."""
+    if _DIALOGUE_LINE_RE.match(raw_line):
+        return ""
+    text = _QUOTED_RE.sub(" ", raw_line)
+    if _MONTAGE_HINT_RE.search(text):
+        return "montage"
+    if _LONG_MOVE_HINT_RE.search(text):
+        return "long_move"
+    return ""
+
+
 class LiteralBeatMetaOutput(BaseModel):
     """逐行剧本模式的 LLM 输出。"""
 
@@ -258,7 +287,7 @@ class LiteralBeatMetaOutput(BaseModel):
     )
     camera_kind: Literal["continuous", "long_move", "montage"] = Field(
         default="continuous",
-        description="镜头类型：continuous=同一地点同一机位内的普通画面；long_move=一次连续的运镜（跟随人物下楼梯、长摇镜头等）；montage=快速切换的短插入镜头。默认 continuous",
+        description="镜头类型，决定这一行如何切成视频片段：long_move=人物连续穿过一段空间（跑或走下楼梯、沿站台走、穿过门进入另一个房间）或镜头跟随、长摇、跟拍，不可切断；montage=一连串快速切换的短插入镜头中的一个（单个物件、招牌、钟面、屏幕的特写）；continuous=其余画面（站、坐、说话、看、同一地点同一机位内的小动作）。符合 long_move 或 montage 时就填，不要因为保守而默认 continuous",
     )
 
     @field_validator("scene_id")
@@ -406,7 +435,7 @@ class LiteralBeatMetaOutputEN(LiteralBeatMetaOutput):
     )
     camera_kind: Literal["continuous", "long_move", "montage"] = Field(
         default="continuous",
-        description="Kind of camera work: continuous = an ordinary picture inside one place and angle; long_move = one continuous camera move (following a character down stairs, a long pan); montage = a short insert in a quick run of cuts. Default continuous",
+        description="Kind of camera work, which decides how the line is cut into clips: long_move = a character crosses a space in one unbroken motion (runs or walks down or up stairs, along a platform, through a door into another room) or the camera follows, pans or tracks, and it must not be cut; montage = one of a quick run of short inserts (a close-up of one object, a sign, a clock face, a screen); continuous = everything else (standing, sitting, talking, looking, a small action inside one place and angle). Set long_move or montage whenever the line fits; do not default to continuous out of caution",
     )
 
 
@@ -439,7 +468,7 @@ Your task is not to rewrite the episode but to fill in the 2.0 beat metadata str
 - Every beat must look different from the previous beat of this scene: change the framing, the shot size, who is in frame, the gaze or the gesture. For a dialogue line name who is in frame, the speaker's expression or gesture and where the character looks, and differ from the previous beat's; never write only "speaks". Keep the character's position and pose (standing, sitting, where) as the previous beat left them unless the line changes them
 - A line attached to the previous beat (adds_picture false) states only its new sound or absence in a few words and never restates what the previous beat already shows
 - When a character uses a handheld phone, tablet or book, say which way its screen or page faces: toward the character's own face unless the line shows it to someone or to the viewer; never describe the screen facing outward by default
-- Set camera_kind to long_move only when the line is one continuous camera movement that must not be cut (a character walking down a staircase and the camera following, a long pan across the place); set montage only for a short insert inside a quick run of such inserts (a flash of details, objects, glimpses); otherwise leave continuous. Most lines are continuous
+- camera_kind decides how the line is cut into clips, so judge the movement of the picture, not its topic. long_move: one character crosses a space in a single unbroken motion, or the camera follows, pans or tracks, and the line must not be cut: runs or walks down or up stairs, along a platform or corridor, through a door into another room. Examples: "Maya runs down the station stairs, breathless." and "She walks along the platform and boards the train." are long_move. montage: a very short insert that belongs to a quick run of cuts: a close-up of one object or detail, a sign, a clock face, a screen. Examples: "[CLOSE-UP] The station clock reads 12:03 AM." and "A digital sign reads LAST TRAIN DEPARTED." are montage. continuous: everything else, such as a person standing, sitting, talking, looking or doing a small action in one place and angle ("Maya checks her phone."). Set long_move or montage whenever the line fits; do not default to continuous out of caution
 - The scene is locked, but when the line itself puts the character or the whole picture inside another location of this episode's scene list (for example the character is inside the train carriage while the locked scene is a street), choose that scene_id in the scene_id field; otherwise leave the locked scene. A place the line merely looks toward or mentions is not such a case
 - Do not write a prop or asset into the current beat early just because it is in the candidate menu; write it only when the current line's text mentions it or it is plainly visible
 - For asymmetric interactions such as grab / pin / force-feed / hand over / throttle / support / restrain, state clearly who is active and who is passive, and the geometry of the hands
@@ -519,7 +548,7 @@ LITERAL_SCRIPT_PROMPT = """# 你是短剧剧本逐行分镜标注师
 - 每一拍都必须与本场次上一拍看起来不同：换景别、构图、入画的人、视线或动作。台词行要写清谁在画面里、说话人的表情或手势、视线朝向，并与上一拍不同，不能只写“说话”。人物的位置和姿态（站/坐、在哪里）沿用上一拍，除非当前行改变了它们
 - 并入上一拍的行（adds_picture 为 false）只用几个词写出新的声音或缺失，不要复述上一拍已有的画面
 - 人物使用手持手机、平板或书本时，写明屏幕或书页朝向：默认朝向人物自己的脸，除非台词明确把它展示给别人或观众；不要默认写成屏幕朝外
-- camera_kind 只在这一行是一次不可切断的连续运镜（人物走下楼梯、镜头跟随，或横扫整个场地的长摇镜头）时填 long_move；只在一连串快速切换的短插入镜头（细节、物件、一瞥）里填 montage；其余一律 continuous。绝大多数行是 continuous
+- camera_kind 决定这一行如何切成视频片段，按画面的运动判断，不看话题。long_move：人物连续穿过一段空间，或镜头跟随、长摇、跟拍，这一行不可切断（跑或走下楼梯、沿站台或走廊走、穿过门进入另一个房间）。例：“Maya 气喘吁吁地跑下车站楼梯。”“她沿站台走去并登上列车。”填 long_move。montage：属于一连串快速切换的非常短的插入镜头（单个物件或细节的特写、招牌、钟面、屏幕）。例：“[特写] 站台钟显示 12:03 AM。”“电子牌显示：末班车已发出。”填 montage。continuous：其余画面，例如人物站、坐、说话、看或在同一地点同一机位内的小动作（“Maya 查看手机。”）。符合 long_move 或 montage 时就填，不要因为保守而默认 continuous
 - 场次已锁定，但当前行本身把人物或整个画面放进本集场景列表里的另一个地点时（例如场次锁定为街道，而人物在列车车厢内），请在 scene_id 字段选择那个 scene_id；否则保持锁定场次。当前行只是“看向/提到”的地方不算
 - 不要因为候选菜单里有某个道具/资产，就提前把它写进当前 beat；只有当前行文本明确出现或明确可见时才能写入
 - 对 `抓住/按住/强喂/递交/掐住/扶住/压制` 这类非对称互动，必须写清主动方/被动方和手部几何
@@ -1127,6 +1156,13 @@ Fill in the beat metadata for the current script line of episode {episode_num}.
                 merged_into_last += 1
                 log(f"[Literal] 行 {content_index}/{total} 并入 beat {len(beats)}（无新画面）")  # i18n-exempt
             else:
+                camera_kind = "" if degraded or content_filtered else (
+                    camera_kind_hint(raw_line) or output.camera_kind
+                )
+                if camera_kind == "continuous":
+                    camera_kind = ""
+                if camera_kind_hint(raw_line) and camera_kind_hint(raw_line) != output.camera_kind:
+                    log(f"[Literal] camera_kind {output.camera_kind} -> {camera_kind} (the line states it)")
                 beats.append(
                     VisualBeat(
                         beat_number=len(beats) + 1,
@@ -1141,10 +1177,7 @@ Fill in the beat metadata for the current script line of episode {episode_num}.
                         speaker=speaker,
                         speaker_kind=speaker_kind,
                         estimated_duration=0.0,
-                        camera_kind=(
-                            "" if output.camera_kind == "continuous" or degraded or content_filtered
-                            else output.camera_kind
-                        ),
+                        camera_kind=camera_kind,
                     )
                 )
                 last_beat_block = block

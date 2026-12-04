@@ -323,3 +323,12 @@ async def test_refresh_refuses_to_store_a_plan_that_breaks_its_promises(monkeypa
     with pytest.raises(H3TakePlanError, match="outside 4-14"):
         await refresh_h3_takes(Store(), 1, "en")
     assert saved == []
+
+
+def test_a_single_montage_insert_stays_inside_the_take_around_it_but_a_run_is_a_take():
+    beats = [_beat(1), _beat(2, kind="montage"), _beat(3)]
+    takes = plan_h3_takes(beats, "en")
+    assert [t.beats for t in takes] == [[1, 2, 3]] and takes[0].kind == "continuous"
+    run = [_beat(1), _beat(2, kind="montage"), _beat(3, kind="montage"), _beat(4)]
+    assert [(t.beats, t.kind) for t in plan_h3_takes(run, "en")] == [([1], "continuous"), ([2, 3], "montage"), ([4], "continuous")]
+    assert validate_takes([t.to_dict() for t in plan_h3_takes(beats, "en")], beats, "en") == []

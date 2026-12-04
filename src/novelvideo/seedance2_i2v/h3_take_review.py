@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from novelvideo.brainclaw_contract import BrainClawProfile
 from novelvideo.models import beat_scene_ref
+from novelvideo.time_of_day import time_of_day_label
 from novelvideo.seedance2_i2v.prompt import _beat_spoken_text
 from novelvideo.utils.language_guard import language_scope
 from novelvideo.utils.source_language import DEFAULT_ASSET_LANGUAGE, AssetLanguage
@@ -136,7 +137,9 @@ def review_groups(takes: list[dict[str, Any]], beats: list[dict[str, Any]]) -> l
     return groups
 
 
-def build_review_task(group: list[dict[str, Any]], beats: list[dict[str, Any]]) -> tuple[str, list[str]]:
+def build_review_task(
+    group: list[dict[str, Any]], beats: list[dict[str, Any]], language: AssetLanguage = DEFAULT_ASSET_LANGUAGE
+) -> tuple[str, list[str]]:
     """The JSON the reviewer reads, and every text it carries (for the language guard)."""
     by_number = {int(b["beat_number"]): b for b in beats}
     carried: list[str] = []
@@ -151,7 +154,9 @@ def build_review_task(group: list[dict[str, Any]], beats: list[dict[str, Any]]) 
             carried += [text, spoken, ref.scene_id if ref else ""]
             rows.append({
                 "beat": n, "text": text, "spoken": spoken, "camera_kind": beat.get("camera_kind") or "continuous",
-                "scene": ref.scene_id if ref else "", "time_of_day": str(beat.get("time_of_day") or ""),
+                "scene": ref.scene_id if ref else "",
+                # The stored key is Chinese ("夜晚"); an English project reads its English label.
+                "time_of_day": time_of_day_label(beat.get("time_of_day"), "en" if language == "en" else "zh"),
             })
         items.append({"anchor": take["anchor"], "kind": take.get("kind"), "starts_because": take.get("split_reason"), "beats": rows})
     return "Review these takes.\n\n" + json.dumps({"takes": items}, ensure_ascii=False, indent=1), [c for c in carried if c]
@@ -187,7 +192,7 @@ async def review_takes(
     groups = review_groups(takes, beats)
     result: dict[int, list[dict[str, Any]]] = {}
     for index, group in enumerate(groups, 1):
-        task, carried = build_review_task(group, beats)
+        task, carried = build_review_task(group, beats, language)
         with language_scope(language, supplied=carried):
             run = await agent.run(task)
         result.update(clean_issues(run.output, group))

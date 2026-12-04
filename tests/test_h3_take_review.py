@@ -93,7 +93,7 @@ async def test_review_runs_one_call_per_chain_and_reports_progress():
 async def test_the_request_is_english_for_an_english_project_even_with_chinese_beats(monkeypatch, text):
     recorder = RequestRecorder()
     monkeypatch.setattr(config, "get_newapi_text_pydantic_model", lambda *a, **k: recorder.model({"reviews": []}))
-    beats = [_beat(1, text=text), _beat(2, text=text)]
+    beats = [_beat(1, text=text, tod="夜晚"), _beat(2, text=text, tod="夜晚")]  # the stored key is Chinese
     await rv.review_takes([_take(1, [1, 2])], beats, "en")
     recorder.assert_english_in_scope()
 
@@ -110,3 +110,11 @@ async def test_the_agent_uses_the_h3_prompt_composer_model_setting(monkeypatch):
     monkeypatch.setattr(config, "get_newapi_text_pydantic_model", fake)
     await rv.review_takes([_take(1, [1])], [_beat(1)], "en")
     assert seen == ["H3_PROMPT_COMPOSER_MODEL"]
+
+
+def test_the_time_of_day_is_the_english_label_for_an_english_project_and_the_key_otherwise():
+    beats = [_beat(1, tod="夜晚")]
+    en, _ = rv.build_review_task([_take(1, [1])], beats, "en")
+    zh, _ = rv.build_review_task([_take(1, [1])], beats, "zh")
+    assert "夜晚" not in en and '"time_of_day": "night"' in en
+    assert "夜晚" in zh

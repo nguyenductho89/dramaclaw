@@ -537,8 +537,10 @@ def test_scene_asset_preset_prompt_nodes_show_final_style_prompt() -> None:
         assert "cinematic realism, natural skin texture, grounded lighting" in content
         assert "no cartoon rendering, no plastic surfaces" in content
     reverse_content = nodes["prompt_scene_lanzhou_reverse_master"]["data"]["content"]
-    assert "STYLE SOURCE:" in reverse_content
-    assert "REFERENCE 1's pixels" in reverse_content
+    # With a master the reverse prompt is short (the long style-lock one made Qwen copy the master): the master is
+    # the style source and the turn is stated, without the project style text.
+    assert "take its art style, materials," in reverse_content and "REFERENCE 1" in reverse_content
+    assert "turned 180 degrees" in reverse_content and "PROJECT STYLE PRESET:" not in reverse_content
 
 
 def test_derived_scene_asset_preset_projects_base_master_dependency() -> None:

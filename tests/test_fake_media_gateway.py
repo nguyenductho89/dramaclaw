@@ -273,7 +273,9 @@ def test_api_key_and_unknown_task(stub, tmp_path):
     with TestClient(app) as c:
         assert c.get("/video/generations/nope").status_code == 401
         assert c.get("/video/generations/nope", headers={"Authorization": "Bearer secret"}).status_code == 404
-        assert c.get("/healthz").json() == {"ok": True}
+        health = c.get("/healthz").json()
+        assert health["ok"] is True and health["features"]["multishot_profiles"] == ["v16", "ref2va"]
+        assert health["features"]["max_frames"] == 345 and health["started_at"] > 0
 
 
 # ── Vast.ai cost ledger ──────────────────────────────────────────────────────
@@ -598,3 +600,10 @@ def test_multishot_preflight_leaves_out_attention_nodes_the_server_lacks(stub):
     warnings = h3_multishot_graph.preflight(graph, stub.object_info)
     assert len(warnings) == 2 and "160" not in graph and "325" not in graph
     assert graph["207"]["inputs"]["model"] == ["168", 0]  # SigmaShift now reads the backend node's model
+
+
+def test_healthz_reports_the_checkout_the_process_started_from(client):
+    import subprocess
+
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=str(Path(__file__).parents[1])).stdout.strip()
+    assert client.get("/healthz").json()["commit"] == head

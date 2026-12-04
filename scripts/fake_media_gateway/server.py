@@ -16,6 +16,7 @@ import math
 import os
 import random
 import re
+import subprocess
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -60,6 +61,18 @@ class VideoTask:
     error: str = ""
     gpu_seconds: float = 0.0
     created: int = field(default_factory=lambda: int(time.time()))
+
+
+def _git_commit() -> str:
+    """The checkout's HEAD when this process started, so a client can tell a stale gateway from a current one."""
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parents[2],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout.strip() if out.returncode == 0 else ""
 
 
 def _ratio_from(payload: dict, default: str) -> str:
@@ -363,10 +376,21 @@ def create_app(
 
     relay.mount_relay(app, out.with_name(f"{out.name}_relay"), expected_key)
 
+    started = {"commit": _git_commit(), "started_at": int(time.time())}
+    features = {
+        "multishot_profiles": list(h3_multishot_graph.PROFILES),
+        "default_multishot_profile": h3_multishot_graph.DEFAULT_PROFILE,
+        "max_frames": h3_graph.MAX_FRAMES,
+        "max_segments": h3_multishot_graph.MAX_SEGMENTS,
+    }
+
     @app.get("/healthz")
     async def healthz() -> JSONResponse:
-        """`ok` is about rendering (ComfyUI); `text` appears when text calls are forwarded."""
+        """`ok` is about rendering (ComfyUI); `text` appears when text calls are forwarded. `commit`, `started_at` and
+        `features` say what code this process runs, so a preflight can refuse a gateway older than the checkout."""
         status = {"text": True} if text_upstream else {}
+        status.update(started)
+        status["features"] = features
         try:
             await comfy.system_stats()
         except Exception as exc:  # noqa: BLE001

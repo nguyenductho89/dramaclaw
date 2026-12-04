@@ -162,6 +162,11 @@ CE_REVERSE_ENV_ALLOWLIST: tuple[tuple[re.Pattern[str], str], ...] = (
         "not operator configuration.",
     ),
     (
+        re.compile(r"^(?:CONTAINER_ID|CONTAINER_API_KEY|MAX_MIN|IDLE_MIN|GRACE_MIN)$"),
+        "Read by scripts/gpu_pod/*.sh on the rented pod itself: the container id and key come from the pod's "
+        "own environment, the minutes are set on the command line that starts each guard.",
+    ),
+    (
         re.compile(r"^DEEPSEEK_API_KEY$"),
         "Provider secret read only by the local fake gateway from the environment or OS secret "
         "store; deliberately absent from env templates so it is not written to a file.",

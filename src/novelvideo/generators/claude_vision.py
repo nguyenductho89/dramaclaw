@@ -99,12 +99,33 @@ async def describe_frame_layout(
 
 
 async def describe_frame_layout_or_empty(image_path: str | Path, *, action_text: str) -> str:
-    """Best effort for callers that can do without it: any failure yields an empty string."""
+    """Best effort for callers that can do without it: any failure yields an empty string.
 
-    if not claude_vision_enabled():
-        return ""
+    Goes through the same LLM transport as the other vision steps (``analyze_scene_references``: the Claude wrapper
+    when ``SCENE_SPATIAL_CONTRACT_MODEL`` names a Claude model, else the NewAPI gateway). The direct Anthropic API with
+    ``CLAUDE_API_KEY`` is only the fallback for a setup that has no gateway; without either, nothing is read.
+    """
+
     try:
-        return await describe_frame_layout(image_path, action_text=action_text)
+        from novelvideo.director_world.scene_analysis_gateway import (
+            SPATIAL_MODEL,
+            SPATIAL_MODEL_ENV,
+            analyze_scene_references,
+            scene_analysis_gateway_configured,
+        )
+
+        if scene_analysis_gateway_configured():
+            text = await analyze_scene_references(
+                image_path=Path(image_path),
+                prompt=FRAME_LAYOUT_PROMPT.format(action=action_text.strip() or "none"),
+                model_env=SPATIAL_MODEL_ENV,
+                default_model=SPATIAL_MODEL,
+                max_tokens=500,
+                timeout_seconds=60.0,
+            )
+            return str(text or "").strip()
+        if claude_vision_enabled():
+            return await describe_frame_layout(image_path, action_text=action_text)
     except Exception as exc:  # noqa: BLE001 - the composer must still run without vision
-        logger.warning("Claude frame layout skipped: %s", exc)
-        return ""
+        logger.warning("Frame layout skipped: %s", exc)
+    return ""

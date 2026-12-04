@@ -184,3 +184,39 @@ async def test_composer_still_runs_when_vision_is_unavailable(frame, monkeypatch
     )
 
     assert '"storyboard_frame_observation": ""' in captured[0]
+
+
+@pytest.mark.asyncio
+async def test_frame_layout_goes_through_the_wrapper_transport_when_a_gateway_is_configured(frame, monkeypatch):
+    from novelvideo.director_world import scene_analysis_gateway as gateway
+
+    calls = []
+
+    async def fake_analyze(**kwargs):
+        calls.append(kwargs)
+        return " camera low, subject centre, walks toward camera \n"
+
+    async def direct(*args, **kwargs):
+        raise AssertionError("the direct Anthropic API must not be used when a gateway is configured")
+
+    monkeypatch.setattr(gateway, "scene_analysis_gateway_configured", lambda: True)
+    monkeypatch.setattr(gateway, "analyze_scene_references", fake_analyze)
+    monkeypatch.setattr(claude_vision, "describe_frame_layout", direct)
+
+    text = await describe_frame_layout_or_empty(frame, action_text="She walks down.")
+
+    assert text == "camera low, subject centre, walks toward camera"
+    assert calls[0]["model_env"] == "SCENE_SPATIAL_CONTRACT_MODEL" and calls[0]["image_path"] == frame
+    assert "She walks down." in calls[0]["prompt"]
+
+
+@pytest.mark.asyncio
+async def test_frame_layout_gateway_failure_yields_nothing(frame, monkeypatch):
+    from novelvideo.director_world import scene_analysis_gateway as gateway
+
+    async def boom(**_kwargs):
+        raise RuntimeError("wrapper down")
+
+    monkeypatch.setattr(gateway, "scene_analysis_gateway_configured", lambda: True)
+    monkeypatch.setattr(gateway, "analyze_scene_references", boom)
+    assert await describe_frame_layout_or_empty(frame, action_text="x") == ""

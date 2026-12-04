@@ -2018,6 +2018,15 @@ async def verify_image_generation_guard_password(
     }
 
 
+def compose_take_fields(takes: list[dict[str, Any]]) -> dict[str, list[int]]:
+    """Which beats compose has to treat as H3 takes: the anchors (each one a clip that keeps its own sound) and the
+    members whose clip is the anchor's."""
+    return {
+        "take_anchors": [int(t["anchor"]) for t in takes],
+        "take_members": [int(n) for t in takes for n in t["beats"] if n != t["anchor"]],
+    }
+
+
 @router.post("/projects/{project}/episodes/{episode_num}/videos/compose")
 async def compose_video(
     project: str,
@@ -2040,15 +2049,13 @@ async def compose_video(
     if not beats:
         return {"ok": False, "error": f"No beats found for episode {episode_num}"}
 
-    # A take of several beats is one clip on its anchor beat: its other beats have no clip of their own, and the
-    # clip keeps the audio H3 rendered instead of the per-beat voice files.
-    multi_beat_takes = [t for t in await store.list_h3_takes(episode_num) if len(t["beats"]) > 1]
+    # Every take is one H3 clip on its anchor beat (a single-beat take too). Its other beats have no clip of their own,
+    # and the clip keeps the voices and sound H3 rendered: no per-beat voice file replaces them.
     config = {
         "beats": beats,
         "add_subtitles": body.add_subtitles,
         "add_bgm": body.add_bgm,
-        "take_anchors": [t["anchor"] for t in multi_beat_takes],
-        "take_members": [n for t in multi_beat_takes for n in t["beats"] if n != t["anchor"]],
+        **compose_take_fields(await store.list_h3_takes(episode_num)),
     }
 
     if ctx is not None:

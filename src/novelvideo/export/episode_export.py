@@ -23,14 +23,13 @@ async def build_srt_content(
     beats: list[dict],
     takes: list[dict] | None = None,
 ) -> str:
-    """Subtitles in beat order. A beat inside a multi-beat H3 take is timed inside the take's clip: the take's
-    beats share the clip length in proportion to the time each needs, so the subtitles follow the video."""
+    """Subtitles in beat order. A beat inside an H3 take (one beat or several) is timed inside the take's clip: the
+    take's beats share the clip length in proportion to the time each needs, so the subtitles follow the video."""
     audio_dir = project_dir / "audio" / f"ep{episode:03d}"
     in_take: dict[int, dict] = {}
     for take in takes or []:
-        if len(take.get("beats") or []) > 1:
-            for number in take["beats"]:
-                in_take[int(number)] = take
+        for number in take.get("beats") or []:
+            in_take[int(number)] = take
     srt_lines: list[str] = []
     current_time = 0.0
     seq = 0

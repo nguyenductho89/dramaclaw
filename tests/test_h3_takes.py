@@ -340,3 +340,18 @@ def test_a_take_beat_carries_the_review_of_its_take():
     assert plain["take"]["review"] is None
     reviewed = {**take.to_dict(), "review": {"issues": [{"code": "other", "beats": [1], "note": "x"}], "reviewed_at": "t"}}
     assert take_beat(reviewed, beats)["take"]["review"]["issues"][0]["note"] == "x"
+
+
+@pytest.mark.asyncio
+async def test_srt_of_a_single_beat_take_follows_its_clip_not_a_voice_file(tmp_path):
+    from novelvideo.export.episode_export import build_srt_content
+
+    audio = tmp_path / "audio" / "ep001"
+    audio.mkdir(parents=True)
+    (audio / "beat_01.mp3").write_bytes(b"not audio")  # an old TTS file: ignored for a take
+    beats = [{**_beat(1), "narration_segment": "Hello there"}, {**_beat(2, scene="B"), "narration_segment": "Next"}]
+    takes = [t.to_dict() for t in plan_h3_takes(beats, "en")]
+    srt = await build_srt_content(tmp_path, 1, beats, takes)
+    clip = takes[0]["seconds"]
+    assert f"00:00:00,000 --> 00:00:{clip:02d},000\nHello there" in srt
+    assert f"00:00:{clip:02d},000 --> 00:00:{clip + takes[1]['seconds']:02d},000\nNext" in srt

@@ -36,6 +36,11 @@ Làm theo các file đó cho mọi lựa chọn về máy. Ngoại lệ là các
 6. **Theo dõi pod, không chờ người dùng nhắc.** Bước nào dài phải có watcher chạy nền chờ **file đánh dấu** (không `pgrep -f` chuỗi nằm trong chính lệnh SSH của mình), có trần số vòng. Kiểm tra và báo tiến độ ít nhất 2–3 phút một lần. Bước nào vượt dự kiến: nói ngay số phút, số tiền đã tốn và mốc quyết định huỷ.
 7. **Không "sửa" lỗi bằng cách tắt tính năng.** Tìm bản đúng cho GPU đó; chỉ tắt tạm để chạy tiếp và nói rõ là tạm.
 8. Không đưa key nào lên pod.
+9. **Trần chi tiêu = nhỏ hơn giữa trần người dùng cho và (số dư `credit` trừ lề 0,3 USD).** Đọc `credit` trước khi đề xuất; trần người dùng cao hơn số dư thì nói rõ và đề xuất mức thấp hơn. Giá/giờ thật gồm cả đĩa (cao hơn giá offer).
+10. **Cài guard trên pod ngay sau setup** (`scripts/gpu_pod/`, xem README ở đó): trần cứng theo phút tính từ trần chi tiêu, cộng watchdog khi rảnh. Phiên điều khiển có thể bị treo; pod thì không tự dừng tính tiền.
+11. **Tín hiệu "xong/lỗi" phải của chính lượt chạy này**: khớp id tác vụ hoặc dòng log sau mốc bắt đầu, không dùng bộ đếm hay dòng log cũ (đã có hai lần báo "xong" giả và một lần "lỗi" giả). Chạy lại script điều khiển thì không ghi đè file danh sách đã xong.
+12. **Cấu hình mô hình mới (checkpoint, LoRA, sampler) luôn chạy một mẫu ngắn trước** (2 segment hoặc một clip 4–6 giây), so mặt và tốc độ với clip chuẩn rồi mới chạy cả lô. Ghi tốc độ (giây GPU trên giây video) vào benchmark.
+13. 2FA hết hạn mà người dùng không có app tiện tay: `vastai tfa send-email` gửi mã về email tài khoản, người dùng tự nhập `vastai tfa login --method-type email --secret <S> -c <mã>`.
 
 ## 0. Pod còn sót
 
@@ -47,6 +52,15 @@ Làm theo các file đó cho mọi lựa chọn về máy. Ngoại lệ là các
 - Liệt kê ảnh/video còn thiếu hoặc cần làm lại, gom vào một lượt.
 - Kiểm đầu vào **trước khi thuê**: identity phải có mô tả; prompt cần sửa thì sửa trước; mẫu thử phải thể hiện đúng điều cần xem.
 - Chỉ tạo những mục người dùng đã nêu.
+
+### Preflight miễn phí (làm trước khi tìm offer)
+
+```
+uv run --no-sync python scripts/preflight_gpu_run.py <project_id> <episode> --takes <anchor...> \
+    --credit <số dư> --rate <giá/giờ> --ceiling <trần> --db state/<owner>/<project>/data.db
+```
+
+Kiểm tra gateway và API có chạy code của checkout không (`/healthz` có `commit`; tiến trình khởi động trước thay đổi mới nhất là code cũ), payload tác vụ qua được phong bì, bảng DB, giới hạn thời gian cho từng take (task, generator, gateway), prompt đã tạo và còn mới, và chi phí so với trần. Có dòng FAIL thì sửa hoặc khởi động lại dịch vụ rồi chạy lại; **không thuê khi còn FAIL**. Sau khi pod chạy, chạy lại với `--comfy` để chắc ComfyUI sau gateway trả lời.
 
 ## 2. Tìm offer và báo giá
 
@@ -102,6 +116,7 @@ Cờ setup: chỉ ảnh dùng `--images-only`; có video H3 dùng `--workflow-v1
 4. Chạy trong tmux để SSH rớt không mất lượt:
    `ssh -F <cfg> pod "tmux new -d -s setup 'bash /opt/video_production/tools/pod/setup_h3_box.sh <cờ> > /opt/bench/setup.log 2>&1; echo \$? > /opt/bench/setup.exit'"`
    Cuối log có thể có cảnh báo `import novelvideo lỗi`: đường qua gateway không cần phần đó.
+4b. Cài guard trên pod trong tmux riêng: `scp scripts/gpu_pod/pod_hard_cap.sh scripts/gpu_pod/pod_watchdog.sh pod:/opt/bench/` rồi chạy theo `scripts/gpu_pod/README.md` (`MAX_MIN` = trần chi tiêu / giá giờ × 60).
 5. Watcher nền chờ `/opt/bench/setup.exit`. SSH rớt không có nghĩa setup hỏng: kiểm trên pod trước khi huỷ. Mã khác 0: xem log.
 6. `ssh -F <cfg> pod 'tmux new -d -s comfy /opt/run_comfy.sh'`, đợi `http://127.0.0.1:8188/system_stats` trả lời **trên pod**.
 7. Tunnel bằng Bash `run_in_background`: `ssh -F <cfg> -N -o ExitOnForwardFailure=yes -L 8188:127.0.0.1:8188 pod`
@@ -109,6 +124,7 @@ Cờ setup: chỉ ảnh dùng `--images-only`; có video H3 dùng `--workflow-v1
 
 ## 5. Tạo ảnh/video
 
+- Giới hạn thời gian của take nhiều segment tự nhân theo số segment (app, generator, gateway); take 4 segment cần khoảng 15–20 phút với stack v16. Tính thời gian dự kiến trước và so với mọi giới hạn trên đường đi (preflight làm việc này).
 - Tạo **một** mục mẫu trước, mở xem, gửi người dùng bằng `SendUserFile`, rồi chạy tiếp ngay nếu đúng yêu cầu (đừng để pod chờ duyệt). Mẫu sai rõ ràng thì dừng và hỏi.
 - Thứ tự theo phụ thuộc: chân dung → ảnh identity; cảnh gốc → biến thể; đạo cụ; sau cùng là video.
 - Mỗi project chạy tối đa **3 tác vụ** hàng đợi cùng lúc (HTTP 429 nghĩa là chờ). Route tạo ảnh identity chạy đồng bộ: nếu client hết giờ chờ, **kiểm tra file kết quả**, đừng gửi lại.
@@ -122,6 +138,6 @@ Cờ setup: chỉ ảnh dùng `--images-only`; có video H3 dùng `--workflow-v1
 4. `vastai show instances` xác nhận không còn. Tắt tunnel.
 5. Lấy lại `credit`; `billing close --credit-after <số>`; báo chi phí = trước − sau (có thể cập nhật trễ).
 6. Xoá `runtime/gpu_pod.json` và file cấu hình SSH tạm.
-7. Xem lại bằng mắt các ảnh đã tạo, nói rõ ảnh nào lỗi. Không báo "xong" chỉ vì tác vụ `completed`.
+7. Xem lại bằng mắt các ảnh đã tạo (video: ghép khung bằng `.claude/skills/h3-prompt-review/contact_sheet.py`, mỗi 1,5 giây hoặc dày hơn, theo danh sách ở Bước 4 của skill `h3-prompt-review`), nói rõ ảnh nào lỗi. Không báo "xong" chỉ vì tác vụ `completed`.
 
 Không cần đổi lại gateway: stack luôn trỏ vào gateway cục bộ, tác vụ text vẫn chạy qua DeepSeek khi không có GPU.

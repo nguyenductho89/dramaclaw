@@ -47,3 +47,23 @@ Lấy prompt từ `GET /projects/{p}/episodes/{n}/beats/{b}/seedance2-status` (t
 
 ## Bước 3: đầu ra
 Một bảng theo từng beat (đạt / không đạt, mỗi lỗi kèm trích dẫn từ prompt), rồi kết luận: **đủ điều kiện thuê GPU** (mọi beat đạt) hay **chưa** (liệt kê lỗi và nguyên nhân trong code). Chưa đạt thì dừng ở đó; không thuê GPU.
+
+## Bước 4: review hình sau khi render (chỉ đọc)
+
+Ghép khung từ clip đã render, **mỗi 1,5 giây hoặc dày hơn** (lấy mẫu 2,5 giây đã bỏ sót điện thoại quay màn hình ra ngoài, đồng hồ sai kim và chữ méo):
+
+```
+uv run --no-sync python .claude/skills/h3-prompt-review/contact_sheet.py <out_dir> output/<owner>/<project>/videos/beats/ep001/beat_*.mp4 --every 1.2
+```
+
+Mở từng ảnh và đối chiếu văn bản beat. Mỗi clip kiểm:
+1. **Tay và vật cầm:** đủ ngón, đúng tay; điện thoại, sách, báo quay mặt về người cầm (màn hình ra camera chỉ khi cận cảnh màn hình là chủ thể).
+2. **Chữ trên hình:** tiêu đề, biển, màn hình khớp từng chữ với beat; không có chữ lạ (tên báo, nhãn). Chữ lạ lặp ở nhiều clip thì nằm trong ảnh tham chiếu prop: sửa ở prompt sinh ảnh prop.
+3. **Đồng hồ và giờ:** kim đúng giờ của beat, hoặc dùng chữ số.
+4. **Trang phục từng lớp** giữ nguyên giữa các clip (khăn, áo khoác, phụ kiện); khuôn mặt cùng một người giữa clip v16 và multishot.
+5. **Hướng và vị trí:** đi vào hay ra qua cửa, lên hay xuống cầu thang khớp kịch bản và ảnh cảnh; chỗ ngồi, hướng nhìn không đổi trong take.
+6. **Cảnh tĩnh** vẫn có thở, chớp mắt, tóc hoặc vải lay; không đứng như tượng.
+7. **Điểm nối segment (multishot):** cùng không gian, ánh sáng, không nhảy cảnh.
+8. Artifact: vệt mờ ở sàn, nếp gấp lệch, vật dư; ghi mức nặng nhẹ.
+
+Kết quả là bảng lỗi (clip, mô tả, mức, nguyên nhân, hướng sửa **trong code**). Không đánh giá được âm thanh bằng cách này: nghe riêng.
